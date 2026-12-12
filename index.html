@@ -469,9 +469,9 @@ const NJ = SEGS.length;
 const J = Object.fromEntries(SEGS.map((s, i) => [s.n, i]));
 SEGS.forEach(s => { s.pi = s.parent ? J[s.parent] : -1; });
 const LABEL = { pelvis: 'pelvis', abdomen: 'stomach', chest: 'chest', head: 'head', uarmL: 'left arm', farmL: 'left arm', uarmR: 'right arm', farmR: 'right arm', thighL: 'left leg', shinL: 'left leg', footL: 'left foot', thighR: 'right leg', shinR: 'right leg', footR: 'right foot' };
-const IMPULSE = { pelvis: 11, torso: 12, head: 5, arm: 4.5, leg: 7 };     // a bullet jolts a body; it doesn't throw it (the muscles giving way do that)
+const IMPULSE = { pelvis: 15, torso: 16, head: 7, arm: 6.5, leg: 9 };     // a bullet jolts a body; it doesn't throw it (the muscles giving way do that)
 // how hard a hit shoves the whole body (m/s), which the dummy then has to catch with its feet
-const PUSH = { pelvis: 0.4, torso: 0.42, head: 0.3, arm: 0.15, leg: 0.25 };        // (the hit itself rarely puts anyone down: legs and nerve do)
+const PUSH = { pelvis: 0.5, torso: 0.55, head: 0.3, arm: 0.15, leg: 0.25 };        // (the hit itself rarely puts anyone down: legs and nerve do)
 let UPPER_L = 0.28, LOWER_L = 0.31;
 
 const n3 = (x, y, z) => { const l = Math.hypot(x, y, z); return new CANNON.Vec3(x / l, y / l, z / l); };
@@ -5038,6 +5038,29 @@ function addCapsule(body, r, len) {
 // ================= mannequin template =================
 let T = null;
 const matSkin = new THREE.MeshPhysicalMaterial({ color: '#d4d0c7', roughness: 0.42, metalness: 0.0, clearcoat: 0.5, clearcoatRoughness: 0.35 });
+// what people wear: skin, a top (long or short sleeves), trousers, shoes; each dummy gets its own mix
+const DUMMY_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.68, metalness: 0.0 });
+const DRESS = { skin: ['#f1d3b8', '#e2b48f', '#c48b62', '#94603e', '#5e3b25'], top: ['#2f4a6d', '#8c2f2f', '#e6e2d8', '#3d5c3a', '#d4a03e', '#1f1f22', '#6b4f7a', '#c75b39', '#7d8a96'],
+  bottom: ['#273149', '#1c1c1e', '#4a4a48', '#6b5a44', '#33402c', '#5b6f8c'], shoe: ['#141414', '#e4e4e2', '#5a3d2a', '#2a2a30'],
+  hair: ['#17120e', '#17120e', '#3b2a1e', '#5a3c24', '#a8834f', '#8a8580'] };
+// hair: the top and back of the head, found in the body's rest shape (the face is the side the toes point to)
+function paintHair(mesh, col, len) {
+  const g = mesh.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, C = g.attributes.color;
+  const names = mesh.skeleton.bones.map(b => b.name.replace(/^mixamorig:?/, ''));
+  const main = i => { let bk = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; bk = k; } } return names[si.getComponent(i, bk)]; };
+  const head = [], toe = [], foot = [];
+  for (let i = 0; i < pos.count; i++) { const n = main(i); if (n === 'Head') head.push(i); else if (/ToeBase/.test(n)) toe.push(i); else if (/Foot$/.test(n)) foot.push(i); }
+  if (head.length < 20 || !toe.length || !foot.length) return;
+  const mz = l => l.reduce((a, i) => a + pos.getZ(i), 0) / l.length, fwd = Math.sign(mz(toe) - mz(foot)) || 1;
+  let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const i of head) { const y = pos.getY(i), z = pos.getZ(i) * fwd; y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  const h = y1 - y0, d = z1 - z0;
+  for (const i of head) {
+    const y = (pos.getY(i) - y0) / h, z = (pos.getZ(i) * fwd - z0) / d;          // 0 = chin / back of head, 1 = crown / face
+    const k = smooth((y - (0.69 - 0.25 * (1 - z) * len)) / 0.05);                // the hairline: high at the brow, lower round the back
+    if (k > 0) C.setXYZ(i, C.getX(i) + (col.r - C.getX(i)) * k, C.getY(i) + (col.g - C.getY(i)) * k, C.getZ(i) + (col.b - C.getZ(i)) * k);
+  }
+}
 const matJoints = new THREE.MeshStandardMaterial({ color: '#34373c', roughness: 0.35, metalness: 0.55 });
 function buildTemplate(gltf) {
   const root = gltf.scene;
@@ -5382,7 +5405,7 @@ function anatGeo(st) {
 }
 function setXray(on) {
   xray = on;
-  for (const m of [matSkin, COP_MAT]) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
+  for (const m of [matSkin, COP_MAT, DUMMY_MAT]) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
   for (const d of dummies) { if (on && !d.anat) d.buildAnat(); d.syncAnat(); }
   const b = document.getElementById('tXray'); if (b) b.setAttribute('aria-pressed', String(on));
 }
@@ -5443,6 +5466,7 @@ class Dummy {
       if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; this.meshes.push(o); }
       if (/^mixamorig/.test(o.name)) this.vb[o.name.replace(/^mixamorig:?/, '')] = o;
     });
+    this.dressUp();
     scene.add(this.vis); this.vis.updateMatrixWorld(true);
     // an invisible copy plays the animation that the muscles try to follow
     this.anim = SkeletonUtils.clone(T.root);
@@ -5640,6 +5664,13 @@ class Dummy {
     return out;
   }
 
+  dressUp() {   // its own copy of the body, coloured bone by bone (cops repaint theirs as a uniform)
+    const r = a => new THREE.Color(a[Math.floor(Math.random() * a.length)]);
+    const skin = r(DRESS.skin), top = r(DRESS.top), bottom = r(DRESS.bottom), shoe = r(DRESS.shoe), short = Math.random() < 0.45;
+    const pick = n => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(n) || (short && /ForeArm/.test(n)) ? skin : /Foot|Toe/.test(n) ? shoe : /UpLeg|Leg|Hips/.test(n) ? bottom : top;
+    const hair = Math.random() < 0.9 ? r(DRESS.hair) : null, len = 0.6 + Math.random() * 1.2;
+    for (const m of this.meshes) { m.geometry = m.geometry.clone(); paintByBone(m, pick); if (hair) paintHair(m, hair, len); m.material = DUMMY_MAT; }
+  }
   setState(s) { this.state = s; this.stateT = 0; if (s === 'stand') this.gripFeet(false); }
   // standing, the boots slide a little so the stepping can place them; going down, they grip, so it doesn't skate on its heels
   gripFeet(on) { if (this.feetGrip === on) return; this.feetGrip = on; for (const p of this.parts) if (/^foot/.test(p.seg.n)) p.body.material = on ? null : footMat; }
@@ -5651,6 +5682,7 @@ class Dummy {
     this.recoil = Math.max(0, (this.recoil || 0) - (simTime - (this.recoilT || 0)) * 2.5); this.recoilT = simTime;
     const dim = 1 / (1 + this.recoil * 0.9); this.recoil += wpn.pellet ? 0.22 : 1;     // each hit in a quick burst moves it less than the one before
     part.body.applyImpulse(toC(dir.clone().multiplyScalar(IMPULSE[zone] * wpn.push * dim)), toC(point).vsub(part.body.position));
+    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.35 : 1.1) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
     { const k = wpn.pellet ? 0.8 : 1, i0 = J[seg.n]; part.kick = Math.max(part.kick, k);
       for (const q of this.parts) if (q.seg.pi === i0 || J[q.seg.n] === seg.pi) q.kick = Math.max(q.kick, k * 0.7);
       for (const q of this.parts) q.kick = Math.max(q.kick, 0.25 * k); }
@@ -5683,7 +5715,7 @@ class Dummy {
     if (this.hp <= 0 && this.hp > -45 && (fx.names.length || zone !== 'head')) { this.hp = 6; this.setFatal(2.5 + Math.random() * 5, 'shot to the ' + label + what); }
     if (this.hp <= 0) { this.die('shot to the ' + label + what, part, point, zone); witness(this, 0.55); return; }
     // the reflex: blink, head, shoulders, arms, knees, in that order (smaller each hit in a quick run)
-    if (!this.localMode && firstPellet) this.startle = { t: 0, amp: this.startleAmp() };
+    if (!this.localMode && firstPellet) this.startle = { t: -0.14, amp: this.startleAmp() };   // (the hit snaps it back first; the reflex hunch follows)
     // adrenaline: often it doesn't know it's been hit (a punch, a sting) until it sees the blood or a limb fails
     if (!fx.drop && !fx.dbl && zone !== 'head' && !this.localMode && this.state === 'stand' && this.pain < 0.2 && !this.unaware && firstPellet && dmg < 30 && Math.random() < 0.22) {
       this.unaware = { at: simTime + 2 + Math.random() * 8, part, point: point.clone(), zone, seg, side: zone === 'arm' ? -seg.side : zone === 'leg' ? seg.side : seg.c.x >= 0 ? 1 : -1 };
@@ -5735,7 +5767,9 @@ class Dummy {
     }
     const localDir = this.toLocalDir(dir);
     if (zone === 'torso' || zone === 'pelvis' || zone === 'head') {
-      this.flinch = { axis: new THREE.Vector3().crossVectors(U3, localDir).normalize(), amt: zone === 'head' ? 0.75 : zone === 'pelvis' ? 0.35 : 0.6, t: 0 };
+      this.flinch = { axis: new THREE.Vector3().crossVectors(U3, localDir).normalize(), amt: zone === 'head' ? 0.95 : zone === 'pelvis' ? 0.45 : 0.8, t: 0 };
+      { const lx = _gv1.set(point.x - this.root.x, 0, point.z - this.root.z).applyAxisAngle(U3, -this.root.yaw).x;   // how far off the body's centre line it hit
+        if (zone !== 'head' && Math.abs(lx) > 0.04) this.spin = { rate: -Math.sign(lx) * Math.sign(localDir.z || 1) * clamp(Math.abs(lx) / 0.15, 0, 1) * 2.2, t: 0, dur: 0.22 }; }
       this.startClutch(part, point, armSide, clutchDur);
       if (seg.n === 'abdomen' || zone === 'pelvis') this.doubleOver = { t: 0, dur: 1.2 };     // gut shot: doubles over
       if (this.state === 'stand') this.shock = { t: 0, dur: 0.8 + Math.random() * 0.7 };
@@ -6599,7 +6633,7 @@ class Dummy {
   gaitInit() {
     const ft = k => { const b = this.parts[J['foot' + k]].body; const q = b.quaternion.vmult(new CANNON.Vec3(0, 0, 1));
       return { k, side: k === 'L' ? 1 : -1, p: new THREE.Vector3(b.position.x, groundY(b.position.x, b.position.z), b.position.z), yaw: Math.atan2(q.x, q.z), sw: null, pitch: 0 }; };
-    this.pg = { feet: [ft('L'), ft('R')], next: 0, since: 0, lx: this.root.x, lz: this.root.z, vx: 0, vz: 0, sway: 0, twist: 0, roll: 0, drop: 0, P: 0.5, runK: 0, speed: 0, steps: 0 };
+    this.pg = { feet: [ft('L'), ft('R')], next: 0, since: 0, lx: this.root.x, lz: this.root.z, vx: 0, vz: 0, sway: 0, twist: 0, roll: 0, drop: 0, P: 0.5, runK: 0, speed: 0, steps: 0, clipPh: this.gaitPh, phFix: 0 };
   }
   // ---- crawling ----
   // Nothing here is a looped clip. Hands and knees (or forearms, or heels and hands) are put down on the ground and stay
@@ -6857,7 +6891,7 @@ class Dummy {
       const p0 = Math.max(sw.pitch0, 0.55 * sw.push);
       f.pitch = s < 0.12 ? sw.pitch0 + (p0 - sw.pitch0) * smooth(s / 0.12) : s < 0.35 ? p0 * (1 - smooth((s - 0.12) / 0.23)) : -0.28 * smooth((s - 0.45) / 0.4) * (1 - smooth((s - 0.92) / 0.08));
       if (sw.t >= sw.dur) {
-        f.p.copy(sw.to); f.p.y = g1; f.yaw = sw.toYaw; f.sw = null; f.pitch = 0; f.landT = simTime; f.stance = stanceDur; swinging--; pg.steps++; if (sw.h > 0.08 || speed > 2.5) this.footfall(f);
+        f.p.copy(sw.to); f.p.y = g1; f.yaw = sw.toYaw; f.sw = null; f.pitch = 0; f.landT = simTime; f.stance = stanceDur; { let e = (f.side > 0 ? 0 : 0.5) - pg.clipPh; e -= Math.round(e); pg.phFix = e; } swinging--; pg.steps++; if (sw.h > 0.08 || speed > 2.5) this.footfall(f);
         if (this.alive && this.legHurt === f.side && speed > 1.2) {
           const cap = this.legCap(f.k), risk = clamp((1 - cap) * 0.6 * (speed / 3), 0, 0.85);
           if (Math.random() < risk) { this.buckle(f.side, 0, 2.2, 99); logEvent(this.name, 'runs on its wounded leg — it gives way', 'hit'); }
@@ -6872,6 +6906,7 @@ class Dummy {
       pg.since = 0; pg.next = 1 - idx; swinging++;
     };
     pg.since += dt;
+    { const fix = pg.phFix * Math.min(1, dt * 8); pg.clipPh = (pg.clipPh + dt / (2 * P) * Math.min(1, speed / 0.4) + fix + 1) % 1; pg.phFix -= fix; }
     const err = f => { const n = nominal(f, 0); return Math.hypot(f.p.x - n.x, f.p.z - n.z); };
     const yerr = f => { let d = wantYaw(f) - f.yaw; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
     if (this.alive && speed > 0.18) {
@@ -7047,14 +7082,16 @@ class Dummy {
     if (pgT && !this.pg) this.gaitInit();
     this.pgW += (pgT - this.pgW) * Math.min(1, dt * 6);
     if (this.pgW < 0.01 && !pgT) { this.pgW = 0; this.pg = null; }
-    const cw = 1 - this.pgW;
-    this.idleA.setEffectiveWeight(1 - mv * cw); this.walkA.setEffectiveWeight(mv * (1 - runK) * cw); this.runA.setEffectiveWeight(mv * runK * cw);
+    // stepping procedurally, the upper body follows the walk/run clips at the speed the feet are really going
+    if (this.pg && this.pgW > 0.5) { mv = Math.max(clamp(this.pg.speed / 1.1, 0, 1), shuffle * 0.4); runK = this.pg.runK; }
+    this.idleA.setEffectiveWeight(1 - mv); this.walkA.setEffectiveWeight(mv * (1 - runK)); this.runA.setEffectiveWeight(mv * runK);
     const stride = GAIT.walk.stride + (GAIT.run.stride - GAIT.walk.stride) * runK;
     const rate = sp > 0.05 ? Math.max(sp / stride, 0.55) : 0;
     this.gaitPh += dt * Math.max(rate, shuffle * 1.3) * (this.moveDir < 0 && sp > 0.05 ? -1 : 1) * (this.legHurt ? 0.9 : 1);
     this.gaitPh -= Math.floor(this.gaitPh);
-    this.walkA.time = ((this.gaitPh + GAIT.walk.off) % 1) * this.walkA.getClip().duration;
-    this.runA.time = ((this.gaitPh + GAIT.run.off) % 1) * this.runA.getClip().duration;
+    const ph = this.pg && this.pgW > 0.5 ? this.pg.clipPh : this.gaitPh;       // (stepping: in time with the feet)
+    this.walkA.time = ((ph + GAIT.walk.off) % 1) * this.walkA.getClip().duration;
+    this.runA.time = ((ph + GAIT.run.off) % 1) * this.runA.getClip().duration;
     // leans forward to get going, back to pull up
     const acc = (sp - this.lastSp) / Math.max(dt, 1e-4); this.lastSp = sp;
     this.accLean += (clamp(acc * 0.04, -0.1, 0.14) - this.accLean) * Math.min(1, dt * 6);
@@ -7082,14 +7119,7 @@ class Dummy {
       this.off.lerp(_p.set(pg.sway, -drop0, 0), w);
       // (a buckling leg drops its hip; as the knees fold the hips fold too, so the chest stays over the feet)
       this.q[0].slerp(_q.setFromEuler(_e.set(0.1 * gk + 0.04 * this.crouchW + 0.9 * this.sag, pg.twist, pg.roll + this.sagRoll)), w);
-      // arms swing against the legs, elbows bend as it speeds up
-      const stepL = Math.max(0.22, pg.speed * pg.P * 0.6);
-      const amp = (0.1 + 0.28 * gs + 0.4 * gk) * (1 - 0.5 * this.crouchW);
       const preL = (n, a) => { if (a) this.q[J[n]].premultiply(new THREE.Quaternion().setFromAxisAngle(_X1, a * w)); };
-      preL('uarmL', -amp * clamp(pg.foR / stepL, -1.2, 1.2)); preL('uarmR', -amp * clamp(pg.foL / stepL, -1.2, 1.2));
-      const elb = -(0.1 + 0.25 * gs + 1.0 * gk);
-      preL('farmL', elb); preL('farmR', elb);
-      preL('chest', 0); this.q[J.chest].premultiply(new THREE.Quaternion().setFromAxisAngle(U3, -pg.twist * 0.9 * w));
       // ducking low while dodging or running under fire; bent over, hands on thighs, catching its breath
       preL('abdomen', 0.22 * this.duckW + 0.55 * this.windW + Math.sin(simTime * 6.5) * 0.04 * this.windW); preL('chest', 0.08 * this.duckW + 0.15 * this.windW);
       preL('head', -0.1 * this.duckW - 0.4 * this.windW - 0.5 * this.sag);
@@ -7168,7 +7198,7 @@ class Dummy {
     }
     // fear: a hand thrown up toward you, a flinch and duck at gunfire
     if (this.startle) { this.startle.t += dt; if (this.startle.t > 0.55) this.startle = null; }
-    const stEnv = this.startle ? Math.sin(Math.PI * Math.min(1, this.startle.t / 0.55)) * (this.startle.amp ?? 1) : 0;
+    const stEnv = this.startle ? Math.sin(Math.PI * clamp(this.startle.t / 0.55, 0, 1)) * (this.startle.amp ?? 1) : 0;
     const pdG = this.playerDist();
     const guardT = !this.alive ? 0 : this.shock ? 1 : (this.state === 'crawl' && this.crawl && this.crawl.mode === 'scoot' && pdG < 9) ? 0.85
       : (this.state === 'stand' && simTime < this.fixT && pdG < 6 && this.fear > 0.6 && this.mood !== 'surrender') ? 0.7 : 0;
@@ -7310,7 +7340,7 @@ class Dummy {
     }
     if (this.flinch) {
       const f = this.flinch; f.t += dt;
-      const a = f.amt * (f.t < 0.06 ? f.t / 0.06 : Math.exp(-(f.t - 0.06) / 0.2));
+      const a = f.amt * (f.t < 0.035 ? f.t / 0.035 : Math.exp(-(f.t - 0.035) / 0.28));
       if (f.t > 1.2) this.flinch = null;
       pre('abdomen', f.axis, a * 0.4); pre('chest', f.axis, a * 0.6); pre('head', f.axis, a);
     }
@@ -7547,6 +7577,7 @@ class Dummy {
 
   dispose() {
     if (this.gone) return; this.gone = true;
+    for (const m of this.meshes) m.geometry.dispose();
     if (this.jointsOff) { this.jointsOff = false; for (const c of this.constraints) world.addConstraint(c); world.addConstraint(this.limits); }
     if (this.cop) disposeCopKit(this);
     if (this.anat) for (const g of this.anat) scene.remove(g);
@@ -8650,7 +8681,7 @@ function redrawGenerated() {
     if (MAP.id === 'world' && TK.todApplied) tkSetTime(TK.todApplied);
   } catch (e) { console.warn('could not redraw the sky after a context loss', e); }
 }
-matSkin.envMapIntensity = 0.7;
+matSkin.envMapIntensity = DUMMY_MAT.envMapIntensity = 0.7;
 matJoints.envMapIntensity = 0.8;
 
 // ---- surface textures (data maps are linear) ----
@@ -11541,15 +11572,17 @@ const COPCAR = (() => {
 const COP_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.62, metalness: 0.0 });
 function copColours(mesh) {
   const g = mesh.geometry, pal = MAP.id === 'world' ? 'tk' : 'us'; if (g.attributes.color && g.userData.copPal === pal) return; g.userData.copPal = pal;
-  const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = mesh.skeleton.bones.map(b => b.name.replace(/^mixamorig:?/, ''));
-  const n = si.count, col = new Float32Array(n * 3);
   const skin = new THREE.Color('#d4d0c7'), shirt = new THREE.Color(MAP.id === 'world' ? '#86abd2' : '#1d2740'), pants = new THREE.Color(MAP.id === 'world' ? '#1b2238' : '#161a24'), shoe = new THREE.Color('#0c0c0d');
-  const pick = name => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(name) ? skin : /Foot|Toe/.test(name) ? shoe : /UpLeg|Leg/.test(name) ? pants : shirt;
-  const c = new THREE.Color();
+  paintByBone(mesh, name => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(name) ? skin : /Foot|Toe/.test(name) ? shoe : /UpLeg|Leg/.test(name) ? pants : shirt);
+}
+function paintByBone(mesh, pick) {
+  const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = mesh.skeleton.bones.map(b => b.name.replace(/^mixamorig:?/, ''));
+  const n = si.count, col = new Float32Array(n * 3);
+  const bc = bones.map(b => pick(b));                                          // (each bone's colour, worked out once)
   for (let i = 0; i < n; i++) {
-    c.setRGB(0, 0, 0);
-    for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > 0) c.add(pick(bones[si.getComponent(i, k)] || '').clone().multiplyScalar(w)); }
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    let r = 0, gg = 0, b = 0;
+    for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k), c = w > 0 && bc[si.getComponent(i, k)]; if (c) { r += c.r * w; gg += c.g * w; b += c.b * w; } }
+    col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
