@@ -5664,7 +5664,7 @@ class Dummy {
   // its own copy of the body in its own clothes and shape (cops repaint theirs as a uniform); a made character brings its name
   dressUp(look = pickLook()) {
     if (!this.geo0) this.geo0 = this.meshes.map(m => m.geometry);                 // (the shared rest body, to dress again from)
-    this.look = look; this.name = look.name || this.baseName;
+    this.look = look; this.name = look.name || this.baseName; this.soak = null;
     this.meshes.forEach((m, i) => { if (m.geometry !== this.geo0[i]) m.geometry.dispose(); m.geometry = this.geo0[i].clone(); dressMesh(m, look); m.material = DUMMY_MAT; });
   }
   setState(s) { this.state = s; this.stateT = 0; if (s === 'stand') this.gripFeet(false); }
@@ -5794,6 +5794,7 @@ class Dummy {
     const k = { head: 1.2, torso: 0.55, pelvis: 0.7, arm: 0.2, leg: 0.3 }[zone] * (part.seg.n === 'abdomen' ? 1.5 : 1);
     const local = part.body.pointToLocalFrame(toC(point));
     this.wounds.push({ part, local, zone, n: part.seg.n, t: simTime, side: part.seg.side || (local.x >= 0 ? 1 : -1), sev: dmg / 40, bleed: k * dmg / 30 });
+    woundSoak(this, this.wounds[this.wounds.length - 1], point);
     this.inj = this.injury();
   }
   injury() {
@@ -8675,7 +8676,7 @@ function updateBlood(dt) {
     const sp = dr.v.length();
     _bo.position.copy(dr.p);
     _bo.quaternion.setFromUnitVectors(_UPV, sp > 1e-4 ? _bv.copy(dr.v).divideScalar(sp) : _UPV);
-    _bo.scale.set(dr.s, dr.s * (1 + Math.min(4, sp * 0.35)), dr.s);
+    _bo.scale.set(dr.s * 0.55, dr.s * 0.55 * (1 + Math.min(6, sp * 0.6)), dr.s * 0.55);
     _bo.updateMatrix(); m.setMatrixAt(n++, _bo.matrix);
   }
   m.count = n; m.instanceMatrix.needsUpdate = true;
@@ -8765,6 +8766,90 @@ function updateSmears(dt) {
     if (bl > 0.6 && Math.random() < 0.25) startRun(_dB, _dN, staticAtWall(_dB, _dN), 0.35 + bl * 0.3);
     part.bloody = Math.max(0, bl - L * 0.3);
     ws.p.copy(_dB);
+  }
+}
+// ---- blood soaking into the body: clothes and skin go red from each wound, outward and downhill ----
+// Each wound's soaked patch grows with the blood it has actually lost. Blood runs down the body, so the patch reaches much
+// further below the wound than above it, and "below" is wherever gravity points for that bone right now: standing, it runs
+// down the shirt; lying on its back, round the side; hanging head down, toward the head. Whatever the patch has reached
+// stays soaked (moving doesn't wash it off), and the side of a body lying in a pool soaks through. It starts wet and bright
+// red and dries dark brown over a few minutes. (Colours live in each dummy's own copy of the mesh: see dressUp.)
+const SOAK = { wet: new THREE.Color('#8a0b0b'), dry: new THREE.Color('#3b120b'), acc: 0, ageAcc: 0 };
+const _sk1 = new THREE.Vector3(), _sk2 = new THREE.Vector3(), _skM = new THREE.Matrix4(), _skQ = new THREE.Quaternion();
+const soakNoise = v => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };   // (a ragged edge, fixed per vertex)
+function soakOf(d) {
+  return d.soak || (d.soak = d.meshes.map(m => { const C = m.geometry.attributes.color, n = C.count; return { base: C.array.slice(), s: new Float32Array(n), t: new Float32Array(n), dirty: false, any: false }; }));
+}
+// straight down, in the rest shape of the body, for this bone as it is posed right now
+function restDown(m, bi, out) {
+  _skM.multiplyMatrices(m.skeleton.bones[bi].matrixWorld, m.skeleton.boneInverses[bi]).multiply(m.bindMatrix).decompose(_sk1, _skQ, _sk2);
+  return out.set(0, -1, 0).applyQuaternion(_skQ.invert());
+}
+const mainBone = (g, v) => { let bk = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = g.attributes.skinWeight.getComponent(v, k); if (w > bw) { bw = w; bk = k; } } return g.attributes.skinIndex.getComponent(v, bk); };
+// where on the rest body a wound is: the vertex nearest the hole, on the skin of the part that was hit (called again for
+// the exit wound: one wound, bleeding from both holes)
+function woundSoak(d, w, point, part = w.part) {
+  const S = skinSetup(d), pi = d.parts.indexOf(part);
+  if (!w.soak) w.soak = { vol: 0, at: [] };
+  d.meshes.forEach((m, mi) => {
+    let best = -1, bd = 0.08 * 0.08;
+    for (const g of S[mi].groups) if (g.part === pi) for (const v of g.verts) { const dd = m.getVertexPosition(v, _sk1).applyMatrix4(m.matrixWorld).distanceToSquared(point); if (dd < bd) { bd = dd; best = v; } }
+    if (best < 0) return;
+    const geo = m.geometry, pos = geo.attributes.position, c = new THREE.Vector3().fromBufferAttribute(pos, best), near = [];
+    for (let v = 0; v < pos.count; v++) if (_sk1.fromBufferAttribute(pos, v).distanceToSquared(c) < 0.55 * 0.55) near.push(v);
+    w.soak.at.push({ mi, c, bone: mainBone(geo, best), near: Uint32Array.from(near) });
+  });
+}
+function updateSoak(dt) {
+  SOAK.acc += dt; SOAK.ageAcc += dt; if (SOAK.acc < 0.1) return;
+  const st = SOAK.acc, age = SOAK.ageAcc > 4; SOAK.acc = 0; if (age) SOAK.ageAcc = 0;
+  for (const d of dummies) {
+    if (!d.soak && !d.wounds.some(w => w.soak)) continue;
+    const K = soakOf(d);
+    for (const w of d.wounds) {
+      if (!w.soak || w.bleed < 0.01) continue;
+      w.soak.vol += w.bleed * st * (d.alive ? 1 : 0.5);
+      const V = w.soak.vol, R = Math.min(w.zone === 'head' ? 0.09 : w.zone === 'arm' || w.zone === 'leg' ? 0.14 : 0.26, 0.025 + 0.032 * Math.sqrt(V)), run = 1 + Math.min(3.5, V * 0.25), full = Math.min(1, 0.7 + V * 0.1);
+      for (const a of w.soak.at) {
+        const m = d.meshes[a.mi], k = K[a.mi], P = m.geometry.attributes.position.array, g = restDown(m, a.bone, _sk2);
+        for (const v of a.near) {
+          const dx = P[v * 3] - a.c.x, dy = P[v * 3 + 1] - a.c.y, dz = P[v * 3 + 2] - a.c.z, d2 = dx * dx + dy * dy + dz * dz;
+          const al = dx * g.x + dy * g.y + dz * g.z;
+          const dist = (al > 0 ? Math.sqrt(Math.max(0, d2 - al * al) + (al / run) * (al / run)) : Math.sqrt(d2) * 1.5) * (0.8 + 0.4 * soakNoise(v));
+          const sv = smooth(1 - dist / R) * full;
+          if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; }
+        }
+      }
+    }
+    // lying in a pool: the side on the ground soaks through (once, as it lies there)
+    if (d.localMode || !d.alive) {
+      const S = skinSetup(d);
+      d.parts.forEach((part, pi) => {
+        if ((part.bloody || 0) < 0.99 || simTime - (part.soakT || -9) < 1) return;
+        part.soakT = simTime;
+        d.meshes.forEach((m, mi) => {
+          const k = K[mi], N = m.geometry.attributes.normal.array;
+          for (const g of S[mi].groups) if (g.part === pi) {
+            const dn = restDown(m, g.bone, _sk2);
+            for (const v of g.verts) { const f = N[v * 3] * dn.x + N[v * 3 + 1] * dn.y + N[v * 3 + 2] * dn.z, sv = smooth((f + 0.1 + 0.25 * soakNoise(v)) / 0.45) * 0.9;
+              if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } }
+          }
+        });
+      });
+    }
+    // the colours: soaked vertices go to blood, wet red at first, drying brown
+    K.forEach((k, mi) => {
+      if (!k.dirty && !(age && k.any)) return;
+      k.dirty = false;
+      const C = d.meshes[mi].geometry.attributes.color, A = C.array, B0 = k.base;
+      for (let v = 0; v < k.s.length; v++) {
+        const sv = k.s[v]; if (!sv) continue;
+        const dry = smooth((simTime - k.t[v]) / 240), a = Math.min(0.95, sv * 1.2);
+        const r = SOAK.wet.r + (SOAK.dry.r - SOAK.wet.r) * dry, gg = SOAK.wet.g + (SOAK.dry.g - SOAK.wet.g) * dry, b = SOAK.wet.b + (SOAK.dry.b - SOAK.wet.b) * dry;
+        A[v * 3] = B0[v * 3] * (1 - a) + r * a; A[v * 3 + 1] = B0[v * 3 + 1] * (1 - a) + gg * a; A[v * 3 + 2] = B0[v * 3 + 2] * (1 - a) + b * a;
+      }
+      C.needsUpdate = true;
+    });
   }
 }
 // a contact on a car's rough box, moved onto the panel actually there (false if it's off the car's real shape)
@@ -11052,7 +11137,7 @@ function skinSetup(d) {
       for (const i of vs) cen.add(v.fromBufferAttribute(pos, i)); cen.divideScalar(vs.length);
       let r = 0; for (const i of vs) r = Math.max(r, v.fromBufferAttribute(pos, i).distanceTo(cen));
       const toBone = new THREE.Matrix4().multiplyMatrices(m.skeleton.boneInverses[g.bone], m.bindMatrix);
-      groups.push({ bone: g.bone, part: g.part, tris: Uint32Array.from(g.tris), verts: vs, c: cen.applyMatrix4(toBone), r: r + 0.03 });
+      groups.push({ bone: g.bone, part: g.part, tris: Uint32Array.from(g.tris), verts: vs, c: cen.applyMatrix4(toBone), r: r * 1.4 + 0.04 });   // (room for a heavy build or a big head made in the model maker)
     }
     return { groups };
   });
@@ -11151,7 +11236,9 @@ function shootBullet0(from, dir, W, opt = {}) {
     d.addHole(part, pt, nrm);
     if (through) d.addHole(d.parts[g.p1], exitPt, exitN, true);
     bloodHit(part, pt, dir, nrm, W, exitPt, exitN);
+    const nw = d.wounds.length;
     d.hitBy(part, pt, dir, nrm, W, through ? len : budget);
+    if (through && d.wounds.length > nw) woundSoak(d, d.wounds[d.wounds.length - 1], exitPt, d.parts[g.p1]);
     if (!opt.npc) { crossEl.classList.add('hit'); crossT = 0.12; }
     if (!through) return pt;                                                    // it stops in there
     budget -= len + 0.04;
@@ -12812,6 +12899,7 @@ function simStep(dt, rdt) {
   updateBrass(dt);
   updateBlood(dt);
   updateSmears(dt);
+  updateSoak(dt);
 }
 // the trigger, once a frame (the cyclic rate kept to the gun's own clock, not the frame rate: at 60 fps a 75 ms rate
 // would otherwise round to 83 ms)
