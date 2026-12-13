@@ -8604,14 +8604,15 @@ function flMaterial(tex) {
   m.onBeforeCompile = sh => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
         vec4 fl = texture2D(map, vMapUv); float e = ${(1 / FL.n).toFixed(5)};
-        float hh = fl.r * 6.0, dryK = fl.g;
-        float gx = (texture2D(map, vMapUv + vec2(e, 0.0)).r - texture2D(map, vMapUv - vec2(e, 0.0)).r) * 6.0;
-        float gz = (texture2D(map, vMapUv + vec2(0.0, e)).r - texture2D(map, vMapUv - vec2(0.0, e)).r) * 6.0;
+        float hh = fl.r * fl.r * 6.0, dryK = fl.g;
+        float r1 = texture2D(map, vMapUv + vec2(e, 0.0)).r, r0 = texture2D(map, vMapUv - vec2(e, 0.0)).r, s1 = texture2D(map, vMapUv + vec2(0.0, e)).r, s0 = texture2D(map, vMapUv - vec2(0.0, e)).r;
+        float gx = (r1 * r1 - r0 * r0) * 6.0, gz = (s1 * s1 - s0 * s0) * 6.0;
+        float pool = smoothstep(0.25, 0.7, hh);
         float thick = clamp(hh / 3.5, 0.0, 1.0), rim = clamp(length(vec2(gx, gz)) * 0.6, 0.0, 1.0);
         vec3 fresh = vec3(0.24, 0.005, 0.004) * (1.0 - 0.55 * thick), dried = vec3(0.06, 0.01, 0.006) * (1.0 - 0.3 * thick);
         diffuseColor.rgb = mix(fresh, dried, dryK) * (1.0 - 0.5 * rim * dryK);    // (dries darkest at its edge)
-        diffuseColor.a *= smoothstep(0.25, 0.7, hh);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.04, 0.6, dryK);')
+        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the floor shows through)`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.3, 0.04, pool), 0.6, dryK);')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + (viewMatrix * vec4(-gx * 0.2, 0.0, -gz * 0.2, 0.0)).xyz);');   // (a wet meniscus catches the light)
   };
   m.customProgramCacheKey = () => 'bloodflow';
@@ -8648,7 +8649,10 @@ function flClear() { for (const T of [...FL.tiles.values()]) flRemove(T); FL.acc
 // the cell under (x, z) on the floor at gy: [tile, index]
 function flCell(x, z, gy, make) {
   gy = groundY(x, z, gy + 0.3);                                          // (the floor itself, whatever height the blood was at)
-  const n = FL.n, gi = Math.floor(x / FL.cell), gj = Math.floor(z / FL.cell), tx = Math.floor(gi / n), tz = Math.floor(gj / n), T = flTile(tx, tz, gy, make);
+  return flCellG(Math.floor(x / FL.cell), Math.floor(z / FL.cell), gy, make);
+}
+function flCellG(gi, gj, gy, make) {
+  const n = FL.n, tx = Math.floor(gi / n), tz = Math.floor(gj / n), T = flTile(tx, tz, gy, make);
   return T ? [T, (gj - tz * n) * n + (gi - tx * n)] : null;
 }
 // blood reaching the floor: a little splash of cells round where it lands
@@ -8659,6 +8663,34 @@ function poolFeed(x, z, gy, ml) {
     const [T, a] = C; if (T.bed[a] >= FL_BLOCK) continue;
     T.h[a] += ml * FL_MM * w / 16; if (T.wet[a] < 0 || ml > 0.5) T.wet[a] = simTime;
     T.still = 0; T.fed = simTime; FL.act.add(T);
+  }
+}
+// something dragged over the floor from a to b: it carries some of the blood it passes through and lays it down again
+// further on, plus what it's soaked in (ml), in streaks along the way it moved
+function flDrag(part, a, b, gy, wid, ml) {
+  const c = FL.cell, L = a.distanceTo(b), steps = Math.max(1, Math.ceil(L / c)), ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
+  const half = wid * 0.5, r = Math.ceil(half / c), seed = part.seg ? J[part.seg.n] * 7.3 : 0;
+  part.carry = part.carry || 0;
+  for (let k = 1; k <= steps; k++) {
+    const sx = a.x + ux * L * k / steps, sz = a.z + uz * L * k / steps, gi = Math.floor(sx / c), gj = Math.floor(sz / c);
+    const cells = [];
+    let W = 0;
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const cx = (gi + di + 0.5) * c - sx, cz = (gj + dj + 0.5) * c - sz, lat = cx * -uz + cz * ux, along = cx * ux + cz * uz;
+      if (Math.abs(lat) > half || Math.abs(along) > c * 0.75) continue;
+      const C = flCellG(gi + di, gj + dj, gy, true); if (!C || C[0].bed[C[1]] >= FL_BLOCK) continue;
+      const w = (0.25 + 0.75 * flNoise(lat, seed, 0.012)) * smooth(1.2 - Math.abs(lat) / half);   // streaks along the drag
+      cells.push(C[0], C[1], w); W += w;
+    }
+    if (!W) continue;
+    const out = part.carry * 0.22 + ml / steps; part.carry -= part.carry * 0.22;
+    for (let q = 0; q < cells.length; q += 3) {
+      const T = cells[q], i = cells[q + 1], w = cells[q + 2];
+      T.h[i] += out * FL_MM * w / W;                                    // lay some down...
+      const take = T.h[i] * 0.3 * w; T.h[i] -= take; part.carry += take / FL_MM;   // ...and pick some up
+      if (T.h[i] > 0.01) T.wet[i] = simTime;
+      T.still = 0; T.fed = simTime; FL.act.add(T);
+    }
   }
 }
 function inPool(x, z, gy) { const C = flCell(x, z, gy, false); return C && C[0].h[C[1]] > 0.6 ? C[0] : null; }
@@ -8715,7 +8747,7 @@ function flStep(dt) {
 }
 function flPaint(T) {
   const d = T.data, h = T.h, w = T.wet, N = h.length, t = simTime;
-  for (let a = 0; a < N; a++) { const hh = h[a]; d[a * 4] = hh <= 0 ? 0 : Math.min(255, hh * 42.5); d[a * 4 + 1] = w[a] < 0 ? 0 : 255 * smooth((t - w[a]) / 300); }
+  for (let a = 0; a < N; a++) { const hh = h[a]; d[a * 4] = hh <= 0 ? 0 : Math.min(255, Math.sqrt(hh / 6) * 255); d[a * 4 + 1] = w[a] < 0 ? 0 : 255 * smooth((t - w[a]) / 300); }
   T.tex.needsUpdate = true; T.paintT = t;
 }
 function updateFlow(dt) {
@@ -8783,7 +8815,7 @@ function updateBlood(dt) {
     if (!d.wounds.length) continue;
     let total = 0, worst = null, spawned = 0;
     const pel = d.parts[J.pelvis].body;
-    const still = (!d.alive || d.localMode || (d.state === 'crawl' && d.moveSpeed < 0.02)) && Math.hypot(pel.velocity.x, pel.velocity.y, pel.velocity.z) < 0.35;
+    const down = !d.alive || d.localMode || d.state === 'crawl';
     for (const w of d.wounds) {
       if (!d.alive) w.bleed *= Math.exp(-dt / 30);
       if (w.bleed < 0.015) continue;
@@ -8793,19 +8825,19 @@ function updateBlood(dt) {
       if ((w.drip >= 1 || beat) && spawned < (w.artery ? 7 : 4)) {
         if (w.drip >= 1) w.drip -= 1;
         const p = fromC(w.part.body.pointToWorldFrame(w.local)), bv = w.part.body.velocity;
-        if (still && !beat && p.y - groundY(p.x, p.z, p.y + 0.3) < 0.4) continue;      // lying on it: it runs straight into the pool (counted there)
+        if (down && !beat && p.y - groundY(p.x, p.z, p.y + 0.3) < 0.3) continue;       // on the floor: it runs straight onto it (counted below)
         spawned++;
         const out = p.clone().sub(fromC(w.part.body.position)).normalize();
         const v = new THREE.Vector3(bv.x, bv.y, bv.z).multiplyScalar(0.9).addScaledVector(out, beat ? (w.artery ? 1.4 + Math.random() * 1.6 : 0.6 + Math.random() * 0.8) : 0.08);
         spawnDrop(p, v, (beat ? 0.0045 : 0.0038) + Math.min(0.004, w.bleed * 0.003) + Math.random() * 0.002);
       }
     }
-    // lying still: it bleeds into a pool (the volume is the blood it is actually losing)
-    // (each wound feeds the ground under it; pools from two wounds run together)
-    if (still) for (const w of d.wounds) {
+    // down on the floor: each wound bleeds onto it, the blood it is actually losing. Lying still that's a pool; dragged
+    // or crawling it's a trail from the wound itself (pools from two wounds run together)
+    if (down) for (const w of d.wounds) {
       if (w.bleed < 0.05) continue;
       const p = fromC(w.part.body.pointToWorldFrame(w.local)), gy = groundY(p.x, p.z, p.y + 0.3);
-      if (p.y - gy < 0.4) poolFeed(p.x, p.z, gy, w.bleed * 8.5 * dt * (d.alive ? 1 : 0.6), w);
+      if (p.y - gy < 0.3) poolFeed(p.x, p.z, gy, w.bleed * 8.5 * dt * (d.alive ? 1 : 0.6));
     }
   }
   // droplets in flight: anything solid in the way stops them
@@ -8862,7 +8894,8 @@ function updateSmears(dt) {
       const touching = b.position.y - gy < rest + 0.05;
       if (touching && inPool(b.position.x, b.position.z, gy)) part.bloody = 1;            // lying or stepping in a pool
       const bl = part.bloody || 0;
-      if (!touching || bl < 0.04) { part.smear = null; continue; }
+      if (!touching) part.carry = 0;
+      if (!touching || (bl < 0.04 && !part.carry && !inPool(b.position.x, b.position.z, gy))) { part.smear = null; continue; }
       const cur = new THREE.Vector3(b.position.x, gy, b.position.z);
       if (isFoot && upright) {
         // bloody soles: a print each time the foot plants, fading step by step
@@ -8874,11 +8907,11 @@ function updateSmears(dt) {
         }
         continue;
       }
-      if (!part.smear) { part.smear = cur; part.smearN = 0; continue; }
+      if (!part.smear) { part.smear = cur; continue; }
       const L = cur.distanceTo(part.smear);
-      if (L < 0.05) continue;
-      if (L > 0.6) { part.smear = cur; part.smearN = 0; continue; }   // jumped (thrown): start a new streak
-      addSmear(part.smear, cur, _UPV, wid * (0.7 + 0.3 * bl) * (0.9 + Math.random() * 0.2), Math.min(0.95, 0.2 + bl * 0.8), !part.smearN++);
+      if (L < 0.02) continue;
+      if (L > 0.6) { part.smear = cur; continue; }                      // jumped (thrown): start again
+      flDrag(part, part.smear, cur, gy, wid, bl * L * 18);               // (soaked clothes give up ~18 ml a metre)
       part.bloody = Math.max(0, bl - L * 0.22);                         // runs out over a few metres
       part.smear = cur;
     }
