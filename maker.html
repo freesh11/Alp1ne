@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ragdoll City model maker</title>
+<meta name="claude:search" content="A character creator for the Ragdoll City physics game. Pick skin, hair, clothes and body shape on a turning 3D mannequin that idles, walks or runs, then save the character so it shows up in the game's crowd. Characters can be copied as short codes to another browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&display=swap">
+<style>
+:root { color-scheme: dark; --bg: #0d0f12; --panel: #15181c; --well: #1d2126; --line: rgba(235,231,220,0.14); --ink: #ece8dd; --muted: #a2a6ab; --accent: #f2c230; --accent-ink: #1a1508; --bad: #ff6a4a;
+  --display: "Big Shoulders Stencil Display", Impact, "Arial Narrow", sans-serif; --ui: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 500 16px/1.45 var(--ui); overflow-x: clip; }
+button, input, textarea { font: inherit; color: inherit; }
+button, a.btn { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--well); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
+button:hover, a.btn:hover { border-color: rgba(242,194,48,0.6); }
+a.btn { color: var(--ink); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<style>
+.app { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(320px, 460px); height: 100dvh; }
+.view { position: relative; background: radial-gradient(120% 90% at 50% 30%, #262b31 0%, #121418 60%, #0b0c0f 100%); overflow: hidden; }
+.view canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.view header { position: absolute; inset: 14px 16px auto 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; }
+.view header > * { pointer-events: auto; }
+.view h1 { margin: 0; font: 800 clamp(34px, 5vw, 52px)/0.95 var(--display); color: var(--accent); letter-spacing: 0.01em; }
+.view h1 small { display: block; font: 600 15px/1.3 var(--ui); color: var(--muted); letter-spacing: 0; margin-top: 4px; }
+.view footer { position: absolute; inset: auto 16px 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hint { color: var(--muted); font-size: 14px; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: rgba(13,15,18,0.7); }
+.seg button { border: 0; background: transparent; min-height: 40px; }
+.seg button[aria-pressed="true"] { background: rgba(242,194,48,0.18); color: var(--accent); }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 18px; }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; height: auto; }
+  .view { height: 52vh; position: sticky; top: 0; z-index: 2; }
+}
+</style>
+<div class="app">
+  <div class="view" id="view">
+    <p class="loading" id="loading">Loading the mannequin…</p>
+    <header>
+      <h1>Model maker<small>Ragdoll City characters</small></h1>
+      <a class="btn" href="index.html">Back to the game</a>
+    </header>
+    <footer>
+      <div class="seg" role="group" aria-label="Preview animation"><button type="button" data-anim="idle" aria-pressed="true">Idle</button><button type="button" data-anim="walk" aria-pressed="false">Walk</button><button type="button" data-anim="run" aria-pressed="false">Run</button></div>
+      <span class="hint">Drag to turn · pinch or scroll to zoom</span>
+    </footer>
+  </div>
+
+<style>
+.panel { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 48px; display: grid; gap: 22px; align-content: start; }
+.panel h2 { margin: 0 0 10px; font: 600 20px/1.15 var(--ui); }
+.panel h2 span { color: var(--muted); font-weight: 500; font-size: 15px; }
+.field { display: grid; gap: 6px; margin-bottom: 14px; }
+.field > label, .field > .lab { font-weight: 600; font-size: 15px; }
+.name { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--well); font-size: 17px; }
+.sw { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sw button { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,0.12); }
+.sw button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.sw label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; cursor: pointer; }
+.sw input[type=color] { width: 36px; height: 36px; border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.slider { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) 4.6em; align-items: center; gap: 8px; margin-bottom: 10px; }
+.slider .t { grid-column: 1 / -1; font-weight: 600; font-size: 15px; margin-bottom: -4px; }
+.slider small { color: var(--muted); font-size: 13px; } .slider small:last-child { text-align: right; }
+.slider input { width: 100%; accent-color: var(--accent); height: 32px; }
+.status { min-height: 1.4em; color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+.saved { display: grid; gap: 8px; }
+.card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); }
+.card.on { border-color: var(--accent); }
+.chips { display: grid; grid-template-columns: repeat(2, 14px); gap: 3px; }
+.chips i { width: 14px; height: 14px; border-radius: 3px; }
+.card b { font-weight: 600; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .acts { display: flex; gap: 6px; }
+.card .acts button { min-height: 38px; padding: 0 10px; font-size: 14px; }
+.card .acts button.del.sure { background: var(--bad); border-color: var(--bad); color: #1a0703; }
+.empty { color: var(--muted); font-size: 15px; margin: 0; }
+textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--well); font-size: 16px; resize: vertical; }
+.note { color: var(--muted); font-size: 14px; margin: 0; }
+@media (max-width: 760px) { .panel { border-left: 0; } }
+</style>
+  <main class="panel">
+    <section aria-labelledby="hLook">
+      <h2 id="hLook">Look</h2>
+      <div class="field"><label for="name">Name</label><input class="name" id="name" maxlength="24" autocomplete="off" placeholder="Shows over them when you aim"></div>
+      <div class="field"><span class="lab" id="lSkin">Skin</span><div class="sw" id="skin" role="group" aria-labelledby="lSkin"></div></div>
+      <div class="field"><span class="lab" id="lHair">Hair</span><div class="sw" id="hair" role="group" aria-labelledby="lHair"></div>
+        <div class="seg" role="group" aria-label="Hair length" id="hairLen"><button type="button" data-v="none">None</button><button type="button" data-v="short">Short</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="long">Long</button></div></div>
+      <div class="field"><span class="lab" id="lTop">Top</span><div class="sw" id="top" role="group" aria-labelledby="lTop"></div>
+        <div class="seg" role="group" aria-label="Sleeves" id="sleeves"><button type="button" data-v="long">Long sleeves</button><button type="button" data-v="short">Short sleeves</button></div></div>
+      <div class="field"><span class="lab" id="lBottom">Trousers</span><div class="sw" id="bottom" role="group" aria-labelledby="lBottom"></div></div>
+      <div class="field"><span class="lab" id="lShoe">Shoes</span><div class="sw" id="shoe" role="group" aria-labelledby="lShoe"></div></div>
+    </section>
+
+    <section aria-labelledby="hBody">
+      <h2 id="hBody">Body <span>· the skeleton stays the same, so it moves and falls like everyone else</span></h2>
+      <div id="sliders"></div>
+    </section>
+
+    <section aria-labelledby="hSave">
+      <h2 id="hSave">Save</h2>
+      <div class="row"><button class="primary" type="button" id="save">Save character</button><button type="button" id="saveNew" hidden>Save as new</button><button type="button" id="random">Randomize</button><button type="button" id="fresh">New</button></div>
+      <p class="status" id="status" role="status"></p>
+    </section>
+
+    <section aria-labelledby="hSaved">
+      <h2 id="hSaved">Your characters <span id="count"></span></h2>
+      <div class="saved" id="saved"></div>
+      <p class="note" style="margin-top:10px">In the game, open the menu and set Crowd to Mix or Mine to see them in the yard.</p>
+    </section>
+
+    <section aria-labelledby="hCodes">
+      <h2 id="hCodes">Codes</h2>
+      <p class="note" style="margin-bottom:10px">Characters are saved in this browser. To take them to another browser or device, copy their codes and paste them under Import code, here or in the game menu.</p>
+      <div class="row" style="margin-bottom:10px"><button type="button" id="copyAll">Copy all codes</button></div>
+      <textarea id="codeOut" rows="3" readonly hidden aria-label="Codes to copy"></textarea>
+      <form id="imp" class="field" style="margin-top:10px"><label for="codeIn">Import code</label><textarea id="codeIn" rows="3" placeholder="Paste one or more codes (RC1:…)"></textarea><div class="row"><button type="submit">Add</button></div></form>
+    </section>
+  </main>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { DRESS, HAIR, randomLook, cleanLook, loadLooks, saveLooks, encodeLook, decodeLooks, dressMesh, STORAGE_KEY } from './character.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// ---- what's being made ----
+let look = cleanLook({ ...randomLook(), name: '' }), editing = null, lastHair = look.hair || DRESS.hair[0];
+const SLIDERS = [
+  { k: 'build', t: 'Build', lo: 'Thin', hi: 'Heavy', min: -1, max: 1 },
+  { k: 'muscle', t: 'Muscle', lo: 'Soft', hi: 'Strong', min: 0, max: 1 },
+  { k: 'belly', t: 'Belly', lo: 'Flat', hi: 'Round', min: 0, max: 1 },
+  { k: 'hips', t: 'Hips', lo: 'Narrow', hi: 'Wide', min: -1, max: 1 },
+  { k: 'head', t: 'Head', lo: 'Small', hi: 'Large', min: -1, max: 1 },
+];
+const EXTRA = { skin: ['#ffe0c7', '#3f2618'], hair: ['#e8d7a8', '#2b3b6a', '#6c2a7a'], top: ['#f2c230', '#ffffff', '#2d6f63', '#e46a9b'], bottom: ['#a99b80', '#7a2330'], shoe: ['#b0352a', '#3f5f8c'] };
+
+// ---- the panel ----
+function swatches(key) {
+  const cols = [...new Set([...DRESS[key], ...(EXTRA[key] || [])])];
+  $(key).innerHTML = cols.map(c => `<button type="button" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="false"></button>`).join('')
+    + `<label>Custom <input type="color" data-custom value="${DRESS[key][0]}"></label>`;
+  $(key).addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (!b) return; set(key, b.dataset.c); });
+  $(key).querySelector('[data-custom]').addEventListener('input', e => set(key, e.target.value));
+}
+['skin', 'hair', 'top', 'bottom', 'shoe'].forEach(swatches);
+$('sliders').innerHTML = SLIDERS.map(s => `<div class="slider"><label class="t" for="s_${s.k}">${s.t}</label><small>${s.lo}</small><input type="range" id="s_${s.k}" min="${s.min}" max="${s.max}" step="0.01"><small>${s.hi}</small></div>`).join('');
+SLIDERS.forEach(s => $('s_' + s.k).addEventListener('input', e => { look[s.k] = +e.target.value; dirty(); }));
+$('name').addEventListener('input', e => { look.name = e.target.value.slice(0, 24); renderSaved(); });
+$('hairLen').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v;
+  if (v === 'none') look.hair = null; else { look.hair = look.hair || lastHair; look.hairLen = HAIR[v]; } sync(); dirty(); });
+$('sleeves').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; look.sleeves = b.dataset.v; sync(); dirty(); });
+
+function set(key, c) {
+  if (key === 'hair') { lastHair = c; look.hair = c; if (!look.hairLen) look.hairLen = HAIR.short; } else look[key] = c;
+  sync(); dirty();
+}
+const hairKey = () => !look.hair ? 'none' : look.hairLen < 0.85 ? 'short' : look.hairLen < 1.4 ? 'medium' : 'long';
+// the controls show the look
+function sync() {
+  $('name').value = look.name;
+  for (const key of ['skin', 'hair', 'top', 'bottom', 'shoe']) {
+    const cur = key === 'hair' ? look.hair : look[key];
+    let hit = false;
+    $(key).querySelectorAll('button[data-c]').forEach(b => { const on = b.dataset.c === cur; hit ||= on; b.setAttribute('aria-pressed', String(on)); });
+    if (cur && !hit) $(key).querySelector('[data-custom]').value = cur;
+  }
+  $('hairLen').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === hairKey())));
+  $('sleeves').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === look.sleeves)));
+  SLIDERS.forEach(s => { $('s_' + s.k).value = look[s.k]; });
+  $('save').textContent = editing ? 'Save changes' : 'Save character';
+  $('saveNew').hidden = !editing;
+}
+
+// ---- saving ----
+const say = t => { $('status').textContent = t; };
+function save(asNew) {
+  const list = loadLooks();
+  const l = cleanLook({ ...look, name: look.name.trim() || 'Character ' + (list.length + 1), id: !asNew && editing ? editing : undefined });
+  const i = list.findIndex(x => x.id === l.id);
+  if (i >= 0) list[i] = l; else list.push(l);
+  if (!saveLooks(list)) { say('This browser won\'t let the page save (storage is blocked). Copy the code below instead.'); showCodes([l]); return; }
+  look = { ...l }; editing = l.id; sync(); renderSaved();
+  say((i >= 0 ? 'Saved changes to ' : 'Saved ') + l.name + '. It\'s in the game now.');
+}
+$('save').addEventListener('click', () => save(false));
+$('saveNew').addEventListener('click', () => save(true));
+$('random').addEventListener('click', () => { look = cleanLook({ ...randomLook(), name: look.name, id: look.id }); lastHair = look.hair || lastHair; sync(); dirty(); say(''); });
+$('fresh').addEventListener('click', () => { editing = null; look = cleanLook({ ...randomLook(), name: '' }); sync(); dirty(); renderSaved(); say('Started a new character.'); });
+
+function renderSaved() {
+  const list = loadLooks();
+  $('count').textContent = list.length ? '· ' + list.length : '';
+  $('saved').innerHTML = list.length ? list.map(l => `<div class="card${l.id === editing ? ' on' : ''}" data-id="${esc(l.id)}">
+      <span class="chips" aria-hidden="true"><i style="background:${l.skin}"></i><i style="background:${l.hair || l.skin}"></i><i style="background:${l.top}"></i><i style="background:${l.bottom}"></i></span>
+      <b>${esc(l.name || 'Unnamed')}</b>
+      <span class="acts"><button type="button" data-a="edit">Edit</button><button type="button" data-a="copy">Copy code</button><button type="button" class="del" data-a="del" aria-label="Delete ${esc(l.name || 'Unnamed')}">Delete</button></span></div>`).join('')
+    : '<p class="empty">Nothing saved yet. Make someone above and press Save character.</p>';
+}
+$('saved').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const id = b.closest('.card').dataset.id, list = loadLooks(), l = list.find(x => x.id === id); if (!l) return renderSaved();
+  if (b.dataset.a === 'edit') { look = { ...l }; editing = l.id; lastHair = l.hair || lastHair; sync(); dirty(); renderSaved(); say('Editing ' + (l.name || 'Unnamed') + '.'); }
+  else if (b.dataset.a === 'copy') copyCodes([l]);
+  else if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { b.classList.remove('sure'); b.textContent = 'Delete'; } }, 3000); }
+  else { saveLooks(list.filter(x => x.id !== id)); if (editing === id) { editing = null; sync(); } renderSaved(); say('Deleted ' + (l.name || 'Unnamed') + '.'); }
+});
+
+// ---- codes ----
+function showCodes(ls) { const t = $('codeOut'); t.value = ls.map(encodeLook).join('\n'); t.hidden = false; t.focus(); t.select(); }
+async function copyCodes(ls) {
+  if (!ls.length) { say('Nothing to copy yet.'); return; }
+  try { await navigator.clipboard.writeText(ls.map(encodeLook).join('\n')); say(ls.length === 1 ? 'Copied ' + (ls[0].name || 'the') + '\'s code.' : 'Copied ' + ls.length + ' codes.'); }
+  catch (e) { showCodes(ls); say('Couldn\'t copy here: the code is selected below, copy it yourself.'); }
+}
+$('copyAll').addEventListener('click', () => copyCodes(loadLooks()));
+$('imp').addEventListener('submit', e => {
+  e.preventDefault();
+  const add = decodeLooks($('codeIn').value);
+  if (!add.length) { say('No character code found in that text.'); return; }
+  if (!saveLooks(loadLooks().concat(add))) { say('This browser won\'t let the page save (storage is blocked).'); return; }
+  $('codeIn').value = ''; renderSaved(); say('Added ' + add.map(l => l.name || 'Unnamed').join(', ') + '.');
+});
+window.addEventListener('storage', e => { if (e.key === STORAGE_KEY) renderSaved(); });   // (changed in the game in another tab)
+sync(); renderSaved();
+
+// ---- the 3D preview ----
+const view = $('view'), renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x000000, 0); view.prepend(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+camera.position.set(0.9, 1.35, 4.4);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.add(new THREE.HemisphereLight(0xd8e2ee, 0x2a2622, 0.9));
+const key = new THREE.DirectionalLight(0xfff2dc, 2.2); key.position.set(2.5, 4.5, 3); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
+Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 2.5, bottom: -0.5, near: 0.5, far: 12 }); key.shadow.bias = -0.0005; scene.add(key);
+const rim = new THREE.DirectionalLight(0xf2c230, 1.1); rim.position.set(-3, 2.5, -3); scene.add(rim);
+{ const floor = new THREE.Mesh(new THREE.CircleGeometry(1.6, 64), new THREE.MeshStandardMaterial({ color: 0x2a2f35, roughness: 0.9 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.58, 1.62, 96), new THREE.MeshBasicMaterial({ color: 0xf2c230, transparent: true, opacity: 0.5 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.002; scene.add(ring); }
+const controls = new OrbitControls(camera, renderer.domElement);
+Object.assign(controls, { enablePan: false, enableDamping: true, minDistance: 1.6, maxDistance: 7, maxPolarAngle: Math.PI * 0.53 });
+controls.target.set(0, 0.95, 0); controls.update();
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix(); }
+const ro = new ResizeObserver(resize); ro.observe(view); resize();
+
+const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.68, metalness: 0, envMapIntensity: 0.7 });
+let meshes = [], geo0 = [], mixer = null, actions = {}, needs = true;
+function dirty() { needs = true; }
+function rebuild() {
+  needs = false;
+  meshes.forEach((m, i) => { if (m.geometry !== geo0[i]) m.geometry.dispose(); m.geometry = geo0[i].clone(); dressMesh(m, look); });
+}
+function play(name) {
+  for (const [n, a] of Object.entries(actions)) a.enabled && n !== name && a.fadeOut(0.25);
+  const a = actions[name]; if (a) { a.reset().setEffectiveWeight(1).fadeIn(0.25).play(); }
+  document.querySelectorAll('[data-anim]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.anim === name)));
+}
+document.querySelectorAll('[data-anim]').forEach(b => b.addEventListener('click', () => play(b.dataset.anim)));
+
+// the mannequin ships as a base64 script next to the page, like the game's
+function loadModel() {
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement('script'); sc.src = 'xbot-model.js';
+    sc.onload = () => { try { const bin = atob(window.__XBOT_GLB), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); delete window.__XBOT_GLB; new GLTFLoader().parse(buf.buffer, '', resolve, reject); } catch (e) { reject(e); } };
+    sc.onerror = () => reject(new Error('xbot-model.js did not load'));
+    document.head.appendChild(sc);
+  });
+}
+loadModel().then(gltf => {
+  const root = gltf.scene, bone = {};
+  root.traverse(o => { if (o.isSkinnedMesh) { o.castShadow = true; o.frustumCulled = false; o.material = mat; meshes.push(o); geo0.push(o.geometry); } if (/^mixamorig/.test(o.name)) bone[o.name.replace(/^mixamorig:?/, '')] = o; });
+  root.updateMatrixWorld(true);
+  const W = n => bone[n].getWorldPosition(new THREE.Vector3());
+  if (bone.LeftToeBase && W('LeftToeBase').z - W('LeftFoot').z < 0) root.rotation.y = Math.PI;      // facing the camera
+  scene.add(root);
+  mixer = new THREE.AnimationMixer(root);
+  for (const n of ['idle', 'walk', 'run']) {
+    const c = gltf.animations.find(a => a.name === n); if (!c) continue;
+    const clip = c.clone();
+    for (const tr of clip.tracks) if (/Hips\.position$/.test(tr.name)) for (let i = 0; i < tr.values.length; i += 3) { tr.values[i] = tr.values[0]; tr.values[i + 2] = tr.values[2]; }   // walks on the spot
+    actions[n] = mixer.clipAction(clip);
+  }
+  play('idle');
+  $('loading').remove();
+}).catch(e => { $('loading').textContent = 'The mannequin didn\'t load. Reload the page to try again.'; console.error(e); });
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(0.05, clock.getDelta());
+  if (needs && meshes.length) rebuild();
+  if (mixer) mixer.update(dt);
+  controls.update(); renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

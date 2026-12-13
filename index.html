@@ -1,6 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <meta charset="utf-8">
 <title>Ragdoll City</title>
+<meta name="claude:search" content="A first-person browser physics shooter in a walled sandbox yard. Every person is an active ragdoll that staggers, catches its fall, tumbles and fights on the ground when shot. Characters made in the companion model maker can be brought into the crowd.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@700;900&family=Noto+Serif+JP:wght@700;900&display=swap">
@@ -180,6 +181,11 @@ body.tools-open .stats, body.tools-open .log { visibility: hidden; }
 .seg button[aria-pressed="true"] { background: rgba(242,194,48,0.18); color: var(--accent); }
 .opt { border: 1px solid var(--line); }
 .opt[aria-pressed="false"] { color: var(--muted); }
+a.opt { display: inline-block; text-decoration: none; }
+.chars-info { margin: 0 0 9px; font: 500 13px/1.35 var(--font-ui); color: var(--muted); }
+.chars-import { display: grid; gap: 8px; margin-top: 10px; }
+.chars-import textarea { font: 500 16px/1.3 var(--font-mono); background: #15181c; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
+.chars-import .opt { justify-self: start; } #charMsg { font: 500 12.5px/1.3 var(--font-ui); color: var(--muted); }
 .menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .keys summary { cursor: pointer; font: 500 11px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); padding: 4px 0; }
 .keys .kgrid { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 10px 0 0; font: 500 12.5px/1.3 var(--font-mono); }
@@ -375,6 +381,16 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
           </button>
         </div>
       </section>
+      <section aria-labelledby="charH">
+        <h2 id="charH">Characters</h2>
+        <p class="chars-info" id="charInfo">Make people in the model maker; they show up in the yard.</p>
+        <div class="opts">
+          <div class="seg" role="group" aria-label="Who is out in the yard"><span>Crowd</span><button type="button" data-crowd="random" aria-pressed="false">Random</button><button type="button" data-crowd="mix" aria-pressed="false">Mix</button><button type="button" data-crowd="mine" aria-pressed="false">Mine</button></div>
+          <a class="opt" href="maker.html">Model maker</a>
+          <button class="opt" type="button" id="charImportBtn" aria-expanded="false" aria-controls="charImport">Import code</button>
+        </div>
+        <form class="chars-import" id="charImport" hidden><textarea id="charCode" rows="3" aria-label="Character codes" placeholder="Paste one or more character codes (RC1:…)"></textarea><button class="opt" type="submit">Add</button><span id="charMsg" role="status"></span></form>
+      </section>
       <div class="opts">
         <div class="seg" role="group" aria-label="Graphics quality"><span>Graphics</span><button type="button" data-gfx="balanced" aria-pressed="false">Balanced</button><button type="button" data-gfx="high" aria-pressed="false">High</button><button type="button" data-gfx="ultra" aria-pressed="false">Ultra</button></div>
         <button class="opt" type="button" id="optSound" aria-pressed="true">Sound</button>
@@ -433,6 +449,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { randomLook, loadLooks, saveLooks, decodeLooks, dressMesh, paintByBone, STORAGE_KEY } from './character.js';
 
 // ================= constants =================
 const G = 9.81;
@@ -5038,28 +5055,12 @@ function addCapsule(body, r, len) {
 // ================= mannequin template =================
 let T = null;
 const matSkin = new THREE.MeshPhysicalMaterial({ color: '#d4d0c7', roughness: 0.42, metalness: 0.0, clearcoat: 0.5, clearcoatRoughness: 0.35 });
-// what people wear: skin, a top (long or short sleeves), trousers, shoes; each dummy gets its own mix
+// what people look like (character.js): a random passer-by, or one of the characters made in the model maker
 const DUMMY_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.68, metalness: 0.0 });
-const DRESS = { skin: ['#f1d3b8', '#e2b48f', '#c48b62', '#94603e', '#5e3b25'], top: ['#2f4a6d', '#8c2f2f', '#e6e2d8', '#3d5c3a', '#d4a03e', '#1f1f22', '#6b4f7a', '#c75b39', '#7d8a96'],
-  bottom: ['#273149', '#1c1c1e', '#4a4a48', '#6b5a44', '#33402c', '#5b6f8c'], shoe: ['#141414', '#e4e4e2', '#5a3d2a', '#2a2a30'],
-  hair: ['#17120e', '#17120e', '#3b2a1e', '#5a3c24', '#a8834f', '#8a8580'] };
-// hair: the top and back of the head, found in the body's rest shape (the face is the side the toes point to)
-function paintHair(mesh, col, len) {
-  const g = mesh.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, C = g.attributes.color;
-  const names = mesh.skeleton.bones.map(b => b.name.replace(/^mixamorig:?/, ''));
-  const main = i => { let bk = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; bk = k; } } return names[si.getComponent(i, bk)]; };
-  const head = [], toe = [], foot = [];
-  for (let i = 0; i < pos.count; i++) { const n = main(i); if (n === 'Head') head.push(i); else if (/ToeBase/.test(n)) toe.push(i); else if (/Foot$/.test(n)) foot.push(i); }
-  if (head.length < 20 || !toe.length || !foot.length) return;
-  const mz = l => l.reduce((a, i) => a + pos.getZ(i), 0) / l.length, fwd = Math.sign(mz(toe) - mz(foot)) || 1;
-  let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  for (const i of head) { const y = pos.getY(i), z = pos.getZ(i) * fwd; y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-  const h = y1 - y0, d = z1 - z0;
-  for (const i of head) {
-    const y = (pos.getY(i) - y0) / h, z = (pos.getZ(i) * fwd - z0) / d;          // 0 = chin / back of head, 1 = crown / face
-    const k = smooth((y - (0.69 - 0.25 * (1 - z) * len)) / 0.05);                // the hairline: high at the brow, lower round the back
-    if (k > 0) C.setXYZ(i, C.getX(i) + (col.r - C.getX(i)) * k, C.getY(i) + (col.g - C.getY(i)) * k, C.getZ(i) + (col.b - C.getZ(i)) * k);
-  }
+const CROWD = { mode: (() => { try { const m = localStorage.getItem('ragdoll-city-crowd'); return m === 'random' || m === 'mine' ? m : 'mix'; } catch (e) { return 'mix'; } })() };
+function pickLook() {
+  const mine = CROWD.mode === 'random' ? [] : loadLooks();
+  return mine.length && (CROWD.mode === 'mine' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : randomLook();
 }
 const matJoints = new THREE.MeshStandardMaterial({ color: '#34373c', roughness: 0.35, metalness: 0.55 });
 function buildTemplate(gltf) {
@@ -5407,7 +5408,7 @@ const matHole = new THREE.MeshBasicMaterial({ color: '#1d1c1a', polygonOffset: t
 class Dummy {
   constructor(x, z, yaw, behaviour, y) {
     this.id = nextId++;
-    this.name = 'Dummy ' + String(this.id).padStart(2, '0');
+    this.name = this.baseName = 'Dummy ' + String(this.id).padStart(2, '0');
     for (let b = DUMMY_BIT0; b < DUMMY_BIT0 + 16; b++) if (!usedBits.has(b)) { this.bit = b; break; }
     usedBits.add(this.bit);
     this.group = 1 << this.bit;
@@ -5651,12 +5652,11 @@ class Dummy {
     return out;
   }
 
-  dressUp() {   // its own copy of the body, coloured bone by bone (cops repaint theirs as a uniform)
-    const r = a => new THREE.Color(a[Math.floor(Math.random() * a.length)]);
-    const skin = r(DRESS.skin), top = r(DRESS.top), bottom = r(DRESS.bottom), shoe = r(DRESS.shoe), short = Math.random() < 0.45;
-    const pick = n => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(n) || (short && /ForeArm/.test(n)) ? skin : /Foot|Toe/.test(n) ? shoe : /UpLeg|Leg|Hips/.test(n) ? bottom : top;
-    const hair = Math.random() < 0.9 ? r(DRESS.hair) : null, len = 0.6 + Math.random() * 1.2;
-    for (const m of this.meshes) { m.geometry = m.geometry.clone(); paintByBone(m, pick); if (hair) paintHair(m, hair, len); m.material = DUMMY_MAT; }
+  // its own copy of the body in its own clothes and shape (cops repaint theirs as a uniform); a made character brings its name
+  dressUp(look = pickLook()) {
+    if (!this.geo0) this.geo0 = this.meshes.map(m => m.geometry);                 // (the shared rest body, to dress again from)
+    this.look = look; this.name = look.name || this.baseName;
+    this.meshes.forEach((m, i) => { if (m.geometry !== this.geo0[i]) m.geometry.dispose(); m.geometry = this.geo0[i].clone(); dressMesh(m, look); m.material = DUMMY_MAT; });
   }
   setState(s) { this.state = s; this.stateT = 0; if (s === 'stand') this.gripFeet(false); }
   // standing, the boots slide a little so the stepping can place them; going down, they grip, so it doesn't skate on its heels
@@ -11656,17 +11656,6 @@ function copColours(mesh) {
   const skin = new THREE.Color('#d4d0c7'), shirt = new THREE.Color(MAP.id === 'world' ? '#86abd2' : '#1d2740'), pants = new THREE.Color(MAP.id === 'world' ? '#1b2238' : '#161a24'), shoe = new THREE.Color('#0c0c0d');
   paintByBone(mesh, name => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(name) ? skin : /Foot|Toe/.test(name) ? shoe : /UpLeg|Leg/.test(name) ? pants : shirt);
 }
-function paintByBone(mesh, pick) {
-  const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = mesh.skeleton.bones.map(b => b.name.replace(/^mixamorig:?/, ''));
-  const n = si.count, col = new Float32Array(n * 3);
-  const bc = bones.map(b => pick(b));                                          // (each bone's colour, worked out once)
-  for (let i = 0; i < n; i++) {
-    let r = 0, gg = 0, b = 0;
-    for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k), c = w > 0 && bc[si.getComponent(i, k)]; if (c) { r += c.r * w; gg += c.g * w; b += c.b * w; } }
-    col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-}
 // a peaked cap, a badge, a duty pistol
 const COP_KIT = (() => {
   const navy = new THREE.MeshStandardMaterial({ color: '#1b2236', roughness: 0.7 }), peak = new THREE.MeshStandardMaterial({ color: '#0d0e10', roughness: 0.25, metalness: 0.3 });
@@ -12931,6 +12920,31 @@ function continueGame() {
 goBtn.addEventListener('click', e => { e.stopPropagation(); continueGame(); });
 document.querySelectorAll('.map').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); startMap(b.dataset.map); }));
 document.querySelectorAll('[data-gfx]').forEach(b => b.addEventListener('click', () => applyQuality(b.dataset.gfx, true)));
+// ---- characters from the model maker: who's in the crowd, and importing codes from another browser ----
+function charInfo() {
+  const L = loadLooks(), n = L.length, names = L.map(l => l.name || 'Unnamed');
+  document.getElementById('charInfo').textContent = n ? n + (n === 1 ? ' character' : ' characters') + ' saved in this browser: ' + names.slice(0, 6).join(', ') + (n > 6 ? ' and ' + (n - 6) + ' more' : '') + '.'
+    : 'Make people in the model maker; they show up in the yard.';
+  document.querySelectorAll('[data-crowd]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.crowd === CROWD.mode)));
+}
+function redressCrowd() { for (const d of dummies) if (!d.cop && !d.gone) d.dressUp(); }
+document.querySelectorAll('[data-crowd]').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation(); CROWD.mode = b.dataset.crowd; try { localStorage.setItem('ragdoll-city-crowd', CROWD.mode); } catch (er) { /* not remembered */ }
+  charInfo(); redressCrowd();
+}));
+{ const btn = document.getElementById('charImportBtn'), form = document.getElementById('charImport'), ta = document.getElementById('charCode'), msg = document.getElementById('charMsg');
+  btn.addEventListener('click', e => { e.stopPropagation(); form.hidden = !form.hidden; btn.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) ta.focus(); });
+  form.addEventListener('click', e => e.stopPropagation());
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const add = decodeLooks(ta.value);
+    if (!add.length) { msg.textContent = 'No character code found in that text.'; return; }
+    if (!saveLooks(loadLooks().concat(add))) { msg.textContent = 'This browser won\'t let the game save (storage is blocked).'; return; }
+    msg.textContent = 'Added ' + add.map(l => l.name || 'Unnamed').join(', ') + '.'; ta.value = ''; charInfo();
+    if (CROWD.mode !== 'random') redressCrowd();
+  }); }
+window.addEventListener('storage', e => { if (e.key === STORAGE_KEY) charInfo(); });     // (saved in the model maker in another tab)
+charInfo();
 function todButtons() { document.querySelectorAll('[data-tod]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tod === TK.tod))); }
 document.querySelectorAll('[data-tod]').forEach(b => b.addEventListener('click', () => { TK.tod = b.dataset.tod; try { localStorage.setItem('ragdoll-city-tod', TK.tod); } catch (e) { /* ignore */ } if (MAP.id === 'world') tkSetTime(TK.tod); todButtons(); }));
 todButtons();
