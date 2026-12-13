@@ -729,6 +729,20 @@ world.collisionMatrix = new PairSet(); world.collisionMatrixPrevious = new PairS
     const g = n.x * (bj.position.x + rj.x - bi.position.x - ri.x) + n.y * (bj.position.y + rj.y - bi.position.y - ri.y) + n.z * (bj.position.z + rj.z - bi.position.z - ri.z);
     return g < -CAP ? B + (g + CAP) * this.a : B;
   }; }
+// a body's own limbs collide with the rest of it (arms with the torso, head, legs and the other arm; one leg with the
+// other), so a falling or lying body can't fold an arm through its own chest. Parts that share a joint never touch.
+const SELF = new Set();
+{ const arm = n => /^[uf]arm/.test(n), leg = n => /^(thigh|shin|foot)/.test(n), side = n => n.slice(-1);
+  for (const a of SEGS) for (const b of SEGS) {
+    if (a === b || a.pi === J[b.n] || b.pi === J[a.n]) continue;
+    if ((arm(a.n) && !(arm(b.n) && side(a.n) === side(b.n))) || (leg(a.n) && leg(b.n) && side(a.n) !== side(b.n))) { SELF.add(J[a.n] * NJ + J[b.n]); SELF.add(J[b.n] * NJ + J[a.n]); }
+  } }
+{ const nb = CANNON.Broadphase.prototype.needBroadphaseCollision;
+  CANNON.Broadphase.prototype.needBroadphaseCollision = function (a, b) {
+    const ua = a.userData, ub = b.userData;
+    if (ua && ub && ua.dummy && ua.dummy === ub.dummy) return SELF.has(ua.idx * NJ + ub.idx);
+    return nb.call(this, a, b);
+  }; }
 world.allowSleep = true;
 world.solver.iterations = TOUCH ? 12 : 16;
 world.defaultContactMaterial.friction = 0.6;
