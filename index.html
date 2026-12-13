@@ -469,7 +469,7 @@ const NJ = SEGS.length;
 const J = Object.fromEntries(SEGS.map((s, i) => [s.n, i]));
 SEGS.forEach(s => { s.pi = s.parent ? J[s.parent] : -1; });
 const LABEL = { pelvis: 'pelvis', abdomen: 'stomach', chest: 'chest', head: 'head', uarmL: 'left arm', farmL: 'left arm', uarmR: 'right arm', farmR: 'right arm', thighL: 'left leg', shinL: 'left leg', footL: 'left foot', thighR: 'right leg', shinR: 'right leg', footR: 'right foot' };
-const IMPULSE = { pelvis: 15, torso: 16, head: 7, arm: 6.5, leg: 9 };     // a bullet jolts a body; it doesn't throw it (the muscles giving way do that)
+const IMPULSE = { pelvis: 18, torso: 20, head: 8.5, arm: 9, leg: 11 };     // a bullet jolts a body; it doesn't throw it (the muscles giving way do that)
 // how hard a hit shoves the whole body (m/s), which the dummy then has to catch with its feet
 const PUSH = { pelvis: 0.5, torso: 0.55, head: 0.3, arm: 0.15, leg: 0.25 };        // (the hit itself rarely puts anyone down: legs and nerve do)
 let UPPER_L = 0.28, LOWER_L = 0.31;
@@ -5667,9 +5667,14 @@ class Dummy {
     const seg = part.seg, zone = seg.zone;
     // cannon-es wants the hit point relative to the body's centre
     this.recoil = Math.max(0, (this.recoil || 0) - (simTime - (this.recoilT || 0)) * 2.5); this.recoilT = simTime;
-    const dim = 1 / (1 + this.recoil * 0.9); this.recoil += wpn.pellet ? 0.22 : 1;     // each hit in a quick burst moves it less than the one before
+    const dim = 1 / (1 + this.recoil * 0.6); this.recoil += wpn.pellet ? 0.1 : 0.45;   // each hit in a quick burst moves it a little less than the one before
+    this.yieldT = simTime + (wpn.pellet ? 0.16 : 0.12);                                // the whole body gives with the hit for a moment before the muscles catch it
     part.body.applyImpulse(toC(dir.clone().multiplyScalar(IMPULSE[zone] * wpn.push * dim)), toC(point).vsub(part.body.position));
-    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.35 : 1.1) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
+    if (seg.n === 'uarmL' || seg.n === 'uarmR') {                                       // a shoulder hit drives the shoulder back: the chest turns with it
+      const ch = this.parts[J.chest].body, sh = toC(seg.p.clone().sub(SEGS[J.chest].c)); ch.quaternion.vmult(sh, sh);
+      ch.applyImpulse(toC(dir.clone().multiplyScalar(IMPULSE.arm * 0.9 * wpn.push * dim)), sh);
+    }
+    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.45 : 1.6) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
     { const k = wpn.pellet ? 0.8 : 1, i0 = J[seg.n]; part.kick = Math.max(part.kick, k);
       for (const q of this.parts) if (q.seg.pi === i0 || J[q.seg.n] === seg.pi) q.kick = Math.max(q.kick, k * 0.7);
       for (const q of this.parts) q.kick = Math.max(q.kick, 0.25 * k); }
@@ -6167,6 +6172,7 @@ class Dummy {
     }
     const stumbling = this.state === 'stand' && (pushL > 0.22 || !!this.topple);
     this.hold = this.topple ? 0.15 : stumbling ? 0.4 : this.state === 'dying' ? 0.5 : 1;
+    if (simTime < (this.yieldT || 0)) this.hold = Math.min(this.hold, 0.3);
     const chestY = this.parts[J.chest].body.position.y, floorY = groundY(pel.x, pel.z, pel.y + 0.4);
     switch (this.state) {
       case 'stand': {
