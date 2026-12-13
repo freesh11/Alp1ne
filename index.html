@@ -6124,11 +6124,7 @@ class Dummy {
     _m2.compose(_pv.set(b.position.x, b.position.y, b.position.z), _qv.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w), ONE).multiply(T.O[J[part.seg.n]]);
     _m2.invert().multiply(_m1).decompose(m.position, m.quaternion, m.scale);
     if (exit) { m.scale.multiply(_pv.set(1.5 + Math.random() * 0.8, 1.3 + Math.random() * 0.8, 1)); m.rotateZ(Math.random() * 6.3); }   // an exit wound: bigger, torn, not round
-    const st = new THREE.Mesh(bloodStainGeo, matBloodStain);
-    st.position.z = -0.0008; st.rotation.z = Math.random() * Math.PI * 2;
-    const sz = (part.seg.zone === 'torso' || part.seg.zone === 'pelvis' ? 0.045 : 0.032) * (0.8 + Math.random() * 0.4);
-    st.scale.set(sz, sz * (1 + Math.random() * 0.5), 1); m.add(st);
-    bone.add(m); this.holes.push(m); bodyRun(m);
+    bone.add(m); this.holes.push(m);
     if (this.holes.length > 24) { const h = this.holes.shift(); h.parent && h.parent.remove(h); }
   }
 
@@ -8415,7 +8411,7 @@ class BloodLayer {
 }
 const cellUV = c => [(c % 4) * 0.25, Math.floor(c / 4) * 0.5];        // (the canvas goes up unflipped: its top row of pictures is v 0–0.5)
 const B = {
-  dropMax: Math.round(900 * BQ), drops: [], bodyRuns: [],
+  dropMax: Math.round(900 * BQ), drops: [],
   splats: new BloodLayer(bloodAtlas, Math.round(1400 * BQ), { dry: 110, r0: 0.1, r1: 0.7, offset: -4, atlas: true }, 2),
 };
 // droplets in the air: stretched along their flight, wet and glossy
@@ -8423,13 +8419,6 @@ const matBloodDrop = new THREE.MeshStandardMaterial({ color: '#7a0303', emissive
 B.dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), matBloodDrop, B.dropMax);
 B.dropMesh.count = 0; B.dropMesh.frustumCulled = false; B.dropMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(B.dropMesh);
 // the stain round a bullet hole in the body, and the trickle running from it
-const matBloodStain = new THREE.MeshStandardMaterial({ map: canvasTex(64, (x, s) => { const g = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.55, 'rgba(255,255,255,0.85)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, s, s); }),
-  color: '#4a0303', roughness: 0.3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-const bloodStainGeo = new THREE.PlaneGeometry(1, 1);
-const matBodyRun = new THREE.MeshStandardMaterial({ map: canvasTex(64, (x, s) => {
-  x.fillStyle = '#fff'; x.beginPath(); x.moveTo(s / 2 - 7, 0); x.quadraticCurveTo(s / 2 - 5, s * 0.7, s / 2 - 9, s * 0.86); x.arc(s / 2, s * 0.86, 9, Math.PI, 0, true); x.quadraticCurveTo(s / 2 + 5, s * 0.7, s / 2 + 7, 0); x.fill(); }),
-  color: '#520303', roughness: 0.22, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-const bodyRunGeo = new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0);
 
 const _bv = new THREE.Vector3(), _bo = new THREE.Object3D(), _bq = new THREE.Quaternion(), _dM = new THREE.Matrix4(), _UPV = new THREE.Vector3(0, 1, 0), _ZV = new THREE.Vector3(0, 0, 1);
 const _dX = new THREE.Vector3(), _dY = new THREE.Vector3(), _dZ = new THREE.Vector3(), _dP = new THREE.Vector3(), _dQ = new THREE.Vector3();
@@ -8538,8 +8527,16 @@ function flMaterial(tex, U, V) {
   const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.05, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.onBeforeCompile = sh => {
     sh.uniforms.uU = { value: U }; sh.uniforms.uV = { value: V };
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uU, uV;').replace('#include <map_fragment>', `
-        vec4 fl = texture2D(map, vMapUv); float e = ${(1 / FL.n).toFixed(5)};
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        uniform vec3 uU, uV;
+        // a cubic B-spline through the cells (four taps): one cell of blood reads as a round drop, not a square
+        vec4 flSmooth(sampler2D t, vec2 uv) {
+          float n = ${FL.n}.0; vec2 p = uv * n - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
+          vec2 w0 = (-f3 + 3.0 * f2 - 3.0 * f + 1.0) / 6.0, w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0, w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0, w3 = f3 / 6.0;
+          vec2 g0 = w0 + w1, g1 = w2 + w3, h0 = (i - 0.5 + w1 / g0) / n, h1 = (i + 1.5 + w3 / g1) / n;
+          return g0.y * (g0.x * texture2D(t, vec2(h0.x, h0.y)) + g1.x * texture2D(t, vec2(h1.x, h0.y))) + g1.y * (g0.x * texture2D(t, vec2(h0.x, h1.y)) + g1.x * texture2D(t, vec2(h1.x, h1.y)));
+        }`).replace('#include <map_fragment>', `
+        vec4 fl = flSmooth(map, vMapUv); float e = ${(1 / FL.n).toFixed(5)};
         float hh = fl.r * fl.r * 6.0, dryK = fl.g;
         float r1 = texture2D(map, vMapUv + vec2(e, 0.0)).r, r0 = texture2D(map, vMapUv - vec2(e, 0.0)).r, s1 = texture2D(map, vMapUv + vec2(0.0, e)).r, s0 = texture2D(map, vMapUv - vec2(0.0, e)).r;
         float gx = (r1 * r1 - r0 * r0) * 6.0, gz = (s1 * s1 - s0 * s0) * 6.0;
@@ -8795,15 +8792,6 @@ function bloodBurst(d, from) {   // blast: sprays from the body away from the ex
     spawnPuff(p.x, p.y, p.z, '#7d0909', 0.6, 0.4, 0.02);
   }
 }
-// a trickle of blood down the skin from a fresh wound (pinned to the hole, so it moves with the body)
-function bodyRun(hole) {
-  hole.updateWorldMatrix(true, false); hole.getWorldQuaternion(_bq);
-  const dl = _bv.set(0, -1, 0).applyQuaternion(_bq.invert()); dl.z = 0;
-  if (dl.lengthSq() < 0.15) return;                                    // facing straight up or down: it pools in the hole instead
-  const r = new THREE.Mesh(bodyRunGeo, matBodyRun); r.rotation.z = Math.atan2(dl.x, -dl.y); r.position.z = -0.0004; r.scale.set(0.011 + Math.random() * 0.006, 0.001, 1);
-  hole.add(r); B.bodyRuns.push({ m: r, t: 0, len: 0.05 + Math.random() * 0.12, dur: 1.5 + Math.random() * 3 });
-  if (B.bodyRuns.length > 120) B.bodyRuns.shift();
-}
 function updateBlood(dt) {
   BLOOD_T.value = simTime;
   // wounds: drip, and spurt with the heartbeat while fresh
@@ -8811,29 +8799,18 @@ function updateBlood(dt) {
     if (!d.wounds.length) continue;
     let total = 0, worst = null, spawned = 0;
     const pel = d.parts[J.pelvis].body;
-    const down = !d.alive || d.localMode || d.state === 'crawl';
     for (const w of d.wounds) {
       if (!d.alive) w.bleed *= Math.exp(-dt / 30);
       if (w.bleed < 0.015) continue;
       total += w.bleed; if (!worst || w.bleed > worst.bleed) worst = w;
-      w.drip = (w.drip || 0) + dt * Math.min(6, 0.5 + w.bleed * 4) * BQ;
       const beat = d.alive && (w.artery ? Math.sin(simTime * 8 + w.t) > 0.55 : w.bleed > 0.6 && Math.sin(simTime * 7.5 + w.t) > 0.85);
-      if ((w.drip >= 1 || beat) && spawned < (w.artery ? 7 : 4)) {
-        if (w.drip >= 1) w.drip -= 1;
+      if (beat && spawned < (w.artery ? 7 : 4)) {                         // (the rest runs over the body: see bodyFlow)
         const p = fromC(w.part.body.pointToWorldFrame(w.local)), bv = w.part.body.velocity;
-        if (down && !beat && p.y - groundY(p.x, p.z, p.y + 0.3) < 0.3) continue;       // on the floor: it runs straight onto it (counted below)
         spawned++;
         const out = p.clone().sub(fromC(w.part.body.position)).normalize();
         const v = new THREE.Vector3(bv.x, bv.y, bv.z).multiplyScalar(0.9).addScaledVector(out, beat ? (w.artery ? 1.4 + Math.random() * 1.6 : 0.6 + Math.random() * 0.8) : 0.08);
         spawnDrop(p, v, (beat ? 0.0045 : 0.0038) + Math.min(0.004, w.bleed * 0.003) + Math.random() * 0.002);
       }
-    }
-    // down on the floor: each wound bleeds onto it, the blood it is actually losing. Lying still that's a pool; dragged
-    // or crawling it's a trail from the wound itself (pools from two wounds run together)
-    if (down) for (const w of d.wounds) {
-      if (w.bleed < 0.05) continue;
-      const p = fromC(w.part.body.pointToWorldFrame(w.local)), gy = groundY(p.x, p.z, p.y + 0.3);
-      if (p.y - gy < 0.3) poolFeed(p.x, p.z, gy, w.bleed * 8.5 * dt * (d.alive ? 1 : 0.6));
     }
   }
   // droplets in flight: anything solid in the way stops them
@@ -8855,7 +8832,6 @@ function updateBlood(dt) {
     _bo.updateMatrix(); m.setMatrixAt(n++, _bo.matrix);
   }
   m.count = n; m.instanceMatrix.needsUpdate = true;
-  for (let i = B.bodyRuns.length - 1; i >= 0; i--) { const r = B.bodyRuns[i]; r.t += dt; const k = Math.min(1, r.t / r.dur); r.m.scale.y = r.len * (1 - Math.pow(1 - k, 2.2)) + 0.001; if (k >= 1) B.bodyRuns.splice(i, 1); }
 }
 
 // ---- smears: bloody parts dragged over the ground or slid down a wall; bloody shoes and hands print ----
@@ -8969,8 +8945,76 @@ function woundSoak(d, w, point, part = w.part) {
     if (best < 0) return;
     const geo = m.geometry, pos = geo.attributes.position, c = new THREE.Vector3().fromBufferAttribute(pos, best), near = [];
     for (let v = 0; v < pos.count; v++) if (_sk1.fromBufferAttribute(pos, v).distanceToSquared(c) < 0.55 * 0.55) near.push(v);
-    w.soak.at.push({ mi, c, bone: mainBone(geo, best), near: Uint32Array.from(near) });
+    w.soak.at.push({ mi, v: best, c, bone: mainBone(geo, best), near: Uint32Array.from(near) });
   });
+}
+// ---- blood running over the body ----
+// From each hole it runs down the skin the way gravity takes it in the pose the body is in right now (steepest descent over
+// the mesh, jumping small gaps such as the mannequin's joints), staining a streak as it goes, and leaves at the lowest point
+// it reaches: off a hem, a fingertip or the toe of a shoe as drops, or straight onto the floor where the body touches it.
+// Standing, a chest wound runs down the shirt and the trousers and pools round the shoe; lying, it runs to the floor.
+const BG = new Map();
+// all of a body's skin as one surface: its points (vertices split at UV seams are one point), which touch which, and a
+// grid of where they are in the rest shape, for crossing gaps (the mannequin is shells and joint balls)
+function bodyGraph(d) {
+  let G = BG.get(d.skinKey); if (G) return G;
+  const gm = [], rep = [], adj = [], mem = [], cid = [], bp = [];
+  d.meshes.forEach((m, mi) => {
+    const g = m.geometry, P = g.attributes.position.array, nv = P.length / 3, ci = new Int32Array(nv), map = new Map();
+    for (let v = 0; v < nv; v++) {
+      const k = Math.round(P[v * 3] * 2000) + ',' + Math.round(P[v * 3 + 1] * 2000) + ',' + Math.round(P[v * 3 + 2] * 2000);
+      let c = map.get(k); if (c === undefined) { c = rep.length; rep.push(v); gm.push(mi); adj.push([]); mem.push([]); bp.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); map.set(k, c); }
+      ci[v] = c; mem[c].push(v);
+    }
+    const ix = g.index ? g.index.array : null, nt = (ix ? ix.length : nv) / 3, link = (a, b) => { if (a !== b && !adj[a].includes(b)) { adj[a].push(b); adj[b].push(a); } };
+    for (let t = 0; t < nt; t++) { const a = ci[ix ? ix[t * 3] : t * 3], b = ci[ix ? ix[t * 3 + 1] : t * 3 + 1], c = ci[ix ? ix[t * 3 + 2] : t * 3 + 2]; link(a, b); link(b, c); link(c, a); }
+    cid.push(ci);
+  });
+  const H = 0.09, hash = new Map(), hk = (x, y, z) => x + ',' + y + ',' + z;
+  for (let c = 0; c < rep.length; c++) { const k = hk(Math.floor(bp[c * 3] / H), Math.floor(bp[c * 3 + 1] / H), Math.floor(bp[c * 3 + 2] / H)); let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(c); }
+  G = { gm, rep, adj, mem, cid, bp, hash, H, hk };
+  BG.set(d.skinKey, G); return G;
+}
+// skin points within r of c in the rest shape, on any piece
+function bodyNear(G, c, r) {
+  const P = G.bp, x = P[c * 3], y = P[c * 3 + 1], z = P[c * 3 + 2], out = [], H = G.H;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+    const l = G.hash.get(G.hk(Math.floor(x / H) + i, Math.floor(y / H) + j, Math.floor(z / H) + k)); if (!l) continue;
+    for (const o of l) { if (o === c) continue; const dx = P[o * 3] - x, dy = P[o * 3 + 1] - y, dz = P[o * 3 + 2] - z; if (dx * dx + dy * dy + dz * dz < r * r) out.push(o); }
+  }
+  return out;
+}
+const _bfP = new THREE.Vector3();
+const bodyPos = (d, G, c, out) => { const m = d.meshes[G.gm[c]]; return m.getVertexPosition(G.rep[c], out).applyMatrix4(m.matrixWorld); };
+function bodyWalk(d, start) {
+  const G = bodyGraph(d), Ys = new Map(), path = [start], seen = new Set([start]);
+  const wy = c => { let y = Ys.get(c); if (y === undefined) { y = bodyPos(d, G, c, _bfP).y; Ys.set(c, y); } return y; };
+  let c = start;
+  for (let s = 0; s < 320; s++) {
+    bodyPos(d, G, c, _bfP);
+    if (_bfP.y - groundY(_bfP.x, _bfP.z, _bfP.y + 0.1) < 0.025) return { path, ground: true };     // it's reached the floor
+    let best = -1, by = _bfP.y - 0.0004;
+    for (const n of G.adj[c]) if (!seen.has(n)) { const y = wy(n); if (y < by) { by = y; best = n; } }
+    if (best < 0) for (const n of bodyNear(G, c, 0.09)) if (!seen.has(n)) { const y = wy(n); if (y < by - 0.0006) { by = y; best = n; } }   // (over a gap, onto the next piece)
+    if (best < 0) break;                                                 // nowhere lower: it drips from here
+    c = best; seen.add(c); path.push(c);
+  }
+  return { path, ground: false };
+}
+function bodyFlow(d, w, a, K, st) {
+  const G = bodyGraph(d);
+  if (!a.fl || simTime - a.fl.t > 0.4) {                               // (the pose changes: find its way down again)
+    const nw = bodyWalk(d, G.cid[a.mi][a.v]); nw.front = a.fl ? Math.min(a.fl.front, nw.path.length) : 0; nw.t = simTime; nw.drip = a.fl ? a.fl.drip : 0; a.fl = nw;
+  }
+  const F = a.fl, ml = w.bleed * 8.5 * st * (d.alive ? 1 : 0.6) / w.soak.at.length;
+  F.front = Math.min(F.path.length, F.front + st * (10 + 30 * Math.min(1, w.bleed)));   // (a few centimetres a second, quicker for a bad wound)
+  // the streak it leaves: the line it runs down, and a little either side
+  const n = F.front | 0, paint = (c, sv) => { const k = K[G.gm[c]]; for (const v of G.mem[c]) if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } };
+  for (let i = 0; i < n; i++) { const c = F.path[i]; paint(c, 0.85 + 0.1 * soakNoise(c)); for (const o of G.adj[c]) paint(o, 0.2 + 0.35 * soakNoise(o + i)); }
+  if (F.front < F.path.length) return;                                  // not there yet: the clothes are soaking it up
+  bodyPos(d, G, F.path[F.path.length - 1], _bfP);
+  if (F.ground) poolFeed(_bfP.x, _bfP.z, _bfP.y, ml);
+  else if ((F.drip += ml) >= 1.3) { spawnDrop(_bfP.add(_dP.set(0, -0.012, 0)), _bv.set(0, -0.1, 0), 0.01 * Math.cbrt(F.drip / 1.6)); F.drip = 0; }
 }
 function updateSoak(dt) {
   SOAK.acc += dt; SOAK.ageAcc += dt; if (SOAK.acc < 0.1) return;
@@ -8991,6 +9035,7 @@ function updateSoak(dt) {
           const sv = smooth(1 - dist / R) * full;
           if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; }
         }
+        bodyFlow(d, w, a, K, st);
       }
     }
     // lying in a pool: the side on the ground soaks through (once, as it lies there)
@@ -9035,7 +9080,6 @@ function onPanel(rec, p, n) {
 function staticAtWall(p, n) { for (const b of cellOf(p.x - n.x * 0.02, p.z - n.z * 0.02)) { const x = p.x - n.x * 0.02, z = p.z - n.z * 0.02; if (x >= b.x0 - 0.01 && x <= b.x1 + 0.01 && z >= b.z0 - 0.01 && z <= b.z1 + 0.01 && p.y >= b.y0 - 0.01 && p.y <= b.y1 + 0.01) return b; } return null; }
 function clearBlood() {
   B.drops.length = 0; B.dropMesh.count = 0; B.splats.clear(); flClear();
-  B.bodyRuns.length = 0;
 }
 function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
