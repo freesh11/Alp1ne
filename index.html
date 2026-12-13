@@ -6457,6 +6457,7 @@ class Dummy {
     }
     if (this.state === 'dead') return;   // limp: no muscles, no animation
     this.buildPose(dt);
+    this.armsOut(dt);
     const tg = this.computeTargets(false);
     for (let i = 0; i < NJ; i++) {
       const pt = this.parts[i];
@@ -7102,6 +7103,22 @@ class Dummy {
   }
 
   // ground mode: joint targets for bracing, writhing, struggling in your grip, or the last weak movements
+  armsOut(dt) {
+    // an arm caught behind the back (lying on it, or flung there) comes out round the side of the hip on its way to wherever
+    // it's going, the way a person works it free, instead of being pulled the short way: through the body
+    if (this.alive && (this.state === 'fall' || this.state === 'down' || this.state === 'getup' || this.state === 'crawl' || (this.state === 'stand' && this.stateT < 1.2))) {
+      const ab = this.parts[J.abdomen].body, st = this.armOut || (this.armOut = { L: 0, R: 0 });
+      for (const [key, side] of [['L', 1], ['R', -1]]) {
+        const fa = this.parts[J['farm' + key]].body, lp = ab.quaternion.conjugate().vmult(fa.position.vsub(ab.position));
+        const behind = lp.z < -0.03 && Math.abs(lp.x) < 0.24;             // (behind the trunk, within its width)
+        st[key] = behind ? 1 : Math.max(0, st[key] - dt * 2.5);
+        if (st[key] > 0 && this.parts[J['uarm' + key]].base >= 0.5) {
+          this.ikLocal = this.ikLocal || {};
+          this.ikLocal[key] = { p: new THREE.Vector3(side * 0.46, SEGS[J.pelvis].c.y + 0.1, -0.02), w: smooth(st[key]), pole: new THREE.Vector3(side, -0.2, -0.7) };
+        }
+      }
+    } else if (this.armOut) this.armOut.L = this.armOut.R = 0;
+  }
   buildGroundPose(dt) {
     const st = this.state, held = grab && grab.dummy === this, t = simTime, ph = this.trem;
     const E = {}, A = (n, i, v) => { const e = E[n] || (E[n] = [0, 0, 0]); e[i] = (e[i] || 0) + v; };
