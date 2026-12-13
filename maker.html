@@ -86,12 +86,16 @@ button.primary { background: var(--accent); color: var(--accent-ink); border-col
 .empty { color: var(--muted); font-size: 15px; margin: 0; }
 textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--well); font-size: 16px; resize: vertical; }
 .note { color: var(--muted); font-size: 14px; margin: 0; }
+.paint { display: contents; }
 @media (max-width: 760px) { .panel { border-left: 0; } }
 </style>
   <main class="panel">
     <section aria-labelledby="hLook">
       <h2 id="hLook">Look</h2>
       <div class="field"><label for="name">Name</label><input class="name" id="name" maxlength="24" autocomplete="off" placeholder="Shows over them when you aim"></div>
+      <div class="field"><span class="lab" id="lBody">Body</span><div class="seg" role="group" aria-labelledby="lBody" id="body"></div>
+        <p class="note" id="bodyNote" hidden>A scanned person: they wear their own clothes and hair. The body sliders still work.</p></div>
+      <div class="paint">
       <div class="field"><span class="lab" id="lSkin">Skin</span><div class="sw" id="skin" role="group" aria-labelledby="lSkin"></div></div>
       <div class="field"><span class="lab" id="lHair">Hair</span><div class="sw" id="hair" role="group" aria-labelledby="lHair"></div>
         <div class="seg" role="group" aria-label="Hair length" id="hairLen"><button type="button" data-v="none">None</button><button type="button" data-v="short">Short</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="long">Long</button></div></div>
@@ -99,6 +103,7 @@ textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid
         <div class="seg" role="group" aria-label="Sleeves" id="sleeves"><button type="button" data-v="long">Long sleeves</button><button type="button" data-v="short">Short sleeves</button></div></div>
       <div class="field"><span class="lab" id="lBottom">Trousers</span><div class="sw" id="bottom" role="group" aria-labelledby="lBottom"></div></div>
       <div class="field"><span class="lab" id="lShoe">Shoes</span><div class="sw" id="shoe" role="group" aria-labelledby="lShoe"></div></div>
+      </div>
     </section>
 
     <section aria-labelledby="hBody">
@@ -139,7 +144,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { DRESS, HAIR, randomLook, cleanLook, loadLooks, saveLooks, encodeLook, decodeLooks, dressMesh, STORAGE_KEY } from './character.js';
+import { DRESS, HAIR, randomLook, cleanLook, loadLooks, saveLooks, encodeLook, decodeLooks, dressMesh, STORAGE_KEY, BODIES, loadScan } from './character.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -170,6 +175,8 @@ $('name').addEventListener('input', e => { look.name = e.target.value.slice(0, 2
 $('hairLen').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v;
   if (v === 'none') look.hair = null; else { look.hair = look.hair || lastHair; look.hairLen = HAIR[v]; } sync(); dirty(); });
 $('sleeves').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; look.sleeves = b.dataset.v; sync(); dirty(); });
+$('body').innerHTML = [['', 'Mannequin'], ...Object.entries(BODIES)].map(([k, t]) => `<button type="button" data-v="${k}">${t}</button>`).join('');
+$('body').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; look.body = b.dataset.v; sync(); dirty(); });
 
 function set(key, c) {
   if (key === 'hair') { lastHair = c; look.hair = c; if (!look.hairLen) look.hairLen = HAIR.short; } else look[key] = c;
@@ -187,6 +194,8 @@ function sync() {
   }
   $('hairLen').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === hairKey())));
   $('sleeves').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === look.sleeves)));
+  $('body').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === look.body)));
+  $('bodyNote').hidden = !look.body; document.querySelector('.paint').hidden = !!look.body;
   SLIDERS.forEach(s => { $('s_' + s.k).value = look[s.k]; });
   $('save').textContent = editing ? 'Save changes' : 'Save character';
   $('saveNew').hidden = !editing;
@@ -205,15 +214,15 @@ function save(asNew) {
 }
 $('save').addEventListener('click', () => save(false));
 $('saveNew').addEventListener('click', () => save(true));
-$('random').addEventListener('click', () => { look = cleanLook({ ...randomLook(), name: look.name, id: look.id }); lastHair = look.hair || lastHair; sync(); dirty(); say(''); });
+$('random').addEventListener('click', () => { look = cleanLook({ ...randomLook(), name: look.name, id: look.id, body: look.body }); lastHair = look.hair || lastHair; sync(); dirty(); say(''); });
 $('fresh').addEventListener('click', () => { editing = null; look = cleanLook({ ...randomLook(), name: '' }); sync(); dirty(); renderSaved(); say('Started a new character.'); });
 
 function renderSaved() {
   const list = loadLooks();
   $('count').textContent = list.length ? '· ' + list.length : '';
   $('saved').innerHTML = list.length ? list.map(l => `<div class="card${l.id === editing ? ' on' : ''}" data-id="${esc(l.id)}">
-      <span class="chips" aria-hidden="true"><i style="background:${l.skin}"></i><i style="background:${l.hair || l.skin}"></i><i style="background:${l.top}"></i><i style="background:${l.bottom}"></i></span>
-      <b>${esc(l.name || 'Unnamed')}</b>
+      <span class="chips" aria-hidden="true">${l.body ? '' : `<i style="background:${l.skin}"></i><i style="background:${l.hair || l.skin}"></i><i style="background:${l.top}"></i><i style="background:${l.bottom}"></i>`}</span>
+      <b>${esc(l.name || 'Unnamed')}${l.body ? ` <small class="note">· ${BODIES[l.body]}</small>` : ''}</b>
       <span class="acts"><button type="button" data-a="edit">Edit</button><button type="button" data-a="copy">Copy code</button><button type="button" class="del" data-a="del" aria-label="Delete ${esc(l.name || 'Unnamed')}">Delete</button></span></div>`).join('')
     : '<p class="empty">Nothing saved yet. Make someone above and press Save character.</p>';
 }
@@ -269,9 +278,24 @@ const ro = new ResizeObserver(resize); ro.observe(view); resize();
 const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.68, metalness: 0, envMapIntensity: 0.7 });
 let meshes = [], geo0 = [], mixer = null, actions = {}, needs = true;
 function dirty() { needs = true; }
+// scanned bodies load the first time they're picked; until then the mannequin stands in
+const scans = {};
+function scanFor(k) {
+  if (!k) return null;
+  if (!scans[k]) { scans[k] = 'loading'; say('Loading ' + BODIES[k] + '…');
+    loadScan(k).then(s => { scans[k] = { geo: s.geo, mat: new THREE.MeshStandardMaterial({ map: s.map, vertexColors: true, roughness: 0.8, metalness: 0, envMapIntensity: 0.7 }) }; say(''); dirty(); })
+      .catch(e => { delete scans[k]; say(BODIES[k] + ' didn\'t load. Pick them again to retry.'); console.error(e); }); }
+  return scans[k] === 'loading' ? null : scans[k];
+}
 function rebuild() {
   needs = false;
-  meshes.forEach((m, i) => { if (m.geometry !== geo0[i]) m.geometry.dispose(); m.geometry = geo0[i].clone(); dressMesh(m, look); });
+  const sc = scanFor(look.body);
+  meshes.forEach((m, i) => {
+    if (m.geometry !== geo0[i]) m.geometry.dispose();
+    const on = !sc || m.name === 'Beta_Surface';
+    m.visible = on; m.userData.scan = !!sc; m.material = sc ? sc.mat : mat;
+    m.geometry = on ? (sc ? sc.geo : geo0[i]).clone() : geo0[i]; if (on) dressMesh(m, look);
+  });
 }
 function play(name) {
   for (const [n, a] of Object.entries(actions)) a.enabled && n !== name && a.fadeOut(0.25);

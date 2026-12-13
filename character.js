@@ -2,6 +2,7 @@
 // A look is plain data (colours, hair, body shape) applied to the stock mannequin. It never changes the skeleton, so a
 // custom character moves, falls and gets shot exactly like everyone else. Saved looks live in this browser and travel as codes.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const DRESS = {
   skin: ['#f1d3b8', '#e2b48f', '#c48b62', '#94603e', '#5e3b25'],
@@ -12,6 +13,29 @@ export const DRESS = {
 };
 export const HAIR = { none: 0, short: 0.6, medium: 1.1, long: 1.7 };                 // how far down the back of the head it comes
 export const SHAPE = ['build', 'muscle', 'belly', 'hips', 'head'];
+// scanned people (Renderpeople free models), refitted to the mannequin's bones: they wear their own clothes and hair
+export const BODIES = { eric: 'Eric', carla: 'Carla', claudia: 'Claudia' };
+const isBody = b => typeof b === 'string' && Object.prototype.hasOwnProperty.call(BODIES, b);
+// one scan from its base64 script (scan-<key>-model.js): its skin, with white vertex colours for blood to stain, and its photo texture
+export function loadScan(key) {
+  return new Promise((resolve, reject) => {
+    const g = '__SCAN_' + key.toUpperCase() + '_GLB', sc = document.createElement('script');
+    sc.src = 'scan-' + key + '-model.js';
+    sc.onload = () => {
+      try {
+        const bin = atob(window[g]), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); delete window[g];
+        new GLTFLoader().parse(buf.buffer, '', gl => {
+          let m = null; gl.scene.traverse(o => { if (o.isSkinnedMesh) m = o; });
+          if (!m) return reject(new Error(sc.src + ' has no body'));
+          const geo = m.geometry; geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
+          resolve({ geo, map: m.material.map });
+        }, reject);
+      } catch (e) { reject(e); }
+    };
+    sc.onerror = () => reject(new Error(sc.src + ' did not load'));
+    document.head.appendChild(sc);
+  });
+}
 const KEY = 'ragdoll-city-characters';
 
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -37,6 +61,7 @@ export function cleanLook(o) {
     skin: hex(o.skin, DRESS.skin[1]), hair: o.hair === null ? null : hex(o.hair, DRESS.hair[0]), hairLen: num(o.hairLen, 0.3, 2, HAIR.short),
     top: hex(o.top, DRESS.top[0]), sleeves: o.sleeves === 'short' ? 'short' : 'long', bottom: hex(o.bottom, DRESS.bottom[0]), shoe: hex(o.shoe, DRESS.shoe[0]),
     build: num(o.build, -1, 1, 0), muscle: num(o.muscle, 0, 1, 0), belly: num(o.belly, 0, 1, 0), hips: num(o.hips, -1, 1, 0), head: num(o.head, -1, 1, 0),
+    body: isBody(o.body) ? o.body : '',
   };
 }
 
@@ -144,6 +169,7 @@ export function shapeBody(mesh, L, info = restInfo(mesh)) {
 
 // the whole look: colours, hair, then shape (the hair is found on the unshaped head)
 export function dressMesh(mesh, look) {
+  if (look.body && mesh.userData.scan) { shapeBody(mesh, look, restInfo(mesh)); return; }    // (a scan keeps its own colours)
   const C = h => new THREE.Color(h);
   const skin = C(look.skin), top = C(look.top), bottom = C(look.bottom), shoe = C(look.shoe), short = look.sleeves === 'short';
   paintByBone(mesh, n => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky/.test(n) || (short && /ForeArm/.test(n)) ? skin : /Foot|Toe/.test(n) ? shoe : /UpLeg|Leg|Hips/.test(n) ? bottom : top);

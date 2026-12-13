@@ -449,7 +449,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { randomLook, loadLooks, saveLooks, decodeLooks, dressMesh, paintByBone, STORAGE_KEY } from './character.js';
+import { randomLook, loadLooks, saveLooks, decodeLooks, dressMesh, paintByBone, STORAGE_KEY, BODIES, loadScan } from './character.js';
 
 // ================= constants =================
 const G = 9.81;
@@ -5067,9 +5067,14 @@ const matSkin = new THREE.MeshPhysicalMaterial({ color: '#d4d0c7', roughness: 0.
 // what people look like (character.js): a random passer-by, or one of the characters made in the model maker
 const DUMMY_MAT = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.68, metalness: 0.0 });
 const CROWD = { mode: (() => { try { const m = localStorage.getItem('ragdoll-city-crowd'); return m === 'random' || m === 'mine' ? m : 'mix'; } catch (e) { return 'mix'; } })() };
+// the scanned people that loaded: { key: { geo, mat } }; a third of random passers-by are one of them
+const SCANS = {};
 function pickLook() {
   const mine = CROWD.mode === 'random' ? [] : loadLooks();
-  return mine.length && (CROWD.mode === 'mine' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : randomLook();
+  if (mine.length && (CROWD.mode === 'mine' || Math.random() < 0.5)) return mine[Math.floor(Math.random() * mine.length)];
+  const l = randomLook(), keys = Object.keys(SCANS);
+  if (keys.length && Math.random() < 0.33) l.body = keys[Math.floor(Math.random() * keys.length)];
+  return l;
 }
 const matJoints = new THREE.MeshStandardMaterial({ color: '#34373c', roughness: 0.35, metalness: 0.55 });
 function buildTemplate(gltf) {
@@ -5402,7 +5407,7 @@ function anatGeo(st) {
 }
 function setXray(on) {
   xray = on;
-  for (const m of [matSkin, COP_MAT, DUMMY_MAT]) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
+  for (const m of [matSkin, COP_MAT, DUMMY_MAT, ...Object.values(SCANS).map(s => s.mat)]) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
   for (const d of dummies) { if (on && !d.anat) d.buildAnat(); d.syncAnat(); }
   const b = document.getElementById('tXray'); if (b) b.setAttribute('aria-pressed', String(on));
 }
@@ -5463,6 +5468,7 @@ class Dummy {
       if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; this.meshes.push(o); }
       if (/^mixamorig/.test(o.name)) this.vb[o.name.replace(/^mixamorig:?/, '')] = o;
     });
+    this.meshes0 = this.meshes;
     this.dressUp();
     scene.add(this.vis); this.vis.updateMatrixWorld(true);
     // an invisible copy plays the animation that the muscles try to follow
@@ -5662,10 +5668,16 @@ class Dummy {
   }
 
   // its own copy of the body in its own clothes and shape (cops repaint theirs as a uniform); a made character brings its name
+  // a scanned person replaces the mannequin's shell with their own skin on the same bones (and drops its joint balls)
   dressUp(look = pickLook()) {
-    if (!this.geo0) this.geo0 = this.meshes.map(m => m.geometry);                 // (the shared rest body, to dress again from)
-    this.look = look; this.name = look.name || this.baseName; this.soak = null;
-    this.meshes.forEach((m, i) => { if (m.geometry !== this.geo0[i]) m.geometry.dispose(); m.geometry = this.geo0[i].clone(); dressMesh(m, look); m.material = DUMMY_MAT; });
+    if (!this.geo0) this.geo0 = this.meshes0.map(m => m.geometry);                // (the shared rest body, to dress again from)
+    const scan = look.body && SCANS[look.body];
+    this.look = look; this.name = look.name || this.baseName; this.soak = null; this.skinKey = scan ? look.body : ''; this._sk = null;
+    for (const w of this.wounds || []) w.soak = null;                            // (stains were on the old skin)
+    this.meshes0.forEach((m, i) => { if (m.geometry !== this.geo0[i]) m.geometry.dispose(); m.geometry = this.geo0[i]; m.visible = true; m.userData.scan = false; });
+    this.meshes = scan ? this.meshes0.filter(m => m.name === 'Beta_Surface') : this.meshes0;
+    if (scan) for (const m of this.meshes0) m.visible = this.meshes.includes(m);
+    this.meshes.forEach(m => { m.geometry = (scan ? scan.geo : m.geometry).clone(); m.userData.scan = !!scan; dressMesh(m, look); m.material = scan ? scan.mat : DUMMY_MAT; });
   }
   setState(s) { this.state = s; this.stateT = 0; if (s === 'stand') this.gripFeet(false); }
   // standing, the boots slide a little so the stepping can place them; going down, they grip, so it doesn't skate on its heels
@@ -8143,7 +8155,7 @@ function addDummy(x, z, yaw, behaviour, y) {
     dummies[i].dispose(); dummies.splice(i, 1);
   }
   const d = new Dummy(x, z, yaw, behaviour, y);
-  if (!SKIN) skinSetup(d);                                   // (built once, so the first shot doesn't stutter)
+  skinSetup(d);                                             // (built once per kind of body, so the first shot doesn't stutter)
   dummies.push(d);
   return d;
 }
@@ -11114,12 +11126,12 @@ let crossT = 0;
 // (a rifle round through a chest, a pistol round through a limb and often the body, buckshot rarely all the way); what it
 // gets through it leaves by an exit wound and carries on to whatever is behind.
 const PEN = { rifle: 0.9, pistol: 0.5, shotgun: 0.16 };
-let SKIN = null, SKIN_STAMP = 1;
+let SKIN = {}, SKIN_STAMP = 1;                              // (the hit skin of each kind of body: '' is the mannequin)
 const _sv = new THREE.Vector3(), _sA = new THREE.Vector3(), _sB = new THREE.Vector3(), _sM = new THREE.Matrix4();
 function skinSetup(d) {
-  if (SKIN) return SKIN;
+  if (SKIN[d.skinKey]) return SKIN[d.skinKey];
   const byName = {}; d.parts.forEach((p, i) => { byName[p.bone.name] = i; });
-  SKIN = d.meshes.map(m => {
+  return SKIN[d.skinKey] = d.meshes.map(m => {
     const bp = m.skeleton.bones.map(b => { let o = b; while (o && byName[o.name] === undefined) o = o.parent; return o ? byName[o.name] : 0; });
     const g = m.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, ix = g.index ? g.index.array : null;
     const nt = (ix ? ix.length : g.attributes.position.count) / 3, vPart = new Int8Array(si.count);
@@ -11137,11 +11149,10 @@ function skinSetup(d) {
       for (const i of vs) cen.add(v.fromBufferAttribute(pos, i)); cen.divideScalar(vs.length);
       let r = 0; for (const i of vs) r = Math.max(r, v.fromBufferAttribute(pos, i).distanceTo(cen));
       const toBone = new THREE.Matrix4().multiplyMatrices(m.skeleton.boneInverses[g.bone], m.bindMatrix);
-      groups.push({ bone: g.bone, part: g.part, tris: Uint32Array.from(g.tris), verts: vs, c: cen.applyMatrix4(toBone), r: r * 1.4 + 0.04 });   // (room for a heavy build or a big head made in the model maker)
+      groups.push({ bone: g.bone, part: g.part, tris: Uint32Array.from(g.tris), verts: vs, c: cen.applyMatrix4(toBone), r: r * 1.4 + 0.06 });   // (room for a heavy build or a big head made in the model maker)
     }
     return { groups };
   });
-  return SKIN;
 }
 const PART_R = { pelvis: 0.2, abdomen: 0.2, chest: 0.24, head: 0.16, uarmL: 0.1, uarmR: 0.1, farmL: 0.1, farmR: 0.1, thighL: 0.13, thighR: 0.13, shinL: 0.1, shinR: 0.1, footL: 0.12, footR: 0.12 };
 // distance between a ray (o + t·d, t ≥ 0) and a segment a–b
@@ -12175,7 +12186,8 @@ function spawnOfficer(unit, side) {
   const lx = side * 1.32, lz = -0.3, x = car.pos.x + lx * c + lz * s, z = car.pos.z - lx * s + lz * c;
   const yaw = car.yaw + side * 1.2;
   const d = new Dummy(x, z, yaw, 'police');
-  if (!SKIN) skinSetup(d);
+  if (d.look.body) d.dressUp(randomLook());                        // (officers wear the uniform on the mannequin)
+  skinSetup(d);
   dummies.push(d);
   d.name = 'Officer ' + (POLICE.units.indexOf(unit) * 2 + (side > 0 ? 1 : 2));
   d.pers = { N: 0.12, E: 0.25, A: 0.7, C: 0.92 }; d.speed = 1.5; d.mood = 'police';
@@ -13363,9 +13375,13 @@ function loadGlb(src, globalName, meshopt) {
 async function boot() {
   try {
     const opt = (f, g) => loadGlb(f, g, true).catch(e => { console.warn('model missing', f, e); return null; });
+    const scanP = Promise.all(Object.keys(BODIES).map(k => loadScan(k).catch(e => { console.warn('scan missing', k, e); return null; })));
     const [xbot, charG, moto, m4, g17, m37] = await Promise.all([loadGlb('xbot-model.js', '__XBOT_GLB'), opt('char-model.js', '__CHAR_GLB'), loadGlb('bike-model.js', '__BIKE_GLB', true),
       opt('m4a1-model.js', '__M4A1_GLB'), opt('glock17-model.js', '__G17_GLB'), opt('m37-model.js', '__M37_GLB')]);
+    const scans = await scanP;
     buildTemplate(xbot);
+    for (const [k, sc] of Object.keys(BODIES).map((k, i) => [k, scans[i]])) if (sc)
+      SCANS[k] = { geo: sc.geo, mat: new THREE.MeshStandardMaterial({ map: sc.map, vertexColors: true, roughness: 0.8, metalness: 0, envMapIntensity: 0.7 }) };
     if (charG) { CHAR = { scene: charG.scene }; for (const c of charG.scene.children) c.position.y += CHAR_LIFT; charG.scene.updateMatrixWorld(true); }
     // the stock soldier's arms are only needed if your character didn't load
     buildArms(CHAR ? null : await loadGlb('soldier-model.js', '__SOLDIER_GLB'));
