@@ -8364,17 +8364,6 @@ const bloodAtlas = bloodTexture(1024, 512, [
     for (let i = 0; i < 30; i++) bBlob(x, 50 + Math.random() * 170, c + (Math.random() - 0.5) * 120, 2 + Math.random() * 7, 0.4, 10);
     x.globalCompositeOperation = 'source-over'; },
 ], 256, 256, 5);
-const bloodStreakTex = bloodTexture(256, 64, [(x, w, h) => {                 // smears and runs: streaks along u (drag marks), ragged across v
-  const img = x.getImageData(0, 0, w, h), d = img.data, ph = Math.random() * 10;
-  for (let y = 0; y < h; y++) { const v = y / (h - 1), edge = clamp(1 - Math.pow(Math.abs(v - 0.5) * 2, 3 + Math.sin(v * 13) * 1.5), 0, 1);
-    for (let xx = 0; xx < w; xx++) {
-      // wipe striations run along the drag and drift a little; the film thins and thickens slowly along its length
-      const u = xx / w * 6.283, str = Math.pow(Math.abs(Math.sin(v * 47 + Math.sin(v * 19 + ph) * 2.5 + 0.35 * Math.sin(u + v * 7))), 0.7);
-      const gaps = 0.7 + 0.3 * Math.sin(u + ph + v * 3) * (0.6 + 0.4 * Math.sin(u * 2 + v * 5));
-      const rim = 1 + 0.6 * Math.pow(Math.abs(v - 0.5) * 2, 6);                       // blood piles up along the edges of a wipe
-      const a = clamp(edge * (0.32 + 0.68 * str * gaps) * rim, 0, 1); d[(y * w + xx) * 4 + 3] = 255 * a; } }
-  x.putImageData(img, 0, 0); }], 256, 64, 3);
-bloodStreakTex.wrapS = THREE.RepeatWrapping;
 // one material recipe for all of it: wet and bright to begin with, dark, matte and brown once dry, darkest at the rim
 function bloodMaterial(map, { dry = 90, r0 = 0.12, r1 = 0.72, offset = -4, atlas = false, thin = 1 } = {}) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: r0, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset });
@@ -8426,9 +8415,8 @@ class BloodLayer {
 }
 const cellUV = c => [(c % 4) * 0.25, Math.floor(c / 4) * 0.5];        // (the canvas goes up unflipped: its top row of pictures is v 0–0.5)
 const B = {
-  dropMax: Math.round(900 * BQ), drops: [], runs: [], acc: new Map(), bodyRuns: [],
+  dropMax: Math.round(900 * BQ), drops: [], bodyRuns: [],
   splats: new BloodLayer(bloodAtlas, Math.round(1400 * BQ), { dry: 110, r0: 0.1, r1: 0.7, offset: -4, atlas: true }, 2),
-  smears: new BloodLayer(bloodStreakTex, Math.round(1100 * BQ), { dry: 70, r0: 0.18, r1: 0.78, offset: -3, thin: 0.65 }, 1),
 };
 // droplets in the air: stretched along their flight, wet and glossy
 const matBloodDrop = new THREE.MeshStandardMaterial({ color: '#7a0303', emissive: '#1c0000', roughness: 0.12 });
@@ -8468,13 +8456,6 @@ function addSplat(p, n, size, along, stretch = 1, shade = 0, cell) {
   return B.splats.add(decalMatrix(p, n, along, s * (cell === BC.oblique ? 1.15 : stretch > 1 ? Math.min(1.5, stretch) : 1), cell === BC.oblique ? size * 1.05 : size), 0.94 - shade * 0.1, cu, cv);
 }
 // a streak from a to b lying on a surface (normal n)
-function addSmear(a, b, n, width, alpha, cap = false) {
-  _bv.subVectors(b, a); const len = _bv.length(); if (len < 1e-3) return -1;
-  const mid = _bo.position.addVectors(a, b).multiplyScalar(0.5);
-  // (the first piece of a trail is rounded at its ends; the pieces after it butt on flat so the joins don't bead)
-  const L = cap ? len + width : len + width * 0.1;
-  return B.smears.add(decalMatrix(mid, n, _bv, L, width, 0.002), alpha, Math.max(0.3, len / 0.6), cap ? L / width : 0);
-}
 // ---- the world, as seen by a drop: axis-aligned boxes (and the ground plane) ----
 const _dH = { t: 0, n: new THREE.Vector3(), b: null };
 function bloodSegHit(p0, p1) {
@@ -8506,18 +8487,13 @@ function bloodSegHit(p0, p1) {
 }
 // how far the visible surface stands proud of the collision box (a shopfront is built 2 cm proud of its building)
 function skinLift(b, y) { return b && b.kind === 'building' && y < 3.9 ? 0.021 : 0; }
-// blood collecting in one spot (a dripping wound over the pavement, spray soaking a patch of wall)
+// blood arriving on a surface (vol: 1 = a 1 cm drop, 1.6 ml): it joins the liquid there
+// (a small drop on a dry surface stays just its splat: one cell of liquid would be a square)
 function bloodCollect(p, n, vol, b) {
-  const g = n.y > 0.6 ? 0.1 : 0.07, k = `${Math.round(p.x / g)},${Math.round(p.y / g)},${Math.round(p.z / g)},${n.x},${n.y},${n.z}`;
-  let a = B.acc.get(k); if (!a) { a = { vol: 0, t: simTime }; B.acc.set(k, a); if (B.acc.size > 600) B.acc.delete(B.acc.keys().next().value); }
-  a.vol += vol; a.t = simTime;
-  if (n.y > 0.6) {                                                             // (units: a 1 cm drop ≈ 4 ml)
-    const P = inPool(p.x, p.z, p.y);
-    if (P) { poolFeed(p.x, p.z, p.y, a.vol * 1.6, null); a.vol = 0; }
-    else if (a.vol * 1.6 > 8) { poolFeed(p.x, p.z, p.y, a.vol * 1.6, null); a.vol = 0; }
-  }
-  else if (n.y > -0.6) { if (a.vol > 0.35 && !a.run) { a.run = startRun(p, n, b, a.vol); a.vol = 0; } else if (a.run && !a.run.done) { a.run.vol += vol; a.vol = 0; } }
-  else if (a.vol > 0.2) { startRun(p, n, b, a.vol, true); a.vol = 0; }
+  const big = vol * 1.6 >= 1.2;
+  if (n.y > 0.6) { if (big || inPool(p.x, p.z, p.y, 0.2)) poolFeed(p.x, p.z, p.y, vol * 1.6, true); }
+  else if (n.y > -0.6) { if (big || wallWet(p, n, b)) wallFeed(p, n, b, vol * 1.6, vol < 0.5); }
+  else spawnDrop(_dP.copy(p).addScaledVector(n, 0.01), _bv.set(0, -0.05, 0), Math.min(0.012, 0.01 * Math.cbrt(vol)));   // under something: it hangs, then falls
 }
 // what a drop does when it lands
 function dropLands(dr, q, n, b) {
@@ -8530,56 +8506,14 @@ function dropLands(dr, q, n, b) {
   if (sp > 3 && Math.random() < 0.5) addSplat(_bv.copy(qq).addScaledVector(dr.v, 0.025), n, dr.s * 1.4, dr.v, 2.2);   // a satellite thrown ahead
   bloodCollect(qq, n, vol, b);
 }
-// ---- runs: blood moving down a wall ----
-function startRun(p, n, b, vol, hanging = false) {
-  if (B.runs.length > 70) { const o = B.runs.shift(); o.done = true; }
-  const along = _UPV.clone().addScaledVector(n, -n.y); if (along.lengthSq() < 0.01) along.set(1, 0, 0); along.normalize();
-  const R = { p: p.clone(), from: p.clone(), n: n.clone(), b, vol: Math.min(4, vol), t: 0, delay: hanging ? 0 : 0.25 + Math.random() * 0.6,
-    seg: -1, bead: -1, w: 0.0045 + Math.min(0.007, vol * 0.004), wob: (Math.random() - 0.5) * 2, side: new THREE.Vector3().crossVectors(n, along).normalize(),
-    hang: hanging, dripT: 0.2 + Math.random() * 0.5, done: false, down: along.negate() };
-  R.bead = addSplat(p, n, R.w * 2.6, R.down.clone().negate(), 1, 0, BC.bead);
-  B.runs.push(R); return R;
-}
-function updateRuns(dt) {
-  for (let i = B.runs.length - 1; i >= 0; i--) {
-    const R = B.runs[i];
-    if (R.done) { B.runs.splice(i, 1); continue; }
-    R.t += dt; if (R.t < R.delay) continue;
-    if (R.hang) {
-      // at an edge, or under an overhang: the bead swells and lets go, again and again until it's used up
-      R.dripT -= dt;
-      if (R.dripT <= 0) { const s = 0.0035 + Math.min(0.003, R.vol * 0.002); spawnDrop(_bv.copy(R.p).addScaledVector(R.n, 0.004).add(_dP.set(0, -0.006, 0)), _dP.set(0, -0.05, 0), s); R.vol -= Math.pow(s / 0.01, 3) * 1.6; R.dripT = 0.5 + Math.random() * 1.2 + (1 - Math.min(1, R.vol)) * 1.5; }
-      if (R.vol < 0.03) R.done = true;
-      continue;
-    }
-    // flowing: quick while there's plenty, laying down a trail that uses it up, then it stalls in a bead
-    const speed = clamp(0.02 + 0.16 * (R.vol - 0.06), 0, 0.2);
-    if (speed <= 0.004 || R.vol < 0.06) { R.done = true; continue; }
-    const ds = speed * dt; R.vol -= ds * 2.6;
-    R.wob += (Math.random() - 0.5) * dt * 6; R.wob = clamp(R.wob, -1, 1);
-    R.p.addScaledVector(R.down, ds).addScaledVector(R.side, R.wob * ds * 0.18);
-    // the end of the surface?
-    const b = R.b;
-    if (b && R.p.y <= b.y0 + 0.002) {
-      R.p.y = b.y0 + 0.002;
-      const out = _bv.copy(R.p).addScaledVector(R.n, 0.03), gy = groundY(out.x, out.z, out.y + 0.3);
-      if (b.y0 - gy < 0.03) { poolFeed(out.x, out.z, gy, R.vol * 1.6, null); R.done = true; }   // runs into the corner with the ground and collects there
-      else R.hang = true;                                                                     // an edge with nothing under it: it drips
-    }
-    // the trail behind it, in short pieces so it can wander
-    const L = R.p.distanceTo(R.from), w = R.w * clamp(0.55 + R.vol * 0.5, 0.55, 1.1);
-    if (R.seg < 0 || L > 0.07) { const first = R.seg < 0; if (!first) R.from.copy(R.p); R.seg = addSmear(R.from, _dP.copy(R.p).addScaledVector(R.down, 0.0005), R.n, w, 0.95, first); R.segCap = first; }
-    else { _bv.subVectors(R.p, R.from); const LL = R.segCap ? L + w : L + w * 0.1; B.smears.set(R.seg, decalMatrix(_dP.addVectors(R.from, R.p).multiplyScalar(0.5), R.n, _bv, LL, w, 0.002)); B.smears.setInfo(R.seg, BLOOD_T.value, 0.95, Math.max(0.3, L / 0.6), R.segCap ? LL / w : 0); }
-    B.splats.set(R.bead, decalMatrix(_dP.copy(R.p).addScaledVector(R.down, -R.w * 0.9), R.n, R.down.clone().negate(), R.w * 2.6, R.w * 2.6 * 1.05));
-    B.splats.setInfo(R.bead, BLOOD_T.value, 0.97);
-  }
-}
-// ---- pools that flow ----
-// The floor under blood is a grid of 2.5 cm cells in 2 m tiles, each holding a depth of blood. Once it's thick enough
-// to move, blood runs to any lower neighbour (the floor's own relief plus the blood already lying there), so a pool
-// spreads, fingers out along the low spots, collects in the yard's saw cuts and cracks (darker in its texture = lower),
-// drifts down each slab's slight fall, stops at walls, pours off edges and runs into other pools. Volume in ml, depth in mm.
-const FL = { n: 80, size: 2, tiles: new Map(), act: new Set(), acc: 0, max: Math.round(36 * BQ) + 4 };
+// ---- blood as a liquid: pools on floors, runs on walls ----
+// Every surface blood reaches gets a grid of 2.5 cm cells (in 2 m tiles), each holding a depth of blood. Once it's thick
+// enough to move it runs to any lower neighbour: on a floor, lower means the floor's own relief plus the blood already lying
+// there, so a pool spreads, fingers out along the low spots, collects in the yard's saw cuts and cracks (darker in its
+// texture = lower), drifts down the floor's slight fall, stops at walls and pours off edges. On a wall, lower also means
+// down: a splash sags, and the heavy part of it breaks into runs that wander a little, leave a film behind, slow as they
+// thin, and stop in a bead, or reach the floor and collect in the corner. Volume in ml, depth in mm.
+const FL = { n: 80, size: 2, tiles: new Map(), act: new Set(), acc: 0, max: Math.round(44 * BQ) + 6, boxId: new WeakMap(), boxN: 0 };
 FL.cell = FL.size / FL.n;
 const FL_MM = 1000 / (FL.cell * FL.cell * 1e6), FL_BLOCK = 1e6;      // (mm of depth per ml in one cell: 1.6)
 const flHash = (i, j) => { let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -8599,10 +8533,12 @@ function flBed(x, z, gy) {
   }
   return b;
 }
-function flMaterial(tex) {
+// one look for all of it: glossy and red while wet, a thin wiped film shows the surface through, dark brown once dry
+function flMaterial(tex, U, V) {
   const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.05, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+    sh.uniforms.uU = { value: U }; sh.uniforms.uV = { value: V };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uU, uV;').replace('#include <map_fragment>', `
         vec4 fl = texture2D(map, vMapUv); float e = ${(1 / FL.n).toFixed(5)};
         float hh = fl.r * fl.r * 6.0, dryK = fl.g;
         float r1 = texture2D(map, vMapUv + vec2(e, 0.0)).r, r0 = texture2D(map, vMapUv - vec2(e, 0.0)).r, s1 = texture2D(map, vMapUv + vec2(0.0, e)).r, s0 = texture2D(map, vMapUv - vec2(0.0, e)).r;
@@ -8611,42 +8547,76 @@ function flMaterial(tex) {
         float thick = clamp(hh / 3.5, 0.0, 1.0), rim = clamp(length(vec2(gx, gz)) * 0.6, 0.0, 1.0);
         vec3 fresh = vec3(0.24, 0.005, 0.004) * (1.0 - 0.55 * thick), dried = vec3(0.06, 0.01, 0.006) * (1.0 - 0.3 * thick);
         diffuseColor.rgb = mix(fresh, dried, dryK) * (1.0 - 0.5 * rim * dryK);    // (dries darkest at its edge)
-        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the floor shows through)`)
+        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the surface shows through)`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.3, 0.04, pool), 0.6, dryK);')
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal + (viewMatrix * vec4(-gx * 0.2, 0.0, -gz * 0.2, 0.0)).xyz);');   // (a wet meniscus catches the light)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal - (viewMatrix * vec4(uU * gx * 0.2 + uV * gz * 0.2, 0.0)).xyz);');   // (a wet meniscus catches the light)
   };
   m.customProgramCacheKey = () => 'bloodflow';
   return m;
 }
-function flTile(tx, tz, gy, make) {
-  const k = tx + ',' + tz + ',' + Math.round(gy * 50);
-  let T = FL.tiles.get(k); if (T || !make) return T;
+// a new tile: its cells (init sets each cell's bed, and sink: where blood leaving there goes), texture and surface
+function flNewTile(k, props, init, place) {
   if (FL.tiles.size >= FL.max) {                                         // full: the tile fed longest ago goes
     let old = null; for (const U of FL.tiles.values()) if (!FL.act.has(U) && (!old || U.fed < old.fed)) old = U;
     if (old) flRemove(old);
   }
-  const n = FL.n, N = n * n, c = FL.cell, x0 = tx * FL.size, z0 = tz * FL.size;
-  T = { k, tx, tz, gy, x0, z0, h: new Float32Array(N), dh: new Float32Array(N), bed: new Float32Array(N), sink: new Float32Array(N).fill(NaN), wet: new Float32Array(N).fill(-1),
-    nb: null, still: 0, fed: simTime, moved: 0, sinkMl: 0, sinkAt: -1, paintT: -9, data: new Uint8Array(N * 4) };
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = x0 + (i + 0.5) * c, z = z0 + (j + 0.5) * c, g = groundY(x, z, gy + 0.3), a = j * n + i;
+  const n = FL.n, N = n * n;
+  const T = Object.assign({ k, h: new Float32Array(N), dh: new Float32Array(N), bed: new Float32Array(N), sink: new Float32Array(N).fill(NaN), wet: new Float32Array(N).fill(-1),
+    nb: null, still: 0, fed: simTime, moved: 0, sinkMl: 0, sinkAt: -1, paintT: -9, data: new Uint8Array(N * 4) }, props);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) init(T, i, j, j * n + i);
+  T.tex = new THREE.DataTexture(T.data, n, n); T.tex.magFilter = T.tex.minFilter = THREE.LinearFilter; T.tex.needsUpdate = true;
+  T.mesh = place(T); T.mesh.receiveShadow = true; scene.add(T.mesh); FL.tiles.set(k, T);
+  return T;
+}
+function flTile(tx, tz, gy, make) {
+  const k = tx + ',' + tz + ',' + Math.round(gy * 50);
+  const T = FL.tiles.get(k); if (T || !make) return T;
+  const c = FL.cell, x0 = tx * FL.size, z0 = tz * FL.size;
+  return flNewTile(k, { tx, tz, gy, x0, z0, wall: false, make: (a, b) => flTile(a, b, gy, true) }, (T, i, j, a) => {
+    const x = x0 + (i + 0.5) * c, z = z0 + (j + 0.5) * c, g = groundY(x, z, gy + 0.3);
     if (solidAt(x, z, 0, gy + 0.3) || g > gy + 0.03) T.bed[a] = FL_BLOCK;            // a wall, or a step up
     else if (g < gy - 0.03) { T.bed[a] = -6; T.sink[a] = g; }                         // an edge: it pours off here
     else T.bed[a] = flBed(x, z, gy);
-  }
-  T.tex = new THREE.DataTexture(T.data, n, n); T.tex.magFilter = T.tex.minFilter = THREE.LinearFilter; T.tex.needsUpdate = true;
-  const geo = new THREE.PlaneGeometry(FL.size, FL.size); geo.rotateX(-Math.PI / 2);
-  { const P = geo.attributes.position, U = geo.attributes.uv; for (let v = 0; v < P.count; v++) U.setXY(v, P.getX(v) / FL.size + 0.5, P.getZ(v) / FL.size + 0.5); }   // (u along x, v along z)
-  T.mesh = new THREE.Mesh(geo, flMaterial(T.tex)); T.mesh.position.set(x0 + FL.size / 2, gy + 0.0065, z0 + FL.size / 2); T.mesh.receiveShadow = true;
-  scene.add(T.mesh); FL.tiles.set(k, T);
-  return T;
+  }, T => {
+    const geo = new THREE.PlaneGeometry(FL.size, FL.size); geo.rotateX(-Math.PI / 2);
+    { const P = geo.attributes.position, U = geo.attributes.uv; for (let v = 0; v < P.count; v++) U.setXY(v, P.getX(v) / FL.size + 0.5, P.getZ(v) / FL.size + 0.5); }   // (u along x, v along z)
+    const m = new THREE.Mesh(geo, flMaterial(T.tex, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)));
+    m.position.set(x0 + FL.size / 2, gy + 0.0065, z0 + FL.size / 2); return m;
+  });
+}
+// a wall: one face of a box. Its cells run along U (level, the right-hand way as you face the wall) and up V
+function flFace(b, n) {
+  if (!FL.boxId.has(b)) FL.boxId.set(b, { id: ++FL.boxN });
+  const ax = Math.abs(n.x) > Math.abs(n.z) ? 'x' : 'z', sg = Math.sign(ax === 'x' ? n.x : n.z) || 1, rec = FL.boxId.get(b), fk = ax + sg;
+  if (rec[fk]) return rec[fk];
+  const N = new THREE.Vector3(ax === 'x' ? sg : 0, 0, ax === 'z' ? sg : 0), U = new THREE.Vector3(ax === 'z' ? sg : 0, 0, ax === 'x' ? -sg : 0);
+  return rec[fk] = { b, ax, sg, N, U, V: new THREE.Vector3(0, 1, 0), pc: ax === 'x' ? (sg > 0 ? b.x1 : b.x0) : (sg > 0 ? b.z1 : b.z0), id: rec.id + fk };
+}
+const flWorld = (F, u, y, out) => (F.ax === 'x' ? out.set(F.pc, y, -F.sg * u) : out.set(F.sg * u, y, F.pc));
+function flWallTile(F, tx, ty, make) {
+  const k = 'w' + F.id + ':' + tx + ',' + ty;
+  const T = FL.tiles.get(k); if (T || !make) return T;
+  const c = FL.cell, u0 = tx * FL.size, y0 = ty * FL.size, b = F.b, p = new THREE.Vector3();
+  const lo = F.ax === 'x' ? b.z0 : b.x0, hi = F.ax === 'x' ? b.z1 : b.x1;
+  return flNewTile(k, { tx, tz: ty, gy: 0, u0, y0, wall: true, face: F, make: (a, q) => flWallTile(F, a, q, true) }, (T, i, j, a) => {
+    const u = u0 + (i + 0.5) * c, y = y0 + (j + 0.5) * c; flWorld(F, u, y, p);
+    const along = F.ax === 'x' ? p.z : p.x;
+    if (along < lo || along > hi || y > b.y1 || y < b.y0) { T.bed[a] = FL_BLOCK; return; }
+    const o = p.addScaledVector(F.N, 0.03), g = groundY(o.x, o.z, y + 0.05);
+    if (y < g + c) { T.bed[a] = -2; T.sink[a] = g; return; }               // the foot of the wall: it runs into the corner with the floor
+    T.bed[a] = (flNoise(u, y, 0.07) - 0.5) * 1.2 + (flNoise(u + 9, y - 3, 0.025) - 0.5) * 0.7;
+  }, T => {
+    const geo = new THREE.PlaneGeometry(FL.size, FL.size), m = new THREE.Mesh(geo, flMaterial(T.tex, F.U, F.V));
+    const cen = flWorld(F, u0 + FL.size / 2, y0 + FL.size / 2, new THREE.Vector3()).addScaledVector(F.N, 0.004 + skinLift(b, y0 + 1));
+    m.matrixAutoUpdate = false; m.matrix.makeBasis(F.U, F.V, F.N).setPosition(cen); return m;
+  });
 }
 function flRemove(T) {
   scene.remove(T.mesh); T.mesh.geometry.dispose(); T.mesh.material.dispose(); T.tex.dispose();
   FL.tiles.delete(T.k); FL.act.delete(T); for (const U of FL.tiles.values()) U.nb = null;
 }
 function flClear() { for (const T of [...FL.tiles.values()]) flRemove(T); FL.acc = 0; }
-// the cell under (x, z) on the floor at gy: [tile, index]
+// the floor cell under (x, z) on the floor at gy, or a wall cell: [tile, index]
 function flCell(x, z, gy, make) {
   gy = groundY(x, z, gy + 0.3);                                          // (the floor itself, whatever height the blood was at)
   return flCellG(Math.floor(x / FL.cell), Math.floor(z / FL.cell), gy, make);
@@ -8655,30 +8625,51 @@ function flCellG(gi, gj, gy, make) {
   const n = FL.n, tx = Math.floor(gi / n), tz = Math.floor(gj / n), T = flTile(tx, tz, gy, make);
   return T ? [T, (gj - tz * n) * n + (gi - tx * n)] : null;
 }
-// blood reaching the floor: a little splash of cells round where it lands
-function poolFeed(x, z, gy, ml) {
-  const c = FL.cell;
-  for (const [dx, dz, w] of [[0, 0, 4], [1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1]]) {
-    const C = flCell(x + dx * c, z + dz * c, gy, true); if (!C) continue;
+function flWallCellG(F, gi, gj, make) {
+  const n = FL.n, tx = Math.floor(gi / n), ty = Math.floor(gj / n), T = flWallTile(F, tx, ty, make);
+  return T ? [T, (gj - ty * n) * n + (gi - tx * n)] : null;
+}
+// blood arriving: on one cell (a drop), or a little splash of cells round it
+const FL_SPLASH = [[0, 0, 4], [1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1]], FL_ONE = [[0, 0, 16]];
+function flPour(cellAt, gi, gj, ml, tight, ragged) {
+  const P = tight ? FL_ONE : FL_SPLASH, ws = P.map(e => e[2] * (ragged ? 0.15 + Math.pow(Math.random(), 2) * 3 : 1)), W = ws.reduce((a, b) => a + b, 0);
+  for (let q = 0; q < P.length; q++) {
+    const [di, dj] = P[q], C = cellAt(gi + di, gj + dj); if (!C) continue;
     const [T, a] = C; if (T.bed[a] >= FL_BLOCK) continue;
-    T.h[a] += ml * FL_MM * w / 16; if (T.wet[a] < 0 || ml > 0.5) T.wet[a] = simTime;
+    T.h[a] += ml * FL_MM * ws[q] / W; if (T.wet[a] < 0 || ml > 0.05) T.wet[a] = simTime;
     T.still = 0; T.fed = simTime; FL.act.add(T);
   }
 }
-// something dragged over the floor from a to b: it carries some of the blood it passes through and lays it down again
-// further on, plus what it's soaked in (ml), in streaks along the way it moved
-function flDrag(part, a, b, gy, wid, ml) {
-  const c = FL.cell, L = a.distanceTo(b), steps = Math.max(1, Math.ceil(L / c)), ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
+function poolFeed(x, z, gy, ml, tight) {
+  gy = groundY(x, z, gy + 0.3);
+  flPour((i, j) => flCellG(i, j, gy, true), Math.floor(x / FL.cell), Math.floor(z / FL.cell), ml, tight);
+}
+// blood hitting a wall (of the box b, facing n)
+function wallFeed(p, n, b, ml, tight) {
+  b = b || staticAtWall(p, n); if (!b || b.blood) return;              // (a building's shopfronts and panels keep to drops)
+  const F = flFace(b, n);
+  flPour((i, j) => flWallCellG(F, i, j, true), Math.floor(p.dot(F.U) / FL.cell), Math.floor(p.y / FL.cell), ml, tight, true);   // (uneven: the heavy bits start the runs)
+}
+function inPool(x, z, gy, depth = 0.6) { const C = flCell(x, z, gy, false); return C && C[0].h[C[1]] > depth ? C[0] : null; }
+function wallWet(p, n, b) {
+  b = b || staticAtWall(p, n); if (!b || b.blood) return false;
+  const F = flFace(b, n), C = flWallCellG(F, Math.floor(p.dot(F.U) / FL.cell), Math.floor(p.y / FL.cell), false);
+  return !!C && C[0].h[C[1]] > 0.15;
+}
+// something dragged over a surface from (au, av) to (bu, bv): it carries some of the blood it passes through and lays it
+// down again further on, plus what it's soaked in (ml), in streaks along the way it moved
+function flDrag(part, au, av, bu, bv, wid, ml, cellAt) {
+  const c = FL.cell, L = Math.hypot(bu - au, bv - av), steps = Math.max(1, Math.ceil(L / c)), ux = (bu - au) / L, uz = (bv - av) / L;
   const half = wid * 0.5, r = Math.ceil(half / c), seed = part.seg ? J[part.seg.n] * 7.3 : 0;
   part.carry = part.carry || 0;
   for (let k = 1; k <= steps; k++) {
-    const sx = a.x + ux * L * k / steps, sz = a.z + uz * L * k / steps, gi = Math.floor(sx / c), gj = Math.floor(sz / c);
+    const sx = au + ux * L * k / steps, sz = av + uz * L * k / steps, gi = Math.floor(sx / c), gj = Math.floor(sz / c);
     const cells = [];
     let W = 0;
     for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
       const cx = (gi + di + 0.5) * c - sx, cz = (gj + dj + 0.5) * c - sz, lat = cx * -uz + cz * ux, along = cx * ux + cz * uz;
       if (Math.abs(lat) > half || Math.abs(along) > c * 0.75) continue;
-      const C = flCellG(gi + di, gj + dj, gy, true); if (!C || C[0].bed[C[1]] >= FL_BLOCK) continue;
+      const C = cellAt(gi + di, gj + dj); if (!C || C[0].bed[C[1]] >= FL_BLOCK) continue;
       const w = (0.25 + 0.75 * flNoise(lat, seed, 0.012)) * smooth(1.2 - Math.abs(lat) / half);   // streaks along the drag
       cells.push(C[0], C[1], w); W += w;
     }
@@ -8693,23 +8684,23 @@ function flDrag(part, a, b, gy, wid, ml) {
     }
   }
 }
-function inPool(x, z, gy) { const C = flCell(x, z, gy, false); return C && C[0].h[C[1]] > 0.6 ? C[0] : null; }
-// each tile's neighbours [-x, +x, -z, +z], made when blood reaches its edge
+// each tile's neighbours [-u, +u, -v, +v], made when blood reaches its edge
 function flNb(T, s, make) {
   if (T.nb && T.nb[s]) return T.nb[s];
-  const U = flTile(T.tx + (s === 0 ? -1 : s === 1 ? 1 : 0), T.tz + (s === 2 ? -1 : s === 3 ? 1 : 0), T.gy, make);
-  if (!T.nb) T.nb = [null, null, null, null];                            // (after flTile: making one can drop another, which clears these)
+  const U = make ? T.make(T.tx + (s === 0 ? -1 : s === 1 ? 1 : 0), T.tz + (s === 2 ? -1 : s === 3 ? 1 : 0)) : null;
+  if (!T.nb) T.nb = [null, null, null, null];                            // (after making one: that can drop another, which clears these)
   return T.nb[s] = U;
 }
 const FL_K = 6;                                                           // how freely it runs (per second)
-const _flT = [null, null, null, null], _flI = [0, 0, 0, 0], _flF = [0, 0, 0, 0], _flTouched = new Set();
+const _flT = [null, null, null, null], _flI = [0, 0, 0, 0], _flF = [0, 0, 0, 0], _flTouched = new Set(), _flP = new THREE.Vector3();
 function flStep(dt) {
-  const n = FL.n, K = FL_K * dt, touched = _flTouched; touched.clear();
+  const n = FL.n, touched = _flTouched; touched.clear();
   for (const T of FL.act) {
-    const h = T.h, bed = T.bed, dh = T.dh; let moved = 0;
+    const h = T.h, bed = T.bed, dh = T.dh, wall = T.wall, K = FL_K * dt * (wall ? 0.3 : 1), h0 = wall ? 0.12 : 1.2, h1 = wall ? 0.6 : 3;
+    let moved = 0;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const a = j * n + i, ha = h[a]; if (ha < 1.2) continue;
-      const m = ha >= 3 ? 1 : smooth((ha - 1.2) / 1.8);                  // thin blood clings; a pool's edge stands 2–3 mm proud
+      const a = j * n + i, ha = h[a]; if (ha < h0) continue;
+      const m = ha >= h1 ? (wall ? Math.min(3, ha / h1) : 1) : smooth((ha - h0) / (h1 - h0));   // thin blood clings (a pool's edge stands 2–3 mm proud; a run leaves a film); on a wall the thick bits run fastest
       const Ha = ha + bed[a]; let F = 0;
       for (let s = 0; s < 4; s++) {
         let U = T, b;
@@ -8717,7 +8708,9 @@ function flStep(dt) {
         else if (s === 1) { if (i < n - 1) b = a + 1; else { U = flNb(T, 1, true); b = a - n + 1; } }
         else if (s === 2) { if (j > 0) b = a - n; else { U = flNb(T, 2, true); b = a + n * (n - 1); } }
         else { if (j < n - 1) b = a + n; else { U = flNb(T, 3, true); b = a - n * (n - 1); } }
-        const d = U ? Ha - U.h[b] - U.bed[b] : 0, f = d > 0 ? K * d * m : 0;
+        let d = U ? Ha - U.h[b] - U.bed[b] : 0;
+        if (wall) d = s === 2 ? d + 3 : d * (s === 3 ? 0.1 : 0.25);   // (on a wall down is always downhill, and blood holds together in runs)
+        const f = d > 0 ? K * d * m : 0;
         _flT[s] = U; _flI[s] = b; _flF[s] = f; F += f;
       }
       if (F <= 1e-5) continue;
@@ -8737,10 +8730,13 @@ function flStep(dt) {
       if (T.sink[a] === T.sink[a] && h[a] > 0) { T.sinkMl += h[a] / FL_MM; T.sinkAt = a; h[a] = 0; }
     }
     if (!FL.act.has(T)) { FL.act.add(T); T.still = 0; }
-    // pouring off an edge: drops, which land and collect below
-    for (let q = 0; q < 3 && T.sinkMl > 1.6; q++) {
-      T.sinkMl -= 1.6; const a = T.sinkAt, c = FL.cell;
-      spawnDrop(_dP.set(T.x0 + (a % FL.n + 0.5) * c, T.gy - 0.01, T.z0 + ((a / FL.n | 0) + 0.5) * c), _bv.set((Math.random() - 0.5) * 0.2, -0.3, (Math.random() - 0.5) * 0.2), 0.0095);
+    if (T.sinkAt < 0) continue;
+    const a = T.sinkAt, c = FL.cell, ci = a % FL.n, cj = a / FL.n | 0;
+    if (T.wall) {                                                        // into the corner with the floor
+      if (T.sinkMl > 0.2) { const F = T.face; flWorld(F, T.u0 + (ci + 0.5) * c, 0, _flP).addScaledVector(F.N, 0.04); poolFeed(_flP.x, _flP.z, T.sink[a], T.sinkMl, true); T.sinkMl = 0; }
+    } else for (let q = 0; q < 3 && T.sinkMl > 1.6; q++) {               // off an edge: drops, which land and collect below
+      T.sinkMl -= 1.6;
+      spawnDrop(_dP.set(T.x0 + (ci + 0.5) * c, T.gy - 0.01, T.z0 + (cj + 0.5) * c), _bv.set((Math.random() - 0.5) * 0.2, -0.3, (Math.random() - 0.5) * 0.2), 0.0095);
     }
   }
   for (const T of FL.act) { T.still = T.moved < 0.003 ? T.still + dt : 0; if (T.still > 1.5) FL.act.delete(T); }
@@ -8753,7 +8749,7 @@ function flPaint(T) {
 function updateFlow(dt) {
   FL.acc = Math.min(FL.acc + dt, 2 / 30);
   while (FL.acc >= 1 / 30) { FL.acc -= 1 / 30; if (FL.act.size) flStep(1 / 30); }
-  for (const T of FL.tiles.values()) if (simTime - T.paintT > (FL.act.has(T) ? 1 / 15 : 4)) flPaint(T);   // (still pools only darken as they dry)
+  for (const T of FL.tiles.values()) if (simTime - T.paintT > (FL.act.has(T) ? 1 / 15 : 4)) flPaint(T);   // (still blood only darkens as it dries)
 }
 // a wall right behind the exit wound gets the heavy spray: a mist pattern and a soaked centre (the drops do the rest)
 const bloodRay = new CANNON.RaycastResult();
@@ -8765,7 +8761,7 @@ function wallSpatter(from, dir, k) {
   const f = (1 - dist / 3.5) * k, slant = Math.min(2.2, 1 / Math.max(0.35, Math.abs(dir.dot(n))));
   addSplat(p, n, 0.5 + 0.7 * f, dir, slant, 0, BC.mist);
   addSplat(p, n, 0.07 + 0.12 * f, dir, slant);
-  if (Math.abs(n.y) < 0.6 && f > 0.3) bloodCollect(p, n, 0.4 + f, b);
+  if (Math.abs(n.y) < 0.6 && f > 0.2) bloodCollect(p, n, 0.5 + 1.4 * f, b);   // (the soaked centre sags and runs)
 }
 // a bullet goes in: a puff of red mist, a little back-spatter toward you, and (if it goes through) a spray out the far side
 function bloodHit(part, pt, dir, nrm, W, exitPt, exitN) {
@@ -8859,9 +8855,7 @@ function updateBlood(dt) {
     _bo.updateMatrix(); m.setMatrixAt(n++, _bo.matrix);
   }
   m.count = n; m.instanceMatrix.needsUpdate = true;
-  updateRuns(dt);
   for (let i = B.bodyRuns.length - 1; i >= 0; i--) { const r = B.bodyRuns[i]; r.t += dt; const k = Math.min(1, r.t / r.dur); r.m.scale.y = r.len * (1 - Math.pow(1 - k, 2.2)) + 0.001; if (k >= 1) B.bodyRuns.splice(i, 1); }
-  if (B.acc.size && Math.random() < dt) for (const [k, a] of B.acc) if (simTime - a.t > 12) B.acc.delete(k);
 }
 
 // ---- smears: bloody parts dragged over the ground or slid down a wall; bloody shoes and hands print ----
@@ -8911,7 +8905,7 @@ function updateSmears(dt) {
       const L = cur.distanceTo(part.smear);
       if (L < 0.02) continue;
       if (L > 0.6) { part.smear = cur; continue; }                      // jumped (thrown): start again
-      flDrag(part, part.smear, cur, gy, wid, bl * L * 18);               // (soaked clothes give up ~18 ml a metre)
+      flDrag(part, part.smear.x, part.smear.z, cur.x, cur.z, wid, bl * L * 18, (i, j) => flCellG(i, j, gy, true));   // (soaked clothes give up ~18 ml a metre)
       part.bloody = Math.max(0, bl - L * 0.22);                         // runs out over a few metres
       part.smear = cur;
     }
@@ -8928,9 +8922,9 @@ function updateSmears(dt) {
     const ri = sgn > 0 ? c.ri : c.rj;
     _dB.set(pb.position.x + ri.x, pb.position.y + ri.y, pb.position.z + ri.z);
     { const wb = staticAtWall(_dB, _dN); if (wb && wb.blood) { if (!onPanel(wb, _dB, _dN)) continue; } else _dB.addScaledVector(_dN, skinLift(wb, _dB.y)); }
-    const ws = part.wsm;
-    if (!ws || simTime - ws.t > 0.25 || ws.n.dot(_dN) < 0.9) {
-      part.wsm = { p: _dB.clone(), n: _dN.clone(), t: simTime, k: 0 };
+    const ws = part.wsm, wb = staticAtWall(_dB, _dN);
+    if (!ws || simTime - ws.t > 0.25 || ws.n.dot(_dN) < 0.9 || ws.b !== wb) {
+      part.wsm = { p: _dB.clone(), n: _dN.clone(), t: simTime, b: wb };
       if (Math.hypot(pb.velocity.x, pb.velocity.y, pb.velocity.z) > 1.2 || /farm/.test(part.seg.n)) {      // an impact or a hand: a print where it struck
         if (/farm/.test(part.seg.n)) bloodPrint(_dB, _dN, _dA.set(0, 1, 0), 'palm', bl);
         else { const i = addSplat(_dB, _dN, SMEAR_W[part.seg.n][0] * 0.6, null, 1, 0, BC.roundB); B.splats.setInfo(i, BLOOD_T.value, 0.6 * bl); }
@@ -8941,9 +8935,7 @@ function updateSmears(dt) {
     ws.t = simTime;
     const L = _dB.distanceTo(ws.p);
     if (L < 0.04) continue;
-    addSmear(ws.p, _dB, _dN, SMEAR_W[part.seg.n][0] * (0.75 + 0.25 * bl), Math.min(0.85, 0.12 + bl * 0.65), !ws.k++);
-    // a heavy smear left on a wall keeps running
-    if (bl > 0.6 && Math.random() < 0.25) startRun(_dB, _dN, staticAtWall(_dB, _dN), 0.35 + bl * 0.3);
+    if (wb && !wb.blood) { const F = flFace(wb, _dN); flDrag(part, ws.p.dot(F.U), ws.p.y, _dB.dot(F.U), _dB.y, SMEAR_W[part.seg.n][0] * (0.75 + 0.25 * bl), bl * L * 14, (i, j) => flWallCellG(F, i, j, true)); }   // (a heavy smear sags and runs)
     part.bloody = Math.max(0, bl - L * 0.3);
     ws.p.copy(_dB);
   }
@@ -9042,9 +9034,8 @@ function onPanel(rec, p, n) {
 // which box a point on a wall belongs to
 function staticAtWall(p, n) { for (const b of cellOf(p.x - n.x * 0.02, p.z - n.z * 0.02)) { const x = p.x - n.x * 0.02, z = p.z - n.z * 0.02; if (x >= b.x0 - 0.01 && x <= b.x1 + 0.01 && z >= b.z0 - 0.01 && z <= b.z1 + 0.01 && p.y >= b.y0 - 0.01 && p.y <= b.y1 + 0.01) return b; } return null; }
 function clearBlood() {
-  B.drops.length = 0; B.dropMesh.count = 0; B.splats.clear(); B.smears.clear(); flClear();
-  for (const R of B.runs) R.done = true; B.runs.length = 0;
-  B.acc.clear(); B.bodyRuns.length = 0;
+  B.drops.length = 0; B.dropMesh.count = 0; B.splats.clear(); flClear();
+  B.bodyRuns.length = 0;
 }
 function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
