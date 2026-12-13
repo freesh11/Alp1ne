@@ -501,9 +501,9 @@ const ROM = {
   chest:   { sx: [-0.30, 0.50], sz: [-0.35, 0.35], tw: [-0.45, 0.45] },    // upper back
   head:    { sx: [-0.85, 0.80], sz: [-0.62, 0.62], tw: [-1.15, 1.15] },    // neck: nod ~45°, tilt ~35°, turn ~65°
   uarm:    { sx: [-2.75, 0.90], sz: [-0.50, 2.75], tw: [-1.50, 1.50], cross: 0.9 },   // shoulder: overhead, ~50° back; reaches across the chest further once raised
-  farm:    { sx: [-2.50, 0.03], sz: [-0.15, 0.15], tw: [-1.40, 1.40] },    // elbow: bends ~145°, never backwards
+  farm:    { sx: [-2.50, 0.03], sz: [-0.10, 0.10], tw: [-0.25, 0.25] },    // elbow: bends ~145°, never backwards; a hinge (turning the hand over happens in the forearm, not by twisting the elbow)
   thigh:   { sx: [-2.10, 0.40], sz: [-0.40, 0.80], tw: [-0.70, 0.70], cross: 0.5 },   // hip: ~120° forward, ~23° back, ~45° out; crosses further when bent (sitting cross-legged)
-  shin:    { sx: [-0.02, 2.70], sz: [-0.20, 0.20], tw: [-0.60, 0.60] },    // knee: bends ~155° (sitting on the heels), never backwards; bent, the shin turns ~35° and gives a little sideways
+  shin:    { sx: [-0.02, 2.70], sz: [-0.12, 0.12], tw: [-0.25, 0.25] },    // knee: bends ~155° (sitting on the heels), never backwards; a hinge, with a little give
   foot:    { sx: [-0.38, 0.85], sz: [-0.38, 0.38], tw: [-0.30, 0.30] },    // ankle: toes up ~22°, down ~49°
 };
 const LIMITS = {
@@ -526,6 +526,7 @@ SEGS.forEach(s => {
   const m = (a) => [-a[1], -a[0]];
   s.rom = s.side < 0 ? { sx: r.sx, sz: m(r.sz), tw: m(r.tw), cross: r.cross, crossDir: 1 } : Object.assign({ crossDir: -1 }, r);
   if (/^foot/.test(s.n)) s.ligSoft = 0.3;
+  s.rom.hinge = /^(farm|shin)/.test(s.n);                                  // elbows and knees: each way limited on its own
 });
 
 // ================= renderer & scene =================
@@ -5542,6 +5543,7 @@ class Dummy {
       if (L.hinge) {
         const h = new CANNON.HingeConstraint(par.body, part.body, { pivotA, pivotB, axisA: L.hinge, axisB: L.hinge, collideConnected: false, maxForce: 1e6 });
         h.isHinge = true;
+        for (const eq of h.equations) eq.setSpookParams(2e8, 3, 1 / PHYS_HZ);  // (as stiff as the other joints: left soft, an elbow under the body's weight bent sideways)
         this.constraints.push(h); world.addConstraint(h);
       }
     }
@@ -5886,8 +5888,6 @@ class Dummy {
     const pl = Math.hypot(this.push.x, this.push.z) || 1, k = Math.max(1, 1.25 / pl);
     this.push.x *= k; this.push.z *= k;
   }
-  // falls forward mid-stride
-  trip() { this.fall(Math.sin(this.root.yaw), Math.cos(this.root.yaw), this.moveSpeed * 0.7); }
   // going over: knees give, free hands reach out to break the fall, then it lands and writhes
   // opts.mode: 'catch' (hands out), 'back' (sits, chin tucked), 'tumble' (curls and rolls), 'limp' (out cold), 'knees' (folds onto them);
   // left out, it is picked from how it is going over. opts.dying: on the way to its last throes, not to getting back up.
@@ -7679,14 +7679,23 @@ class Dummy {
     if (!force && this.state === 'dead' && this.parts.every(p => p.body.sleepState === CANNON.Body.SLEEPING)) return;
     if (this.state !== 'dead') for (const [v, a] of this.copyPairs) v.quaternion.copy(a.quaternion);
     this.blendWeights(force);
+    const V = this._vq || (this._vq = SEGS.map(() => new THREE.Quaternion()));
     for (let i = 0; i < NJ; i++) {
-      const part = this.parts[i], b = part.body, bone = part.bone, w = part.vw;
+      const part = this.parts[i], b = part.body, bone = part.bone, w = part.vw, pi = part.seg.pi;
       _q.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w); _p.set(b.position.x, b.position.y, b.position.z);
-      if (w < 0.999) {
-        // what you see: the clean animated pose, with the physical body showing through wherever it really differs
-        _qv.set(part.tq.x, part.tq.y, part.tq.z, part.tq.w).slerp(_q, w); _q.copy(_qv);
-        if (i === 0) _p.lerp(_pv.set(part.tp.x, part.tp.y, part.tp.z), 1 - w);
+      // what you see: the clean animated pose, with the physical body showing through wherever it really differs. Mixed
+      // joint by joint down the body (each joint between its animated and its physical angle, both in range): mixed part
+      // by part in the world, a mostly-animated pelvis under a mostly-physical thigh drew a hip twisted further than either.
+      if (pi < 0) { if (w < 0.999) { _q.slerp(_qv.set(part.tq.x, part.tq.y, part.tq.z, part.tq.w), 1 - w); _p.lerp(_pv.set(part.tp.x, part.tp.y, part.tp.z), 1 - w); } }
+      else {
+        const pp = this.parts[pi], pb = pp.body.quaternion, allPhys = w >= 0.999 && pp.vw >= 0.999 && (pi === 0 || V[pi].equals(_qw.set(pb.x, pb.y, pb.z, pb.w)));
+        if (!allPhys) {
+          _qr.set(pb.x, pb.y, pb.z, pb.w).invert().multiply(_q);                                  // the joint as the physics has it
+          _qw.set(pp.tq.x, pp.tq.y, pp.tq.z, pp.tq.w).invert().multiply(_qv.set(part.tq.x, part.tq.y, part.tq.z, part.tq.w));   // as the animation has it
+          _q.copy(V[pi]).multiply(_qw.slerp(_qr, w));
+        }
       }
+      V[i].copy(_q);
       for (const a of this.chainV[i]) { a.updateMatrix(); a.matrixWorld.multiplyMatrices(a.parent.matrixWorld, a.matrix); }
       _m1.compose(_p, _q, ONE).multiply(T.O[i]);
       _m2.copy(bone.parent.matrixWorld).invert().multiply(_m1).decompose(i === 0 ? bone.position : _p, bone.quaternion, _s);
@@ -7758,7 +7767,7 @@ class Dummy {
 // (everything a person does in a step happens at its own height)
 { const u = Dummy.prototype.update; Dummy.prototype.update = function (dt) { GY_REF = this.root.y + 0.6; try { return u.call(this, dt); } finally { GY_REF = Infinity; } }; }
 // ---- muscles: every physics sub-step ----
-const _qc = new CANNON.Quaternion(), _qe = new CANNON.Quaternion(), _va = new CANNON.Vec3(), _vb = new CANNON.Vec3();
+const _qr = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _qc = new CANNON.Quaternion(), _qe = new CANNON.Quaternion(), _va = new CANNON.Vec3(), _vb = new CANNON.Vec3();
 const _qv = new THREE.Quaternion(), _pv = new THREE.Vector3(), _fwZ = new CANNON.Vec3(0, 0, 1), _upY = new CANNON.Vec3(0, 1, 0), _cq = new CANNON.Quaternion(), _cqo = new CANNON.Quaternion();
 // passive muscle tone: joints resist moving fast against each other, as flesh and muscle do even in someone limp.
 // It soaks up the energy of a fall at every joint, so a body folds and settles instead of rolling or flinging its legs.
@@ -7899,20 +7908,38 @@ function swingTwist(q, out) {
 const _st = { x: 0, z: 0, tw: 0 };
 // clamp a joint's rotation (parent → child) to its range, widened by `margin` radians; writes the clamped rotation to `out`
 // and returns how far it had to turn it (0 when it was inside)
+// the nearest point on the ellipse x²/a² + z²/b² = 1 to (px, pz) (a few steps of the curvature method; exact enough here)
+const _ne = [0, 0];
+function nearEllipse(a, b, px, pz, out) {
+  const x = Math.abs(px), z = Math.abs(pz); let tx = 0.7071, tz = 0.7071;
+  for (let i = 0; i < 4; i++) {
+    const ex = (a * a - b * b) * tx * tx * tx / a, ez = (b * b - a * a) * tz * tz * tz / b, rx = a * tx - ex, rz = b * tz - ez, qx = x - ex, qz = z - ez;
+    const r = Math.hypot(rx, rz), q = Math.hypot(qx, qz) || 1e-9;
+    tx = clamp((qx * r / q + ex) / a, 0, 1); tz = clamp((qz * r / q + ez) / b, 0, 1); const t = Math.hypot(tx, tz) || 1; tx /= t; tz /= t;
+  }
+  out[0] = a * tx * Math.sign(px); out[1] = b * tz * Math.sign(pz); return out;
+}
 function clampJoint(q, rom, margin, out) {
   const a = swingTwist(q, _st);
   let { x, z, tw } = a, changed = false;
-  // twist is only meaningful while the limb is near its rest direction; swung far out (an arm overhead) it flips
-  // unpredictably, so it is left free there instead of being yanked about
-  if (Math.hypot(x, z) < 1.5) {
+  // twist is measured about the limb, which stays well defined until it's swung nearly straight back on itself, so it's
+  // limited up to ~150° of swing (an arm raised high can't spin on its shoulder); past that it's left free
+  if (Math.hypot(x, z) < 2.6) {
     if (tw < rom.tw[0] - margin) { tw = rom.tw[0] - margin; changed = true; } else if (tw > rom.tw[1] + margin) { tw = rom.tw[1] + margin; changed = true; }
   }
-  // swing: an ellipse with a different reach in each direction (forward, back, out, across)
-  let ez0 = z >= 0 ? rom.sz[1] : -rom.sz[0];
-  if (rom.cross && z * rom.crossDir > 0) ez0 += rom.cross * Math.min(1, Math.max(0, -x / 1.6));   // raised forward, it reaches further across
-  const ex = (x >= 0 ? rom.sx[1] : -rom.sx[0]) + margin, ez = ez0 + margin;
-  const e2 = (x * x) / Math.max(1e-6, ex * ex) + (z * z) / Math.max(1e-6, ez * ez);
-  if (e2 > 1) { const k = 1 / Math.sqrt(e2); x *= k; z *= k; changed = true; }
+  if (rom.hinge) {
+    // a hinge: bend and sideways are separate limits. (Pulled back as an ellipse, a little sideways on a bent knee was
+    // undone by straightening the whole knee: the limb flicked.)
+    const nx = clamp(x, rom.sx[0] - margin, rom.sx[1] + margin), nz = clamp(z, rom.sz[0] - margin, rom.sz[1] + margin);
+    if (nx !== x || nz !== z) { x = nx; z = nz; changed = true; }
+  } else {
+    // a ball joint: an ellipse with a different reach in each direction (forward, back, out, across), back to its nearest point
+    let ez0 = z >= 0 ? rom.sz[1] : -rom.sz[0];
+    if (rom.cross && z * rom.crossDir > 0) ez0 += rom.cross * Math.min(1, Math.max(0, -x / 1.6));   // raised forward, it reaches further across
+    const ex = (x >= 0 ? rom.sx[1] : -rom.sx[0]) + margin, ez = ez0 + margin;
+    const e2 = (x * x) / Math.max(1e-6, ex * ex) + (z * z) / Math.max(1e-6, ez * ez);
+    if (e2 > 1) { nearEllipse(ex, ez, x, z, _ne); x = _ne[0]; z = _ne[1]; changed = true; }
+  }
   if (!changed) return 0;
   const ang = Math.hypot(x, z), sh = Math.sin(ang / 2), ch = Math.cos(ang / 2);
   const ax = ang > 1e-9 ? x / ang : 0, az = ang > 1e-9 ? z / ang : 0;
@@ -7925,7 +7952,7 @@ function clampJoint(q, rom, margin, out) {
 // Safety net, after each step, for the rare violent case (a point-blank blast, a hard drag) that overpowers the solver's
 // limits by more than ~17°: the joint is turned back to that margin about itself, and whatever is still carrying it outward
 // is stopped (only that part of the motion, shared by weight). It never acts in ordinary falls, so it can't make limbs shake.
-const LIG_MARGIN = 0.3, _hq = new CANNON.Quaternion(), _hax = new CANNON.Vec3();
+const LIG_MARGIN = 0.2, _hq = new CANNON.Quaternion(), _hax = new CANNON.Vec3();
 function limitJoints(d) {
   let hits = 0;
   for (let i = 1; i < d.parts.length; i++) {
@@ -7943,7 +7970,7 @@ function limitJoints(d) {
     const sl = Math.hypot(_hq.x, _hq.y, _hq.z); if (sl < 1e-9) continue;
     _hax.set(_hq.x / sl, _hq.y / sl, _hq.z / sl);                                    // in the parent's frame
     // turn part of the way back, about the joint
-    const f = 1, half = ex * f / 2, sh = Math.sin(half);
+    const half = Math.min(ex, 0.12) / 2, sh = Math.sin(half);                    // (a step at a time: a big correction at once is a visible snap)
     _hq.set(_hax.x * sh, _hax.y * sh, _hax.z * sh, Math.cos(half));
     C.quaternion.vmult(c.pivotB, _lpv); _lpv.vadd(C.position, _lpw);
     _lq.set(_lq.x, _lq.y, _lq.z, _lq.w); _hq.mult(_lq, _lqn);                        // partial ⊗ current (parent frame)
