@@ -6138,8 +6138,9 @@ class Dummy {
     }
     if (v > 4 && seg.zone !== 'arm') spawnDust(body.position.x, body.position.y, body.position.z, Math.min(1, (v - 3) / 8));
     const pp = this.parts[J[seg.n]];
-    if (v > 2.5 && pp && (pp.bloody || 0) > 0.3) {
-      const c = fromC(body.position);
+    const ow = v > 2.5 && pp ? this.wounds.find(w => w.part === pp && w.bleed > 0.1) : null;
+    if (ow) {
+      const c = fromC(body.pointToWorldFrame(ow.local));
       for (let i = 0; i < Math.round(Math.min(10, v * 1.5) * BQ); i++) spawnDrop(c, new THREE.Vector3((Math.random() - 0.5) * v * 0.5, Math.random() * v * 0.25, (Math.random() - 0.5) * v * 0.5), 0.004 + Math.random() * 0.007);
     }
     if (!this.alive || (!this.localMode && this.effStr > 0.5) || v <= 6) return;
@@ -8784,12 +8785,11 @@ function bloodHit(part, pt, dir, nrm, W, exitPt, exitN) {
   for (let i = 0; i < Math.round(8 * k * BQ) + 2; i++) spawnDrop(ex, dir.clone().multiplyScalar(0.8 + Math.random() * 1.6).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 0.4, (Math.random() - 0.5) * 0.6)), 0.008 + Math.random() * 0.006);
   wallSpatter(ex, dir, head ? 1 : 0.75 * k);
 }
-function bloodBurst(d, from) {   // blast: sprays from the body away from the explosion
-  for (let i = 0; i < 3; i++) {
-    const part = d.parts[(Math.random() * d.parts.length) | 0], p = fromC(part.body.position);
-    const dir = p.clone().sub(from); dir.y = Math.max(dir.y, 0.2); dir.normalize();
-    for (let j = 0; j < Math.round(12 * BQ); j++) spawnDrop(p, dir.clone().multiplyScalar(1.5 + Math.random() * 3).add(new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2)), 0.003 + Math.random() * 0.009);
-    spawnPuff(p.x, p.y, p.z, '#7d0909', 0.6, 0.4, 0.02);
+function bloodBurst(d, from) {   // blast: blood thrown out of its open wounds, away from the explosion
+  for (const w of d.wounds) {
+    if (w.bleed < 0.05) continue;
+    const p = fromC(w.part.body.pointToWorldFrame(w.local)), dir = p.clone().sub(from); dir.y = Math.max(dir.y, 0.2); dir.normalize();
+    for (let j = 0; j < Math.round(8 * BQ); j++) spawnDrop(p, dir.clone().multiplyScalar(1.5 + Math.random() * 3).add(new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2)), 0.003 + Math.random() * 0.005);
   }
 }
 function updateBlood(dt) {
@@ -8849,10 +8849,6 @@ function updateSmears(dt) {
       if (w.bleed < 0.03) continue;
       const soak = Math.min(1, 0.35 + w.bleed);
       w.part.bloody = Math.max(w.part.bloody || 0, soak);
-      const par = w.part.seg.pi >= 0 ? d.parts[w.part.seg.pi] : null;
-      if (par) par.bloody = Math.max(par.bloody || 0, soak * 0.6);
-      // a leg wound runs down into the shoe: bloody footprints
-      if (d.alive && w.part.seg.zone === 'leg') { const ft = d.parts[J[w.part.seg.side > 0 ? 'footL' : 'footR']]; ft.bloody = Math.max(ft.bloody || 0, soak * 0.8); }
       // a hand pressed to a wound comes away red
       if (d.alive && d.ik) for (const k of ['L', 'R']) if (d.ik[k] && d.ik[k].w > 0.5 && d.state !== 'crawl') { const f = d.parts[J['farm' + k]]; f.bloody = Math.max(f.bloody || 0, soak * 0.7); }
     }
@@ -8972,7 +8968,9 @@ function bodyGraph(d) {
   });
   const H = 0.09, hash = new Map(), hk = (x, y, z) => x + ',' + y + ',' + z;
   for (let c = 0; c < rep.length; c++) { const k = hk(Math.floor(bp[c * 3] / H), Math.floor(bp[c * 3 + 1] / H), Math.floor(bp[c * 3 + 2] / H)); let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(c); }
-  G = { gm, rep, adj, mem, cid, bp, hash, H, hk };
+  const part = new Int8Array(rep.length), S = skinSetup(d);
+  S.forEach((sk, mi) => { for (const g of sk.groups) for (const v of g.verts) part[cid[mi][v]] = g.part; });
+  G = { gm, rep, adj, mem, cid, bp, hash, H, hk, part };
   BG.set(d.skinKey, G); return G;
 }
 // skin points within r of c in the rest shape, on any piece
@@ -9011,6 +9009,7 @@ function bodyFlow(d, w, a, K, st) {
   // the streak it leaves: the line it runs down, and a little either side
   const n = F.front | 0, paint = (c, sv) => { const k = K[G.gm[c]]; for (const v of G.mem[c]) if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } };
   for (let i = 0; i < n; i++) { const c = F.path[i]; paint(c, 0.85 + 0.1 * soakNoise(c)); for (const o of G.adj[c]) paint(o, 0.2 + 0.35 * soakNoise(o + i)); }
+  for (let i = 0; i < n; i += 4) { const p = d.parts[G.part[F.path[i]]]; if (p) p.bloody = Math.max(p.bloody || 0, Math.min(1, 0.35 + w.bleed)); }   // (a shoe it reaches leaves red prints)
   if (F.front < F.path.length) return;                                  // not there yet: the clothes are soaking it up
   bodyPos(d, G, F.path[F.path.length - 1], _bfP);
   if (F.ground) poolFeed(_bfP.x, _bfP.z, _bfP.y, ml);
