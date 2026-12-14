@@ -379,6 +379,21 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
             <span class="map-act" data-act>Start here</span>
             <span class="map-tag" data-tag hidden>Playing</span>
           </button>
+          <button class="map" type="button" data-map="office" disabled>
+            <svg viewBox="0 0 160 100" aria-hidden="true">
+              <rect width="160" height="100" fill="#28323b"/>
+              <rect x="10" y="8" width="140" height="84" fill="#5d6873" stroke="#cfd8de" stroke-width="2"/>
+              <rect x="10" y="8" width="28" height="84" fill="#b9b6ae"/>
+              <g fill="#8d9aa6"><rect x="38" y="8" width="21" height="20"/><rect x="59" y="8" width="21" height="20"/><rect x="80" y="8" width="28" height="20" fill="#9fc0d2"/><rect x="108" y="8" width="21" height="20"/><rect x="129" y="8" width="21" height="20"/></g>
+              <g fill="#e9e7e1"><rect x="48" y="40" width="15" height="6"/><rect x="72" y="40" width="15" height="6"/><rect x="96" y="40" width="15" height="6"/><rect x="48" y="58" width="15" height="6"/><rect x="72" y="58" width="15" height="6"/><rect x="96" y="58" width="15" height="6"/></g>
+              <rect x="38" y="72" width="32" height="20" fill="#9fc0d2"/><rect x="122" y="70" width="28" height="22" fill="#c9c3b6"/>
+              <path d="M10 92H150V8" fill="none" stroke="#a9d3ea" stroke-width="2.4"/>
+            </svg>
+            <span class="map-name">Office</span>
+            <span class="map-desc">Floor 31 of a tower: desks, offices with doors, glass meeting rooms, a kitchen, the city far below.</span>
+            <span class="map-act" data-act>Start here</span>
+            <span class="map-tag" data-tag hidden>Playing</span>
+          </button>
         </div>
       </section>
       <section aria-labelledby="charH">
@@ -4761,18 +4776,22 @@ function breakGlass(pane, at, dir) {
   const n = 16;
   for (let k = 0; k < n; k++) {
     const m = new THREE.Mesh(shardGeo, WMT.shard); m.castShadow = false;
-    const zz = pane.a + 0.05 + Math.random() * (pane.b - pane.a - 0.1), yy = OF.sill + 0.05 + Math.random() * (OF.head - OF.sill - 0.1);
-    m.position.set(pane.mesh.position.x, yy, zz); m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); m.scale.setScalar(0.6 + Math.random() * 1.2);
-    const near = at ? Math.max(0, 1 - Math.hypot(zz - at.z, yy - at.y) / 1.2) : 0.5, sgn = dir ? Math.sign(dir.x) || 1 : 1;
+    // (along z, the warehouse's; or along x)
+    const ax = pane.ax || 'z', y0 = pane.y0 ?? OF.sill, y1 = pane.y1 ?? OF.head;
+    const u = pane.a + 0.05 + Math.random() * (pane.b - pane.a - 0.1), yy = y0 + 0.05 + Math.random() * (y1 - y0 - 0.1);
+    if (ax === 'z') m.position.set(pane.mesh.position.x, yy, u); else m.position.set(u, yy, pane.mesh.position.z);
+    m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); m.scale.setScalar(0.6 + Math.random() * 1.2);
+    const near = at ? Math.max(0, 1 - Math.hypot(u - (ax === 'z' ? at.z : at.x), yy - at.y) / 1.2) : 0.5, sgn = dir ? Math.sign(ax === 'z' ? dir.x : dir.z) || 1 : 1;
     scene.add(m);
-    WH_SHARDS.push({ m, v: new THREE.Vector3(sgn * (0.4 + near * 2.2 + Math.random() * 0.6), Math.random() * 0.8, (Math.random() - 0.5) * 1.2), w: new THREE.Vector3(Math.random() * 14, Math.random() * 14, Math.random() * 14), rest: false, t: 0 });
+    const out = sgn * (0.4 + near * 2.2 + Math.random() * 0.6), side = (Math.random() - 0.5) * 1.2;
+    WH_SHARDS.push({ m, v: new THREE.Vector3(ax === 'z' ? out : side, Math.random() * 0.8, ax === 'z' ? side : out), w: new THREE.Vector3(Math.random() * 14, Math.random() * 14, Math.random() * 14), rest: false, t: 0 });
   }
   while (WH_SHARDS.length > 140) scene.remove(WH_SHARDS.shift().m);
 }
-function breakGlassNear(p, r) { for (const pane of WH_PANES) if (!pane.broken && Math.hypot(pane.mesh.position.x - p.x, pane.mesh.position.z - p.z) < r + (pane.b - pane.a) / 2) breakGlass(pane, p, new THREE.Vector3(pane.mesh.position.x - p.x, 0, 0)); }
+function breakGlassNear(p, r) { for (const pane of WH_PANES) if (!pane.broken && Math.hypot(pane.mesh.position.x - p.x, pane.mesh.position.z - p.z) < r + (pane.b - pane.a) / 2) breakGlass(pane, p, pane.ax === 'x' ? new THREE.Vector3(0, 0, pane.mesh.position.z - p.z) : new THREE.Vector3(pane.mesh.position.x - p.x, 0, 0)); }
 // E (or the touch button) opens and shuts the door you're facing
 function nearDoor() {
-  if (MAP.id !== 'warehouse' || player.dead || (bike && bike.rider) || DRIVE.car) return null;
+  if ((MAP.id !== 'warehouse' && MAP.id !== 'office') || player.dead || (bike && bike.rider) || DRIVE.car) return null;
   const f = v3(); camera.getWorldDirection(f);
   let best = null, bs = 1e9;
   for (const d of WH_DOORS) {
@@ -4793,10 +4812,12 @@ function useKey() {
   toggleRide();
 }
 function warehouseTick(dt) {
-  if (MAP.id !== 'warehouse') return;
+  if (MAP.id !== 'warehouse' && MAP.id !== 'office') return;
   for (const d of WH_DOORS) {
     const target = d.want ? 1.5 : 0;
-    if (d.a !== target) { d.a += clamp(target - d.a, -dt * 2.4, dt * 2.4); d.pivot.rotation.y = -d.a; }
+    if (d.a !== target) { d.a += clamp(target - d.a, -dt * 2.4, dt * 2.4); d.pivot.rotation.y = (d.base || 0) + (d.swing || -1) * d.a; }
+    // someone walking up to a shut door opens it
+    if (!d.want && MAP.id === 'office') for (const o of dummies) if (o.alive && (o.state === 'stand' || o.state === 'crawl') && Math.hypot(o.root.x - d.x, o.root.z - d.z) < 1.15) { d.want = 1; sound('thud', 0.2); break; }
     // the doorway is shut while the leaf is across it
     if (d.a < 0.35) dynAdd(d); else dynRemove(d);
   }
@@ -4810,7 +4831,7 @@ function warehouseTick(dt) {
 }
 // back to how it was: every door shut, every pane in, the glass swept up
 function resetWarehouse() {
-  for (const d of WH_DOORS) { d.want = 0; d.a = 0; d.pivot.rotation.y = 0; dynAdd(d); }
+  for (const d of WH_DOORS) { d.want = 0; d.a = 0; d.pivot.rotation.y = d.base || 0; dynAdd(d); }
   for (const p of WH_PANES) if (p.broken) { p.broken = false; p.mesh.visible = true; dynAdd(p); }
   for (const s of WH_SHARDS) scene.remove(s.m); WH_SHARDS.length = 0;
 }
@@ -4830,6 +4851,349 @@ function warehouseEnv() {
   return WH_ENV;
 }
 const WH_FOG = new THREE.Color().setRGB(0.36, 0.36, 0.35);
+// ================= the office: one floor of a tower, high over the city =================
+// a 40 x 28 m floor plate, 3 m to the ceiling: the lifts and reception at the west end, desks in the middle, private offices and a
+// glass-fronted meeting room along the south (core) side, a boardroom, a lounge and the kitchen along the window walls (north, east)
+const OFC = { x0: -20, x1: 20, z0: -14, z1: 14, h: 3.0, sill: 0.85, head: 2.75, fz0: -8.72, fz1: -8.6, bz0: 8.6, bz1: 8.72, street: -45 };
+const OF_TEX = {};
+{
+  const [c, x] = mkCanvas(256); x.fillStyle = '#e6e3dc'; x.fillRect(0, 0, 256, 256); grain(x, 256, 256, 4); blotch(x, 256, 256, 10, 20, 80, '150,145,135', 0.025); OF_TEX.paint = toTex(c);
+  // lobby: big porcelain tiles (0.9 m, a 1.8 m tile)
+  const [c2, x2] = mkCanvas(256); x2.fillStyle = '#d3d0c9'; x2.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { x2.fillStyle = (i + j) % 2 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)'; x2.fillRect(i * 128, j * 128, 128, 128); }
+  grain(x2, 256, 256, 5); x2.fillStyle = 'rgba(90,88,82,0.6)'; for (const t of [0, 128]) { x2.fillRect(t, 0, 2, 256); x2.fillRect(0, t, 256, 2); } OF_TEX.tile = toTex(c2);
+  // desk screens: woven fabric
+  const [c3, x3] = mkCanvas(128); x3.fillStyle = '#56636f'; x3.fillRect(0, 0, 128, 128);
+  for (let k = 0; k < 6000; k++) { const v = 70 + Math.random() * 40 | 0; x3.fillStyle = `rgba(${v},${v + 10},${v + 20},0.35)`; x3.fillRect(Math.random() * 128, Math.random() * 128, 1, 1); } OF_TEX.fabric = toTex(c3);
+  // the towers outside: a glass curtain wall (3 m floors, 1.5 m panels: a 24 m tile) and stone with punched windows
+  const [c4, x4] = mkCanvas(256); x4.fillStyle = '#4a5865'; x4.fillRect(0, 0, 256, 256);
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 16; i++) { const v = 60 + Math.random() * 70; x4.fillStyle = `rgb(${v * 0.72 | 0},${v * 0.86 | 0},${v | 0})`; x4.fillRect(i * 16 + 1, j * 32 + 3, 14, 26); }
+  x4.fillStyle = '#8c969d'; for (let j = 0; j < 8; j++) x4.fillRect(0, j * 32, 256, 3); OF_TEX.facade = toTex(c4);
+  const [c5, x5] = mkCanvas(256); x5.fillStyle = '#b8b0a3'; x5.fillRect(0, 0, 256, 256);
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 4; i++) { x5.fillStyle = Math.random() < 0.12 ? '#c4d2db' : '#2d3b47'; x5.fillRect(i * 64 + 12, j * 32 + 8, 40, 18); }
+  grain(x5, 256, 256, 8); OF_TEX.facade2 = toTex(c5);
+  // the company's name, white on the lobby's accent wall
+  const [c6, x6] = mkCanvas(512, 128); x6.clearRect(0, 0, 512, 128); x6.fillStyle = '#eef3f6'; x6.font = 'bold 76px Helvetica, Arial, sans-serif'; x6.textAlign = 'center'; x6.textBaseline = 'middle';
+  x6.fillText('NORTHLINE', 256, 56); x6.font = '28px Helvetica, Arial, sans-serif'; x6.fillText('logistics  ·  floor 31', 256, 108); OF_TEX.logo = toTex(c6);
+}
+const OMT = {
+  paint: asMat({ map: OF_TEX.paint, roughness: 0.82 }),
+  accent: asMat({ color: '#2c4658', roughness: 0.75 }),
+  tile: asMat({ map: OF_TEX.tile, roughness: 0.22, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+  fabric: asMat({ map: OF_TEX.fabric, roughness: 0.95 }),
+  white: asMat({ color: '#efede8', roughness: 0.4 }),
+  oak: asMat({ color: '#b48f62', roughness: 0.5 }),
+  column: asMat({ color: '#e8e6e0', roughness: 0.65 }),
+  steel: asMat({ color: '#b0b5ba', roughness: 0.28, metalness: 0.8 }),
+  frame: asMat({ color: '#34393f', roughness: 0.35, metalness: 0.7 }),
+  ext: new THREE.MeshPhysicalMaterial({ color: '#a9c2cf', roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false, envMapIntensity: 1.4, clearcoat: 1 }),
+  facade: asMat({ map: OF_TEX.facade, roughness: 0.3, metalness: 0.35 }),
+  facade2: asMat({ map: OF_TEX.facade2, roughness: 0.85 }),
+  sofa: asMat({ color: '#3d5a6a', roughness: 0.92 }),
+  sofa2: asMat({ color: '#8a5a3c', roughness: 0.85 }),
+  leaf: asMat({ color: '#3c6a33', roughness: 0.8 }),
+  pot: asMat({ color: '#2a2c2f', roughness: 0.6 }),
+  logo: new THREE.MeshBasicMaterial({ map: OF_TEX.logo, transparent: true }),
+  lift: asMat({ color: '#a4abb1', roughness: 0.22, metalness: 0.9 }),
+  board: asMat({ color: '#f6f6f3', roughness: 0.15 }),
+};
+// a door you can open (E), along either kind of wall: 'z' (the wall runs along z) or 'x'; it swings into the side `into` (+1/-1)
+function makeDoor(cx, cz, ax, into, room, frames) {
+  const w = OF.doorW, h = OF.doorH, pivot = new THREE.Group(); pivot.userData.dynamic = true; mapAdd(pivot);
+  const base = ax === 'z' ? 0 : Math.PI / 2;
+  if (ax === 'z') pivot.position.set(cx, 0, cz - w / 2 + 0.01); else pivot.position.set(cx - w / 2 + 0.01, 0, cz);
+  pivot.rotation.y = base;
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.045, h - 0.03, w - 0.03), WMT.doorP); leaf.position.set(0, (h - 0.03) / 2, (w - 0.01) / 2); leaf.castShadow = leaf.receiveShadow = true; pivot.add(leaf);
+  for (const s of [-1, 1]) { const k = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.13), WMT.metal); k.position.set(s * 0.045, 1.0, w - 0.13); pivot.add(k); }
+  if (ax === 'z') frames.push([0.18, 0.06, w + 0.12, cx, h + 0.03, cz], [0.18, h, 0.06, cx, h / 2, cz - w / 2 - 0.03], [0.18, h, 0.06, cx, h / 2, cz + w / 2 + 0.03]);
+  else frames.push([w + 0.12, 0.06, 0.18, cx, h + 0.03, cz], [0.06, h, 0.18, cx - w / 2 - 0.03, h / 2, cz], [0.06, h, 0.18, cx + w / 2 + 0.03, h / 2, cz]);
+  const box = ax === 'z' ? dynBox(cx - 0.05, cx + 0.05, 0, h, cz - w / 2, cz + w / 2, 'door', { kind: 'door' }) : dynBox(cx - w / 2, cx + w / 2, 0, h, cz - 0.05, cz + 0.05, 'door', { kind: 'door' });
+  // (rotation about y turns the leaf's +z toward +x: a 'z' door opens toward -x with swing -1, an 'x' door toward -z with swing +1)
+  const swing = ax === 'z' ? -into : -into;
+  const door = { room, x: cx, z: cz, pivot, a: 0, want: 0, base, swing, ...box };
+  door.body.userData.door = door; dynAdd(door); WH_DOORS.push(door);
+  return door;
+}
+// a pane of glass you can see (and shoot) through, along either kind of wall
+function makePane(a, b, fixed, ax, y0, y1, frames) {
+  const g = ax === 'z' ? new THREE.BoxGeometry(0.012, y1 - y0 - 0.06, b - a - 0.06) : new THREE.BoxGeometry(b - a - 0.06, y1 - y0 - 0.06, 0.012);
+  const mesh = new THREE.Mesh(g, WMT.pane); mesh.renderOrder = 2;
+  if (ax === 'z') mesh.position.set(fixed, (y0 + y1) / 2, (a + b) / 2); else mesh.position.set((a + b) / 2, (y0 + y1) / 2, fixed);
+  mapAdd(mesh);
+  const box = ax === 'z' ? dynBox(fixed - 0.02, fixed + 0.02, y0, y1, a, b, 'glass', { kind: 'glass' }) : dynBox(a, b, y0, y1, fixed - 0.02, fixed + 0.02, 'glass', { kind: 'glass' });
+  const pane = { mesh, a, b, ax, y0, y1, broken: false, ...box };
+  pane.body.userData.pane = pane; dynAdd(pane); WH_PANES.push(pane);
+  const t = 0.05;
+  if (ax === 'z') frames.push([0.1, t, b - a, fixed, y0, (a + b) / 2], [0.1, t, b - a, fixed, y1, (a + b) / 2], [0.1, y1 - y0, t, fixed, (y0 + y1) / 2, a + t / 2], [0.1, y1 - y0, t, fixed, (y0 + y1) / 2, b - t / 2]);
+  else frames.push([b - a, t, 0.1, (a + b) / 2, y0, fixed], [b - a, t, 0.1, (a + b) / 2, y1, fixed], [t, y1 - y0, 0.1, a + t / 2, (y0 + y1) / 2, fixed], [t, y1 - y0, 0.1, b - t / 2, (y0 + y1) / 2, fixed]);
+  return pane;
+}
+// a wall with doors and windows in it, along x (at z0..z1) or along z (at x0..x1): solid between the openings, a header over each,
+// a sill wall under each window
+function openWall(ax, from, to, t0, t1, holes, mat = OMT.paint) {
+  const H = OFC.h, put = (a, b, y0, y1) => { if (b - a < 0.005 || y1 - y0 < 0.005) return; ax === 'x' ? addStaticBox(a, b, y0, y1, t0, t1, mat, { tile: 2, kind: 'building' }) : addStaticBox(t0, t1, y0, y1, a, b, mat, { tile: 2, kind: 'building' }); };
+  holes.sort((p, q) => p.a - q.a);
+  let c = from;
+  for (const o of holes) { put(c, o.a, 0, H); if (o.y0 > 0) put(o.a, o.b, 0, o.y0); put(o.a, o.b, o.y1, H); c = o.b; }
+  put(c, to, 0, H);
+}
+const OF_ROOMS = [
+  { x0: -12, x1: -6, door: -7.0, win: [[-11.3, -8.2]], kind: 'office' },
+  { x0: -6, x1: 0, door: -1.0, win: [[-5.3, -2.2]], kind: 'office' },
+  { x0: 0, x1: 8, door: 1.0, win: [[2.0, 4.6], [4.6, 7.3]], kind: 'meeting' },
+  { x0: 8, x1: 14, door: 9.0, win: [[10.0, 13.3]], kind: 'office' },
+  { x0: 14, x1: 20, door: 15.0, win: [], kind: 'store' },
+];
+function buildOffice() {
+  MAP.name = 'Office'; MAP.fog = 0.0032; ARENA = 21.5;
+  const O = OFC, H = O.h, T = 0.3;
+  Object.assign(START, { x: -18.4, z: 0, yaw: -Math.PI / 2, bx: 420, bz: 420, byaw: 0 });    // (the motorbike is nowhere near: it's down in the street)
+  MAP.patrol = { x0: O.x0 + 1, x1: O.x1 - 1, z0: O.z0 + 1, z1: O.z1 - 1 };
+  WH_DOORS.length = 0; WH_PANES.length = 0; WH_SHARDS.length = 0;
+  const plane = (x0, x1, z0, z1, y, mat, tile, down = false) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(down ? Math.PI / 2 : -Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); worldUV(g, tile); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; mapAdd(m); return m; };
+  // ---- floors (all under the blood layer at 6.5 mm): carpet tiles everywhere, porcelain in the lobby, vinyl in the kitchen ----
+  plane(O.x0, O.x1, O.z0, O.z1, 0.002, WMT.carpet, 1);
+  plane(O.x0, -12, O.z0, O.z1, 0.004, OMT.tile, 1.8);
+  plane(12.06, O.x1, 7.4, O.z1, 0.004, WMT.vinyl, 1.2);
+  // ---- the street 45 m down, and the towers round about ----
+  plane(-700, 700, -700, 700, O.street, MT.asphalt, 10);
+  { const facade = [], facade2 = [];
+    for (let k = 0; k < 60; k++) {
+      const a = RNG() * Math.PI * 2, r = 55 + RNG() * 230, cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+      const w = 18 + RNG() * 26, d = 18 + RNG() * 26, top = O.street + 25 + RNG() * (r < 120 ? 95 : 140);
+      (RNG() < 0.55 ? facade : facade2).push([w, top - O.street, d, cx, (top + O.street) / 2, cz]);
+    }
+    mergedBoxes(facade, OMT.facade, false, 24); mergedBoxes(facade2, OMT.facade2, false, 24); }
+  // ---- shell: the core (south) and lift (west) walls solid, the north and east walls glass from a sill to a head ----
+  const wall = (x0, x1, y0, y1, z0, z1, mat = OMT.paint) => addStaticBox(x0, x1, y0, y1, z0, z1, mat, { tile: 2, kind: 'building' });
+  wall(O.x0 - T, O.x1 + T, 0, H, O.z0 - T, O.z0); wall(O.x0 - T, O.x0, 0, H, O.z0, O.z1);
+  const frames = [], mull = [], extGlass = [];
+  wall(O.x0 - T, O.x1 + T, 0, O.sill, O.z1, O.z1 + T); wall(O.x0 - T, O.x1 + T, O.head, H, O.z1, O.z1 + T);
+  wall(O.x1, O.x1 + T, 0, O.sill, O.z0, O.z1); wall(O.x1, O.x1 + T, O.head, H, O.z0, O.z1);
+  addStaticBox(O.x0, O.x1 + T, O.sill, O.head, O.z1 + 0.1, O.z1 + 0.16, null, { kind: 'building' });     // (tower glass: it stops a bullet, and you)
+  addStaticBox(O.x1 + 0.1, O.x1 + 0.16, O.sill, O.head, O.z0, O.z1, null, { kind: 'building' });
+  extGlass.push([O.x1 - O.x0, O.head - O.sill, 0.02, 0, (O.sill + O.head) / 2, O.z1 + 0.13], [0.02, O.head - O.sill, O.z1 - O.z0, O.x1 + 0.13, (O.sill + O.head) / 2, 0]);
+  for (let x = O.x0 + 1.5; x < O.x1; x += 1.5) mull.push([0.06, O.head - O.sill, 0.14, x, (O.sill + O.head) / 2, O.z1 + 0.13]);
+  for (let z = O.z0 + 1.5; z < O.z1; z += 1.5) mull.push([0.14, O.head - O.sill, 0.06, O.x1 + 0.13, (O.sill + O.head) / 2, z]);
+  mull.push([O.x1 - O.x0, 0.05, 0.3, 0, O.sill + 0.025, O.z1 + 0.05], [0.3, 0.05, O.z1 - O.z0, O.x1 + 0.05, O.sill + 0.025, 0]);           // window boards
+  // ---- the ceiling: a slab over everything (it shades the floor from the sky: the sun only comes in at the windows), tiles under it ----
+  addStaticBox(O.x0 - T, O.x1 + T, H, H + 0.3, O.z0 - T, O.z1 + T, null, { kind: 'ceiling' });
+  mergedBoxes([[O.x1 - O.x0 + 2 * T, 0.3, O.z1 - O.z0 + 2 * T, 0, H + 0.15, 0]], MT.cast, true);
+  plane(O.x0, O.x1, O.z0, O.z1, H - 0.01, OMT.ceil || (OMT.ceil = Object.assign(WMT.ceil.clone(), { emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.18 })), 1.2, true);          // (bounce light off the floor: the tiles aren't black)
+  const lights = [];
+  for (let x = O.x0 + 1.5; x < O.x1; x += 3) for (let z = O.z0 + 1.5; z < O.z1; z += 3) lights.push([0.6, 0.02, 1.2, x, H - 0.02, z]);
+  // ---- the south row: four rooms and a store, behind a wall with doors and windows (the meeting room's front is all glass) ----
+  const holes = [];
+  for (const R of OF_ROOMS) {
+    holes.push({ a: R.door - OF.doorW / 2, b: R.door + OF.doorW / 2, y0: 0, y1: OF.doorH });
+    for (const [a, b] of R.win) holes.push({ a, b, y0: R.kind === 'meeting' ? 0.1 : 0.95, y1: R.kind === 'meeting' ? 2.6 : 2.25 });
+  }
+  openWall('x', -12, O.x1, O.fz0, O.fz1, holes.map(o => ({ ...o })));
+  for (const x of [-6, 0, 8, 14]) wall(x - 0.06, x + 0.06, 0, H, O.z0, O.fz0);
+  const fzm = (O.fz0 + O.fz1) / 2;
+  for (const R of OF_ROOMS) {
+    makeDoor(R.door, fzm, 'x', -1, R.kind, frames);
+    for (const [a, b] of R.win) makePane(a, b, fzm, 'x', R.kind === 'meeting' ? 0.1 : 0.95, R.kind === 'meeting' ? 2.6 : 2.25, frames);
+  }
+  // ---- the lobby: a wall across with a wide way through, the lifts, reception ----
+  wall(-12.12, -12, 0, H, O.z0, -3); wall(-12.12, -12, 0, H, 3, O.z1);
+  addStaticBox(-12.14, -12.12, 0.6, 2.6, 3.4, 8.2, OMT.accent);
+  { const g = new THREE.PlaneGeometry(4.0, 1.0); g.rotateY(-Math.PI / 2); g.translate(-12.15, 1.75, 5.8); const m = new THREE.Mesh(g, OMT.logo); m.renderOrder = 1; mapAdd(m); }
+  const lift = [], liftF = [];
+  for (const z of [-5, -1.5, 2, 5.5]) {
+    lift.push([0.03, 2.2, 0.62, O.x0 + 0.015, 1.1, z - 0.31], [0.03, 2.2, 0.62, O.x0 + 0.015, 1.1, z + 0.31]);
+    liftF.push([0.08, 0.12, 1.5, O.x0 + 0.04, 2.26, z], [0.08, 2.32, 0.1, O.x0 + 0.04, 1.16, z - 0.7], [0.08, 2.32, 0.1, O.x0 + 0.04, 1.16, z + 0.7], [0.02, 0.18, 0.08, O.x0 + 0.02, 1.15, z + 0.95]);
+  }
+  // ---- furniture: the bigger pieces are obstacles (people and bodies walk round and fall over them) ----
+  const ob = (x0, x1, y1, z0, z1, kind = 'furniture') => addStaticBox(x0, x1, 0, y1, z0, z1, null, { kind });
+  const desk = [], oak = [], metal = [], dark = [], screen = [], white = [], fabric = [], sofa = [], sofa2 = [], pots = [], red = [], vend = [], board = [];
+  const leaves = [];
+  // a chair facing (fx, fz), solid to the knee so nobody walks through it
+  const chair = (x, z, fx, fz) => {
+    dark.push([0.46, 0.07, 0.46, x, 0.47, z], [0.06, 0.4, 0.06, x, 0.25, z], [0.52, 0.03, 0.52, x, 0.05, z]);
+    dark.push(fx ? [0.06, 0.5, 0.44, x - fx * 0.22, 0.78, z] : [0.44, 0.5, 0.06, x, 0.78, z - fz * 0.22]);
+    ob(x - 0.25, x + 0.25, 0.9, z - 0.25, z + 0.25, 'chair');
+  };
+  const plant = (x, z, s = 1) => {
+    pots.push([0.42 * s, 0.45 * s, 0.42 * s, x, 0.225 * s, z]); ob(x - 0.24 * s, x + 0.24 * s, 1.2 * s, z - 0.24 * s, z + 0.24 * s, 'plant');
+    for (let k = 0; k < 5; k++) { const g = new THREE.IcosahedronGeometry((0.22 + RNG() * 0.12) * s, 1); g.translate(x + (RNG() - 0.5) * 0.3 * s, (0.75 + RNG() * 0.5) * s, z + (RNG() - 0.5) * 0.3 * s); leaves.push(g); }
+  };
+  // desk pods: three desks a side, back to back across a fabric screen, a monitor and a chair at each
+  const pod = (cx, cz) => {
+    for (const s of [-1, 1]) for (const k of [-1, 0, 1]) {
+      const dx = cx + k * 1.4, dz = cz + s * 0.4;
+      white.push([1.36, 0.03, 0.78, dx, 0.735, dz]);
+      metal.push([0.04, 0.72, 0.7, dx - 0.64, 0.36, dz], [0.04, 0.72, 0.7, dx + 0.64, 0.36, dz]);
+      screen.push([0.6, 0.36, 0.03, dx, 1.02, dz - s * 0.18]); dark.push([0.05, 0.14, 0.05, dx, 0.82, dz - s * 0.2], [0.2, 0.015, 0.18, dx, 0.755, dz - s * 0.2], [0.45, 0.02, 0.15, dx, 0.76, dz + s * 0.08]);
+      chair(dx, cz + s * 1.15, 0, -s);
+    }
+    fabric.push([4.24, 1.15, 0.05, cx, 0.575, cz], [0.05, 1.15, 1.6, cx - 2.12, 0.575, cz], [0.05, 1.15, 1.6, cx + 2.12, 0.575, cz]);
+    ob(cx - 2.15, cx + 2.15, 1.15, cz - 0.8, cz + 0.8, 'desk');
+  };
+  for (const cx of [-7, 0, 7]) for (const cz of [-3.6, 3.6]) pod(cx, cz);
+  // columns
+  const cols = [];
+  for (const [x, z] of [[-3.5, 0], [3.5, 0], [10.8, 0], [-3.5, -6.6], [3.5, 6.6]]) { cols.push([0.6, H, 0.6, x, H / 2, z]); ob(x - 0.3, x + 0.3, H, z - 0.3, z + 0.3, 'building'); }
+  // the private offices: a desk, a chair, a cabinet, a plant; the meeting room: a long table; the store: shelving
+  for (const R of OF_ROOMS) {
+    const xm = (R.x0 + R.x1) / 2, zb = O.z0 + 0.06;
+    if (R.kind === 'office') {
+      oak.push([2.0, 0.04, 0.9, xm, 0.74, zb + 1.6]); metal.push([0.05, 0.72, 0.8, xm - 0.95, 0.36, zb + 1.6], [0.05, 0.72, 0.8, xm + 0.95, 0.36, zb + 1.6]);
+      screen.push([0.65, 0.4, 0.03, xm, 1.03, zb + 1.32]); dark.push([0.05, 0.14, 0.05, xm, 0.82, zb + 1.3], [0.45, 0.02, 0.15, xm, 0.77, zb + 1.7]);
+      ob(xm - 1.0, xm + 1.0, 0.77, zb + 1.15, zb + 2.05); chair(xm, zb + 0.75, 0, 1);
+      chair(xm - 0.6, zb + 2.75, 0, -1); chair(xm + 0.6, zb + 2.75, 0, -1);
+      metal.push([0.5, 1.3, 1.1, R.x1 - 0.31, 0.65, zb + 0.75]); ob(R.x1 - 0.56, R.x1 - 0.06, 1.3, zb + 0.2, zb + 1.3);
+      plant(R.door - R.x0 > R.x1 - R.door ? R.x0 + 0.45 : R.x1 - 0.45, O.fz0 - 0.45);           // (in the front corner away from the door)
+    } else if (R.kind === 'meeting') {
+      oak.push([4.2, 0.05, 1.3, xm, 0.74, -11.3]); metal.push([0.1, 0.72, 0.8, xm - 1.6, 0.36, -11.3], [0.1, 0.72, 0.8, xm + 1.6, 0.36, -11.3]);
+      ob(xm - 2.1, xm + 2.1, 0.77, -11.95, -10.65);
+      for (const dx of [-1.4, 0, 1.4]) { chair(xm + dx, -12.35, 0, 1); chair(xm + dx, -10.25, 0, -1); }
+      screen.push([2.0, 1.15, 0.05, xm, 1.55, O.z0 + 0.05]);
+    } else {
+      for (const z of [-13.4, -11.4]) { metal.push([5.6, 2.2, 0.6, (R.x0 + R.x1) / 2, 1.1, z]); ob(R.x0 + 0.2, R.x1 - 0.2, 2.2, z - 0.3, z + 0.3); }
+    }
+  }
+  // the boardroom (north-west): a glass front with its door, a solid wall to the east, a long table, a screen
+  { const z = (O.bz0 + O.bz1) / 2, frontHoles = [{ a: -4.2 - OF.doorW / 2, b: -4.2 + OF.doorW / 2, y0: 0, y1: OF.doorH }];
+    const panes = [[-11.9, -9.6], [-9.6, -7.3], [-7.3, -5.0]];
+    for (const [a, b] of panes) frontHoles.push({ a, b, y0: 0.1, y1: 2.6 });
+    openWall('x', -12, -3, O.bz0, O.bz1, frontHoles);
+    for (const [a, b] of panes) makePane(a, b, z, 'x', 0.1, 2.6, frames);
+    makeDoor(-4.2, z, 'x', 1, 'board', frames);
+    wall(-3.12, -3, 0, H, O.bz1, O.z1);
+    oak.push([5.0, 0.05, 1.5, -7.5, 0.74, 11.4]); metal.push([0.12, 0.72, 0.9, -9.4, 0.36, 11.4], [0.12, 0.72, 0.9, -5.6, 0.36, 11.4]);
+    ob(-10.0, -5.0, 0.77, 10.65, 12.15);
+    for (const dx of [-2.0, -1.0, 0, 1.0, 2.0]) { chair(-7.5 + dx, 10.25, 0, 1); chair(-7.5 + dx, 12.55, 0, -1); }
+    screen.push([0.05, 1.2, 2.1, -3.15, 1.6, 11.4]); board.push([0.03, 1.2, 2.4, -11.85, 1.5, 11.3]); }
+  // the kitchen (north-east): a counter along the wall, a fridge, an island, tables by the window
+  { wall(12, 12.12, 0, H, 7.4, O.z1);
+    white.push([0.62, 0.9, 5.2, 12.43, 0.45, 10.8]); oak.push([0.66, 0.04, 5.24, 12.45, 0.92, 10.8]); metal.push([0.42, 0.02, 0.52, 12.42, 0.945, 9.6]);
+    white.push([0.36, 0.7, 5.2, 12.3, 2.15, 10.8]); ob(12.12, 12.78, 0.94, 8.2, 13.4);
+    metal.push([0.72, 1.9, 0.72, 12.48, 0.95, 13.55]); ob(12.12, 12.84, 1.9, 13.19, 13.91, 'furniture');
+    red.push([0.35, 0.4, 0.3, 12.35, 1.12, 9.0]);
+    white.push([1.0, 0.9, 2.4, 15.2, 0.45, 10.6]); oak.push([1.1, 0.04, 2.5, 15.2, 0.92, 10.6]); ob(14.7, 15.7, 0.94, 9.4, 11.8);
+    for (const [tx, tz] of [[18.3, 9.0], [18.3, 12.4]]) {
+      oak.push([0.9, 0.04, 0.9, tx, 0.74, tz]); metal.push([0.06, 0.72, 0.06, tx, 0.36, tz], [0.55, 0.02, 0.55, tx, 0.01, tz]); ob(tx - 0.45, tx + 0.45, 0.76, tz - 0.45, tz + 0.45);
+      chair(tx - 0.8, tz, 1, 0); chair(tx, tz - 0.8, 0, 1); chair(tx, tz + 0.8, 0, -1);
+    }
+    plant(19.4, 7.7); }
+  // the lounge by the windows (north) and the east end: sofas, low tables, plants; the printer by the store
+  { const sofaAt = (x0, x1, z0, z1, back, mat) => { const L = mat === OMT.sofa ? sofa : sofa2;
+      L.push([x1 - x0, 0.42, z1 - z0, (x0 + x1) / 2, 0.21, (z0 + z1) / 2]);
+      if (back === 'n') L.push([x1 - x0, 0.45, 0.2, (x0 + x1) / 2, 0.645, z1 - 0.1]); else if (back === 's') L.push([x1 - x0, 0.45, 0.2, (x0 + x1) / 2, 0.645, z0 + 0.1]);
+      else if (back === 'e') L.push([0.2, 0.45, z1 - z0, x1 - 0.1, 0.645, (z0 + z1) / 2]); else L.push([0.2, 0.45, z1 - z0, x0 + 0.1, 0.645, (z0 + z1) / 2]);
+      ob(x0, x1, 0.87, z0, z1, 'furniture'); };
+    sofaAt(1.0, 3.4, 12.9, 13.75, 'n', OMT.sofa); sofaAt(5.6, 6.45, 10.4, 12.6, 'e', OMT.sofa2);
+    oak.push([1.2, 0.03, 0.7, 2.2, 0.42, 11.6]); metal.push([1.1, 0.4, 0.05, 2.2, 0.2, 11.6]); ob(1.6, 2.8, 0.45, 11.25, 11.95);
+    plant(-2.4, 13.5); plant(8.0, 13.5, 1.2); plant(11.4, 8.0);
+    sofaAt(17.6, 19.7, -6.0, -5.15, 's', OMT.sofa); sofaAt(18.85, 19.7, -4.2, -1.8, 'e', OMT.sofa2);
+    oak.push([1.0, 0.03, 0.9, 17.9, 0.42, -3.3]); ob(17.4, 18.4, 0.45, -3.75, -2.85);
+    white.push([1.1, 1.0, 0.7, 13.2, 0.5, -8.0]); dark.push([0.9, 0.1, 0.5, 13.2, 1.05, -8.0]); ob(12.65, 13.75, 1.1, -8.35, -7.65);
+    plant(19.4, 5.2); plant(11.6, -7.9); plant(-11.5, -8.0); }
+  // reception and the lobby's seats
+  { white.push([0.7, 1.08, 3.0, -15.6, 0.54, 6.0]); oak.push([0.8, 0.04, 3.1, -15.6, 1.1, 6.0]); screen.push([0.03, 0.34, 0.55, -15.3, 1.3, 6.0]);
+    ob(-16.0, -15.2, 1.12, 4.45, 7.55); chair(-16.5, 6.0, 1, 0);
+    sofa.push([2.2, 0.42, 0.85, -16.0, 0.21, -9.6], [2.2, 0.45, 0.2, -16.0, 0.645, -10.0]); ob(-17.1, -14.9, 0.87, -10.1, -9.15);
+    sofa.push([0.85, 0.42, 2.2, -18.8, 0.21, -7.4], [0.2, 0.45, 2.2, -19.2, 0.645, -7.4]); ob(-19.3, -18.35, 0.87, -8.5, -6.3);
+    oak.push([1.0, 0.03, 0.8, -16.6, 0.42, -7.6]); ob(-17.1, -16.1, 0.45, -8.0, -7.2);
+    plant(-19.5, 9.0, 1.2); plant(-19.5, -12.8, 1.2); plant(-12.6, 3.6); plant(-12.6, -3.6); }
+  // ---- everything merged by material ----
+  mergedBoxes(frames, OMT.frame, true); mergedBoxes(mull, OMT.frame, true); mergedBoxes(extGlass, OMT.ext, false).renderOrder = 2;
+  mergedBoxes(lights, WMT.panelLit); mergedBoxes(cols, OMT.column, true, 2);
+  mergedBoxes(white, OMT.white, true); mergedBoxes(oak, OMT.oak, true); mergedBoxes(metal, WMT.metal, true); mergedBoxes(dark, WMT.dark, true);
+  mergedBoxes(screen, WMT.screen); mergedBoxes(fabric, OMT.fabric, true, 1); mergedBoxes(sofa, OMT.sofa, true); mergedBoxes(sofa2, OMT.sofa2, true);
+  mergedBoxes(pots, OMT.pot, true); if (leaves.length) mergedGeos(leaves, OMT.leaf, true); mergedBoxes(red, WMT.red, true); mergedBoxes(board, OMT.board, false);
+  mergedBoxes(lift, OMT.lift, false); mergedBoxes(liftF, OMT.frame, false);
+  navBuild(O.x0, O.x1, O.z0, O.z1);
+}
+// indoors the light is the room's: bright ceiling panels in rows, two walls of sky
+let OF_ENV = null;
+function officeEnv() {
+  if (OF_ENV) return OF_ENV;
+  const s = new THREE.Scene(), B = (w, h, d, x, y, z, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide })); m.position.set(x, y, z); s.add(m); return m; };
+  B(40, 3.2, 28, 0, 1.0, 0, new THREE.Color().setRGB(0.42, 0.41, 0.39));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 28), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.12, 0.13, 0.15) })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.58; s.add(floor);
+  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(9, 8.8, 8.4) }), skyM = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.6, 3.0, 3.6), side: THREE.DoubleSide });
+  for (let x = -18.5; x < 20; x += 3) for (let z = -12.5; z < 14; z += 3) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.2), lamp); m.rotation.x = Math.PI / 2; m.position.set(x, 2.55, z); s.add(m); }
+  { const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.9), skyM); m.position.set(0, 1.25, 13.9); s.add(m); }
+  { const m = new THREE.Mesh(new THREE.PlaneGeometry(28, 1.9), skyM); m.rotation.y = Math.PI / 2; m.position.set(19.9, 1.25, 0); s.add(m); }
+  const pm = new THREE.PMREMGenerator(renderer);
+  OF_ENV = pm.fromScene(s, 0.02, 0.1, 100).texture; pm.dispose();
+  return OF_ENV;
+}
+const OF_FOG = new THREE.Color().setRGB(0.62, 0.66, 0.7);
+
+// ---- walking about indoors: a 0.4 m grid of where a person fits, and the shortest way through it ----
+const NAV = { on: false };
+function navFree(x, z, pad = 0.32) {
+  for (const b of staticsNear(x, z, 0.5)) {
+    if (b.walk || b.kind === 'door' || b.kind === 'ceiling' || b.y1 < 0.3 || b.y0 > 1.8) continue;          // (doors open as you come to them)
+    if (x > b.x0 - pad && x < b.x1 + pad && z > b.z0 - pad && z < b.z1 + pad) return false;
+  }
+  return true;
+}
+function navBuild(x0, x1, z0, z1) {
+  const cs = 0.4, nx = Math.ceil((x1 - x0) / cs), nz = Math.ceil((z1 - z0) / cs), free = new Uint8Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) free[j * nx + i] = navFree(x0 + (i + 0.5) * cs, z0 + (j + 0.5) * cs) ? 1 : 0;
+  Object.assign(NAV, { on: true, x0, z0, cs, nx, nz, free, dist: new Float64Array(nx * nz), prev: new Int32Array(nx * nz) });
+}
+const navCell = (x, z) => { const i = Math.floor((x - NAV.x0) / NAV.cs), j = Math.floor((z - NAV.z0) / NAV.cs); return i < 0 || j < 0 || i >= NAV.nx || j >= NAV.nz ? -1 : j * NAV.nx + i; };
+const navXY = c => ({ x: NAV.x0 + (c % NAV.nx + 0.5) * NAV.cs, z: NAV.z0 + (Math.floor(c / NAV.nx) + 0.5) * NAV.cs });
+function navNearFree(x, z) {
+  const c = navCell(x, z); if (c >= 0 && NAV.free[c]) return c;
+  let best = -1, bd = 1e9;
+  for (let r = 1; r <= 4; r++) { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+    const i = Math.floor((x - NAV.x0) / NAV.cs) + di, j = Math.floor((z - NAV.z0) / NAV.cs) + dj; if (i < 0 || j < 0 || i >= NAV.nx || j >= NAV.nz) continue;
+    const k = j * NAV.nx + i; if (!NAV.free[k]) continue; const p = navXY(k), d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = k; } }
+    if (best >= 0) return best; }
+  return -1;
+}
+// every cell's walking distance from (x, z) (Dijkstra; diagonals only where both sides are clear, so it never cuts a corner)
+function navFlood(x, z) {
+  const { nx, nz, free, dist, prev } = NAV, s = navNearFree(x, z); dist.fill(Infinity); prev.fill(-1);
+  if (s < 0) return -1;
+  const heap = [[0, s]]; dist[s] = 0;
+  const push = (d, c) => { heap.push([d, c]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  while (heap.length) {
+    const [d, c] = pop(); if (d > dist[c]) continue;
+    const i = c % nx, j = (c - i) / nx;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue; const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
+      const k = b * nx + a; if (!free[k]) continue;
+      if (di && dj && (!free[j * nx + a] || !free[b * nx + i])) continue;
+      const nd = d + (di && dj ? 1.4142 : 1) * NAV.cs; if (nd < dist[k]) { dist[k] = nd; prev[k] = c; push(nd, k); }
+    }
+  }
+  return s;
+}
+// clear in a straight line, by the grid
+function navLine(ax, az, bx, bz) {
+  const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 0.15));
+  for (let k = 0; k <= n; k++) { const c = navCell(ax + (bx - ax) * k / n, az + (bz - az) * k / n); if (c < 0 || !NAV.free[c]) return false; }
+  // a free cell can still hold a wall's corner: test the line itself (a little tighter, so someone hugging a wall can still leave it)
+  for (let k = 1; k <= n; k++) if (!navFree(ax + (bx - ax) * k / n, az + (bz - az) * k / n, 0.24)) return false;
+  return true;
+}
+// the way from the last flood's start to cell `goal`: grid steps pulled taut into a few straight legs
+function navRoute(fx, fz, goal) {
+  if (goal < 0 || !isFinite(NAV.dist[goal])) return null;
+  const cells = []; for (let c = goal; c >= 0; c = NAV.prev[c]) cells.push(c); cells.reverse();
+  const pts = cells.map(navXY), out = []; let cur = { x: fx, z: fz }, i = 0;
+  while (i < pts.length - 1) { let j = pts.length - 1; while (j > i + 1 && !navLine(cur.x, cur.z, pts[j].x, pts[j].z)) j--; out.push(pts[j]); cur = pts[j]; i = j; }
+  if (!out.length) out.push(pts[pts.length - 1]);
+  return out;
+}
+function navPath(ax, az, bx, bz) { if (navFlood(ax, az) < 0) return null; const g = navNearFree(bx, bz); const r = navRoute(ax, az, g); if (r && g >= 0) { const e = navXY(g); if (Math.hypot(e.x - bx, e.z - bz) < 0.3) r[r.length - 1] = { x: bx, z: bz }; } return r; }
+// the next place to steer for, on the way to (gx, gz): straight there if nothing's in the way, else along the grid
+function navToward(d, gx, gz) {
+  if (!NAV.on || navLine(d.root.x, d.root.z, gx, gz)) return { x: gx, z: gz };
+  let h = d.navH;
+  if (!h || simTime > h.t + 1.5 || Math.hypot(h.gx - gx, h.gz - gz) > 1 || !h.p || !h.p.length) h = d.navH = { t: simTime, gx, gz, p: navPath(d.root.x, d.root.z, gx, gz) || [] };
+  while (h.p.length > 1 && Math.hypot(h.p[0].x - d.root.x, h.p[0].z - d.root.z) < 0.6) h.p.shift();
+  return h.p[0] || { x: gx, z: gz };
+}
+
 
 // ================= Heist: the city with money in it =================
 // The same streets, with three shops you can walk into: a gun store (everything in the game on its wall, at a price) and two
@@ -5051,7 +5415,8 @@ function buildMap(id) {
   camera.far = id === 'world' ? 2000 : 900; camera.near = id === 'world' ? 0.16 : 0.06; camera.updateProjectionMatrix();
   if (id === 'world') world.removeBody(GROUND_BODY); else if (!world.bodies.includes(GROUND_BODY)) world.addBody(GROUND_BODY);
   if (TK.bloom) TK.bloom.enabled = id === 'world';
-  if (id === 'range') buildRange(); else if (id === 'warehouse') buildWarehouse(); else if (id === 'world') buildTokyo(); else buildCity();
+  NAV.on = false;
+  if (id === 'range') buildRange(); else if (id === 'office') buildOffice(); else if (id === 'warehouse') buildWarehouse(); else if (id === 'world') buildTokyo(); else buildCity();
   finishProps(); flushBatches();
   collectDetail();
   MAP.group.updateMatrixWorld(true);
@@ -5059,8 +5424,8 @@ function buildMap(id) {
   scene.fog.density = MAP.fog;
   if (MAP.chunked) detailTick(1);
   // indoors: lit by the hall, not the open sky; the haze is the hall's dust, not the sky's blue
-  scene.environment = id === 'warehouse' ? warehouseEnv() : skyEnv;
-  scene.fog.color.copy(id === 'warehouse' ? WH_FOG : HAZE);
+  scene.environment = id === 'warehouse' ? warehouseEnv() : id === 'office' ? officeEnv() : skyEnv;
+  scene.fog.color.copy(id === 'warehouse' ? WH_FOG : id === 'office' ? OF_FOG : HAZE);
   if (id === 'world') tkEnter();
 }
 buildMap('range');   // the Sandbox is the only map
@@ -6876,7 +7241,11 @@ class Dummy {
           return;
         }
         const wp = this.path[0];
-        if (Math.hypot(wp.x - this.root.x, wp.z - this.root.z) < 0.7) { this.path.shift(); return; }
+        const wd = Math.hypot(wp.x - this.root.x, wp.z - this.root.z);
+        if (wd < 0.7) { this.path.shift(); this.prog = null; return; }
+        // wedged on a corner (no headway for 1.5 s): plan again from where it actually stands
+        if (!this.prog || this.prog.wp !== wp || wd < this.prog.d - 0.3) this.prog = { wp, d: wd, t: simTime };
+        else if (simTime > this.prog.t + 1.5) { this.prog = null; this.path = null; this.replans = Math.max(0, this.replans - 1); return; }
         let tgt = wp;
         { let hx = 0, hz = 0, hn = 0;
           for (const o of dummies) if (o !== this && o.alive && o.mood === 'flee' && o.moveSpeed > 1) { const dx = o.root.x - this.root.x, dz = o.root.z - this.root.z; if (dx * dx + dz * dz < 36) { hx += Math.sin(o.root.yaw); hz += Math.cos(o.root.yaw); hn++; } }
@@ -6904,7 +7273,7 @@ class Dummy {
         if (!v || this.helped || this.fear > 0.78 || pd < 5) { this.helped = true; this.setMood(this.fear > 0.4 ? 'flee' : 'alert'); return; }
         const vp = v.parts[J.chest].body.position, dd = Math.hypot(vp.x - this.root.x, vp.z - this.root.z);
         this.look = { x: vp.x, z: vp.z };
-        if (dd > 0.95) { this.steer({ x: vp.x, z: vp.z }, Math.min(2.4, this.maxSpeed()), dt); return; }
+        if (dd > 0.95) { this.steer(navToward(this, vp.x, vp.z), Math.min(2.4, this.maxSpeed()), dt); return; }
         this.helped = true; this.turnTo(vp.x, vp.z, 6, 1);
         this.kneel = { side: 1, w: 0 }; this.setState('kneel');                       // kneels beside them
         return;
@@ -8511,6 +8880,21 @@ function planEscape(d) {
     path.push({ x: STAIRS.x0 + STAIRS.n * STAIRS.run + 0.7, z: sz0 });
     sx = path[path.length - 1].x; sz = path[path.length - 1].z;
   }
+  if (NAV.on) {
+    // indoors: a place it can get to by the corridors (not past you), far from you and out of your sight if it can
+    if (navFlood(sx, sz) < 0) return path;
+    let bc = -1, bs = -1e9;
+    for (let i = 0; i < 160; i++) {
+      const c = Math.floor(Math.random() * NAV.free.length); if (!NAV.free[c]) continue;
+      const w = NAV.dist[c]; if (!isFinite(w) || w < 5 || w > 34) continue;
+      const q = navXY(c);
+      let past = 1e9; for (let k = c, n = 0; k >= 0 && n < 400; k = NAV.prev[k], n++) { const e = navXY(k); past = Math.min(past, Math.hypot(e.x - P.x, e.z - P.z)); }
+      const sc = Math.hypot(q.x - P.x, q.z - P.z) + (sightBlocked(q.x, q.z, P.x, P.z) ? 8 : 0) - (past < 2.5 ? 30 : 0) - w * 0.1 + Math.random() * 2;
+      if (sc > bs) { bs = sc; bc = c; }
+    }
+    const r = navRoute(sx, sz, bc); if (r) path.push(...r);
+    return path;
+  }
   let best = null, bestScore = -1e9;
   for (let i = 0; i < 40; i++) {
     const a = Math.random() * Math.PI * 2, dist = 6 + Math.random() * 12;
@@ -8560,6 +8944,21 @@ function witness(victim, amt) {
 
 // a pedestrian's next stop: round its block's sidewalk, now and then over a crossing to the next block
 function pickWaypoint(from, d) {
+  if (NAV.on) {        // indoors: somewhere else on the floor, by the corridors and through the doors, a leg at a time
+    if (d && d.navRest) {
+      while (d.navRest.length && Math.hypot(d.navRest[0].x - from.x, d.navRest[0].z - from.z) < 0.8) d.navRest.shift();
+      if (d.navRest.length && navLine(from.x, from.z, d.navRest[0].x, d.navRest[0].z)) return d.navRest[0];
+      if (d.navRest.length && d.navGoal) { d.navRest = navPath(from.x, from.z, d.navGoal.x, d.navGoal.z) || []; if (d.navRest.length) return d.navRest[0]; }
+    }
+    if (navFlood(from.x, from.z) < 0) return null;
+    for (let i = 0; i < 40; i++) {
+      const c = Math.floor(Math.random() * NAV.free.length); if (!NAV.free[c] || !isFinite(NAV.dist[c]) || NAV.dist[c] < 4) continue;
+      const r = navRoute(from.x, from.z, c); if (!r || !r.length) continue;
+      if (d) { d.navRest = r; d.navGoal = r[r.length - 1]; }
+      return r[0];
+    }
+    return null;
+  }
   if (!isCity()) {     // the yard, the warehouse: anywhere open it can walk straight to
     const A = MAP.patrol || PATROL;
     for (let i = 0; i < 25; i++) {
@@ -8629,7 +9028,7 @@ function explode(p) {
   tkCrowdBlast(p, 14);
   const R = 6;
   spawnBlast(p, R); sound('boom');
-  if (MAP.id === 'warehouse') breakGlassNear(p, 7);
+  if (MAP.id === 'warehouse' || MAP.id === 'office') breakGlassNear(p, 7);
   for (const d of dummies) {
     let near = 1e9;
     for (const part of d.parts) near = Math.min(near, part.body.position.distanceTo(toC(p)));
@@ -12235,6 +12634,19 @@ function seedMap() {
     addDummy(9, 6, 2.6, 'stand');
     return;
   }
+  if (MAP.id === 'office') {
+    resetWarehouse();
+    // the doors stand open (the store's is shut); a couple of boxes in the store to knock about; people at work round the floor
+    for (const d of WH_DOORS) if (d.room !== 'store') { d.want = 1; d.a = 1.5; d.pivot.rotation.y = d.base + d.swing * 1.5; dynRemove(d); }
+    addCrate(16.4, 0.42, -10.0); addCrate(17.3, 0.42, -10.0); addCrate(16.85, 1.22, -10.0);
+    const face = (fx, fz) => Math.atan2(fx, fz);
+    const stand = [[-16.6, 5.0, face(1, 0)], [14.0, 12.6, face(1, -0.4)], [17.0, 10.7, face(1, 0.2)], [4.0, -9.6, face(0, -1)], [-4.6, 10.9, face(-1, 0)], [-1.0, -10.2, face(-1, -0.5)]];
+    const walk = [[-3.0, 1.6], [6.0, -1.5], [12.6, 2.0], [2.0, 7.0], [-9.0, -7.2], [16.0, -2.0]];
+    const nS = TOUCH ? 3 : stand.length, nW = Math.max(1, MAX_DUMMIES - nS);
+    for (const [x, z, y] of stand.slice(0, nS)) addDummy(x, z, y, 'stand');
+    for (const [x, z] of walk.slice(0, nW)) { const d = addDummy(x, z, Math.random() * Math.PI * 2, 'patrol'); d.wait = Math.random() * 2; }
+    return;
+  }
   if (MAP.id === 'warehouse') {
     resetWarehouse();
     // crates by the dock to knock about; people working the aisles, a couple up on the mezzanine
@@ -13669,6 +14081,7 @@ let titleT = 0.6;
 function titleCamera(dt) {
   titleT += dt * 0.045;
   const city = isCity(), wh = MAP.id === 'warehouse', big = MAP.id === 'world';
+  if (MAP.id === 'office') { camera.position.set(-1 + Math.sin(titleT) * 5.5, 2.25, Math.cos(titleT) * 5.5); camera.lookAt(-1, 1.1, 0); return; }
   if (big) { const cx = roadC(7), cz = roadC(8); camera.position.set(cx + Math.sin(titleT) * 95, 48, cz + Math.cos(titleT) * 95); camera.lookAt(cx, 14, cz); return; }
   const cx = big ? 0 : city ? blockX0(PLAZA.i) + CITY.block / 2 : wh ? 1 : 2, cz = big ? 0 : city ? blockX0(PLAZA.j) + CITY.block / 2 - 6 : 0, r = big ? 70 : city ? 24 : wh ? 13 : 17;
   camera.position.set(cx + Math.sin(titleT) * r, big ? 55 : city ? 15 : 7.5, cz + Math.cos(titleT) * r * (wh ? 0.8 : 1));
@@ -13728,6 +14141,7 @@ function hud(now) {
       ? '<li class="tip">You have $300 and your fists. AMMO &amp; ARMS is across the street: look at a gun on the wall and press E to buy it.</li><li class="tip">QUIK MART and CORNER STORE each have $1,000 in the till — hold still at the register. The alarm calls the police.</li>'
       : MAP.id === 'city'
       ? '<li class="tip">The motorcycle is at the kerb in front of you. People jump out of its way if they see it coming.</li><li class="tip">Gunfire makes people run and hide — and five seconds later a patrol car is on its way.</li>'
+      : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li>'
       : MAP.id === 'warehouse' ? '<li class="tip">The office doors open with E; the stairs beside them go up to the mezzanine walkway.</li><li class="tip">Office windows are real glass: see through them, or shoot them out.</li><li class="tip">The motorcycle is by the loading dock.</li>'
       : '<li class="tip">The motorcycle is parked behind you. Dummies on the tower take the stairs when they run.</li><li class="tip">Shots push the exact spot they hit; the shotgun can knock one off its feet.</li>';
     return;
@@ -13743,7 +14157,7 @@ document.body.classList.add('menu-open');
 
 // ---- the menu: Continue, maps, options. A game in progress (or a saved one) can be continued. ----
 const SAVE_KEY = 'ragdoll-city-save';
-function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return s && s.map === 'range' ? s : null; } catch (e) { return null; } }
+function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return s && (s.map === 'range' || s.map === 'office') ? s : null; } catch (e) { return null; } }
 function writeSave() {
   if (!hasGame || !ready) return;
   try {
