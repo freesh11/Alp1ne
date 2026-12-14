@@ -5526,7 +5526,9 @@ class Dummy {
       else if (seg.shape === 'cap') addCapsule(body, seg.size[0], seg.size[1]);       // (boxes are just their box)
       body.position.copy(tg[i].p); body.quaternion.copy(tg[i].q);
       body.updateMassProperties();
-      { const I = body.inertia, fl = Math.max(I.x, I.y, I.z) * 0.4;           // no axis lighter than 40% of the heaviest: steadier joints, no propeller spins
+      // no axis lighter than 40% of the heaviest (80% for the arms and legs): steadier joints, no propeller spins. (A thin upper
+      // arm, barely anything to turn about its own length, flipped its twist to and fro every step as it hit the ground)
+      { const I = body.inertia, fl = Math.max(I.x, I.y, I.z) * (seg.zone === 'arm' || seg.zone === 'leg' ? 0.8 : 0.4);
         I.set(Math.max(I.x, fl), Math.max(I.y, fl), Math.max(I.z, fl)); body.invInertia.set(1 / I.x, 1 / I.y, 1 / I.z); body.updateInertiaWorld(true); }
       body.linearDamping = 0.05; body.angularDamping = 0.3;
       body.allowSleep = false; body.sleepSpeedLimit = 0.2; body.sleepTimeLimit = 1;
@@ -7324,12 +7326,16 @@ class Dummy {
   armsOut(dt) {
     // an arm caught behind the back (lying on it, or flung there) comes out round the side of the hip on its way to wherever
     // it's going, the way a person works it free, instead of being pulled the short way: through the body
-    if (this.alive && (this.state === 'fall' || this.state === 'down' || this.state === 'getup' || this.state === 'crawl' || (this.state === 'stand' && this.stateT < 1.2))) {
+    // (not crawling: the arm reaching back in its stroke was caught, and the two hand targets wound the arm right round)
+    if (this.alive && (this.state === 'fall' || this.state === 'down' || this.state === 'getup' || (this.state === 'stand' && this.stateT < 1.2))) {
       const ab = this.parts[J.abdomen].body, st = this.armOut || (this.armOut = { L: 0, R: 0 });
       for (const [key, side] of [['L', 1], ['R', -1]]) {
         const fa = this.parts[J['farm' + key]].body, lp = ab.quaternion.conjugate().vmult(fa.position.vsub(ab.position));
-        const behind = lp.z < -0.03 && Math.abs(lp.x) < 0.24;             // (behind the trunk, within its width)
-        st[key] = behind ? 1 : Math.max(0, st[key] - dt * 2.5);
+        // (really behind the back, within the trunk's width: a relaxed arm hangs with the forearm a little behind the belly's
+        // middle, and catching that pulled it out to the side and then let it drop, snapping the elbow straight. Once up on
+        // its feet nothing new is caught, and an arm that was is let go gently)
+        const behind = lp.z < -0.07 && Math.abs(lp.x) < 0.15 && this.state !== 'stand';
+        st[key] = behind ? 1 : Math.max(0, st[key] - dt * 1.2);
         if (st[key] > 0 && this.parts[J['uarm' + key]].base >= 0.5) {
           this.ikLocal = this.ikLocal || {};
           this.ikLocal[key] = { p: new THREE.Vector3(side * 0.46, SEGS[J.pelvis].c.y + 0.1, -0.02), w: smooth(st[key]), pole: new THREE.Vector3(side, -0.2, -0.7) };
@@ -8179,7 +8185,9 @@ world.addEventListener('preStep', () => {
         b.force.z += hold * (kp * (part.tp.z - b.position.z) - kd * (b.velocity.z - tv.z));
       }
       let tq = part.tq;
-      if (!local && part.seg.zone === 'head') {
+      // (and the arms, crawling and getting up: a crawling body is lower and rolled from where its target has it, and a world
+      // target for the arm twisted it up to 2 rad against the chest it was really on, rolling it right round)
+      if (!local && (part.seg.zone === 'head' || (part.seg.zone === 'arm' && (d.state === 'crawl' || d.state === 'getup')))) {
         // the head's target rides on the chest as it really is, not where the chest is meant to be: rolling over onto all fours, a
         // world target for the light head (already facing the new way) wrenched it ~140° round against a chest still on the ground
         const P = d.parts[part.seg.pi]; P.tq.conjugate(_qh); _qh.mult(part.tq, _qh2); P.body.quaternion.mult(_qh2, _qh); tq = _qh;
