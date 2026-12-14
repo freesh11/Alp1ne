@@ -62,10 +62,29 @@ kbd { font: 500 11px/1 var(--font-mono); border: 1px solid currentColor; border-
 .hp.low > i { background: #e0623a; }
 .downmsg { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; font: 500 13px/1.4 var(--font-mono); }
 .downmsg b { display: block; font: 800 48px/1 var(--font-display); letter-spacing: 0.04em; color: var(--fatal); margin-bottom: 6px; }
-body.dead .cross, body.dead .ammo, body.dead .readout, body.dead .stam, body.dead .hp, body.dead .prompt { display: none !important; }
+body.dead .bodycard, body.riding .bodycard, body.dead .cross, body.dead .ammo, body.dead .readout, body.dead .stam, body.dead .hp, body.dead .prompt { display: none !important; }
 .readout { position: absolute; left: 50%; top: calc(50% + 24px); transform: translateX(-50%); white-space: nowrap; font: 500 12px/1.35 var(--font-mono); text-align: center; }
 .readout b { font-weight: 500; }
 .readout .m-calm { color: #cfe3b0; } .readout .m-uneasy { color: var(--accent); } .readout .m-scared { color: #ff8a5c; }
+/* the body card: what's happened to whoever you're aiming at, and what it's doing to them */
+.bodycard { position: absolute; right: calc(16px + env(safe-area-inset-right, 0px)); top: 50%; transform: translateY(-50%); width: 318px; padding: 10px 12px; background: rgba(10,11,13,0.74); border-radius: 8px; font: 500 11.5px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; pointer-events: none; color: var(--ink); }
+.bodycard header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.bodycard header b { font: 700 15px/1.1 var(--font-ui); letter-spacing: 0.02em; }
+.bodycard .row { display: flex; gap: 10px; }
+.bodycard svg { flex: none; width: 132px; height: 164px; }
+.bodycard dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; align-content: start; }
+.bodycard dt { opacity: 0.6; } .bodycard dd { margin: 0; white-space: nowrap; }
+.bodycard .bar { height: 4px; margin: 7px 0 2px; background: rgba(255,255,255,0.16); border-radius: 2px; overflow: hidden; }
+.bodycard .bar i { display: block; height: 100%; background: #c8102e; }
+.bodycard h4 { margin: 8px 0 2px; font: 600 10px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.55; }
+.bodycard ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.bodycard li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bodycard .w-art { color: #ff6a55; } .bodycard .w-bl { color: #e88a8a; } .bodycard .w-old { opacity: 0.6; }
+.bodycard .c-ok { color: #cfe3b0; } .bodycard .c-inj, .readout .c-inj { color: var(--accent); } .bodycard .c-ser, .readout .c-ser { color: #ff8a5c; } .bodycard .c-crit, .readout .c-crit, .bodycard .c-dead, .readout .c-dead { color: var(--fatal); }
+.bodycard .warn { color: #ff8a5c; } .bodycard .bad { color: var(--fatal); }
+.bodycard .pulse { animation: bcpulse 0.8s ease-in-out infinite; }
+@keyframes bcpulse { 50% { opacity: 0.35; } }
+@media (max-width: 720px), (max-height: 520px) { .bodycard { transform: translateY(-50%) scale(0.82); transform-origin: right center; } }
 .stam { position: absolute; left: 50%; bottom: 46px; width: 120px; height: 3px; margin-left: -60px; background: rgba(255,255,255,0.2); border-radius: 2px; overflow: hidden; pointer-events: none; }
 .stam > i { display: block; height: 100%; width: 100%; background: rgba(255,255,255,0.8); }
 .stam.low > i { background: #e0623a; }
@@ -304,6 +323,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     <div class="fade" id="fade"></div>
     <div class="cross" id="cross"><i></i><i></i><i></i><i></i></div>
     <div class="readout hudtext" id="readout" hidden></div>
+    <div class="bodycard" id="bodyCard" hidden aria-live="off"></div>
     <div class="stam" id="stam" hidden><i></i></div>
     <div class="hp" id="hp" hidden><i></i></div>
     <div class="downmsg hudtext" id="downMsg" hidden><b>Down</b><span id="downWho">Shot by the police</span></div>
@@ -427,6 +447,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
           <h3>Anywhere</h3>
           <span class="k">F · V · X</span><span class="v">add a person · revive everyone · clear bodies</span>
           <span class="k">T · Z · M</span><span class="v">slow motion · x-ray · sound</span>
+          <span class="k">B</span><span class="v">body card on whoever you aim at</span>
           <span class="k">F3</span><span class="v">performance readout</span>
           <span class="k">Esc</span><span class="v">this menu</span>
         </div>
@@ -5811,6 +5832,16 @@ let nextId = 1;
 const holeGeo = new THREE.CircleGeometry(0.011, 10);
 const matHole = new THREE.MeshBasicMaterial({ color: '#1d1c1a', polygonOffset: true, polygonOffsetFactor: -2 });
 
+// x through a table of [x, y] points, straight between them, flat past the ends
+function curve(x, T) { if (x <= T[0][0]) return T[0][1]; for (let i = 1; i < T.length; i++) if (x <= T[i][0]) { const [a, p] = T[i - 1], [b, q] = T[i]; return p + (q - p) * (x - a) / (b - a); } return T[T.length - 1][1]; }
+// the body against blood lost (fraction of ~5 L), roughly the four classes of haemorrhagic shock: <15%, 15–30%, 30–40%, >40%
+const PHYS = {
+  perf: [[0, 1], [0.15, 0.95], [0.3, 0.75], [0.4, 0.45], [0.45, 0.25]],    // how well what's left still reaches the brain
+  cond: [[0, 1], [0.1, 0.88], [0.2, 0.62], [0.3, 0.32], [0.4, 0.1]],       // what the body still has to give: strength, will, coordination
+  hr: [[0, 0], [0.15, 18], [0.3, 48], [0.4, 72], [0.46, 30]],              // the heart racing to make up for it, then failing
+  sys: [[0, 0], [0.15, -4], [0.3, -14], [0.4, -42], [0.46, -70]],          // pressure holds, then drops
+  rr: [[0, 0], [0.15, 3], [0.3, 9], [0.4, 18], [0.46, 8]],
+};
 class Dummy {
   constructor(x, z, yaw, behaviour, y) {
     this.id = nextId++;
@@ -6294,7 +6325,7 @@ class Dummy {
     else if (path.length) dmg *= 0.5;
     this.hp -= dmg + fx.dmg;
     this.addWound(part, point, zone, dmg);
-    { const w = this.wounds[this.wounds.length - 1]; w.bleed += fx.bleed; w.artery = fx.artery; w.clot = fx.artery ? 150 : fx.bleed > 1 ? 80 : 45; this.inj = this.injury(); }
+    { const w = this.wounds[this.wounds.length - 1]; w.bleed += fx.bleed; w.artery = fx.artery; w.clot = fx.artery ? 150 : fx.bleed > 1 ? 80 : 45; w.hit = fx.names.slice(); w.bones = path.filter(st => st.kind === 'bone').map(st => st.name); w.note = fx.note; w.wpn = wpn.name; w.inner = fx.bleed; this.inj = this.injury(); }
     const now = simTime;
     this.hits = this.hits.filter(t => now - t < 0.9); this.hits.push(now);
     const label = LABEL[seg.n];
@@ -6379,6 +6410,43 @@ class Dummy {
     this.styleHit(zone, seg, part, point, dir);
   }
 
+  // hp is what the body has left: tissue damage (shots, falls, blows) times what blood loss and oxygen leave it
+  get hp() { return this.tis * (this.condK ?? 1); }
+  set hp(v) { this.tis = v / (this.condK ?? 1); }
+  // blows that don't break the skin: kept so the body card can say what happened
+  bruise(what, dmg, n) {
+    const last = this.bruises[this.bruises.length - 1];
+    if (last && last.what === what && simTime - last.t < 1.5) { last.dmg += dmg; return; }
+    this.bruises.push({ what, dmg, n, t: simTime }); if (this.bruises.length > 6) this.bruises.shift();
+  }
+  // the vital signs, from blood lost, lungs, heart, fear, effort and pain; and what they do back to it
+  vitalsTick(dt) {
+    const V = this.v, bf = this.bloodLost / 5, fk = this.fatal ? clamp(1 - (this.fatal.at - simTime) / 6, 0, 1) : 0;
+    const ex = clamp(this.moveSpeed / 4.2, 0, 1), lung = this.dis.quad ? 2 : Math.min(2, this.lungs), k1 = Math.min(1, dt * 1.2), k2 = Math.min(1, dt * 0.7);
+    if (lung >= 2) V.drift = Math.min(40, V.drift + dt * 0.45);                // both lungs down (or not breathing): saturation keeps falling
+    V.spo2 += (98 - lung * 7 - (this.airway ? 6 : 0) - V.drift - V.spo2) * Math.min(1, dt * 0.5);
+    V.o2 = curve(bf, PHYS.perf) * (1 - fk * 0.7) * clamp((V.spo2 - 50) / 47, 0, 1);
+    let hrT = this.hr0 + this.fear * 38 + ex * 40 + this.pain * 14 + curve(bf, PHYS.hr);
+    if (this.heartHit) hrT += (Math.random() - 0.5) * 70;                     // (fibrillating)
+    V.hr += (hrT * (1 - fk * 0.75) - V.hr) * k1;
+    V.sys += ((118 + this.fear * 14 + curve(bf, PHYS.sys) - (this.heartHit ? 25 : 0)) * (1 - fk * 0.6) - V.sys) * k2;
+    V.dia = V.sys * (0.64 + (bf > 0.15 && bf < 0.35 ? 0.1 : 0));              // (the pulse pressure narrows while it compensates)
+    V.rr += ((this.dis.quad ? 0 : (14 + this.fear * 6 + ex * 12 + curve(bf, PHYS.rr) + lung * 7 + (this.airway ? 6 : 0) + this.pain * 4) * (1 - fk * 0.6)) - V.rr) * k2;
+    this.condK = Math.max(0.05, curve(bf, PHYS.cond) * clamp(1 - (97 - V.spo2) / 45, 0.3, 1));
+    // the brain short of oxygen: confused, then drowsy, then out
+    if (V.o2 < 0.42 && !this.dis.out) {
+      this.dis.out = true; for (const kk of ['L', 'R']) this.limb(kk, ['uarm', 'farm', 'thigh', 'shin', 'foot'], 0.03);
+      logEvent(this.name, 'passes out — ' + (bf > 0.25 ? this.bloodLost.toFixed(1) + ' L of blood lost' : 'not getting enough oxygen'), 'hit');
+      if (this.state === 'stand' && !this.localMode) this.goDown();
+    }
+    V.loc = this.dis.out ? 'Unconscious' : V.o2 < 0.6 ? 'Drowsy' : this.dazed || V.o2 < 0.78 || bf > 0.3 ? 'Confused' : bf > 0.15 || this.fear > 0.7 ? 'Anxious' : 'Alert';
+    V.gcs = this.dis.out ? 3 : V.loc === 'Drowsy' ? 10 : V.loc === 'Confused' ? 14 : 15;
+    const cls = bf < 0.15 ? 1 : bf < 0.3 ? 2 : bf < 0.4 ? 3 : 4;
+    if (cls > V.cls) {
+      V.cls = cls;
+      logEvent(this.name, ['', '', 'losing blood — heart racing, ', 'in shock — too weak to stand, ', 'dying of blood loss — '][cls] + Math.round(bf * 100) + '% of its blood gone', 'hit');
+    }
+  }
   addWound(part, point, zone, dmg) {
     const k = { head: 1.2, torso: 0.55, pelvis: 0.7, arm: 0.2, leg: 0.3 }[zone] * (part.seg.n === 'abdomen' ? 1.5 : 1);
     const local = part.body.pointToLocalFrame(toC(point));
@@ -6650,6 +6718,7 @@ class Dummy {
     return base + (this.legHurt ? ' · limping' : this.pain > 0.35 ? ' · in pain' : '') + (this.inj.bleed > 0.25 ? ' · bleeding' : '');
   }
   die(cause, part, point, zone) {
+    this.cause = cause; Object.assign(this.v, { hr: 0, sys: 0, dia: 0, rr: 0, o2: 0, loc: 'Dead', gcs: 3 });
     if (this.cop) copDropGun(this);
     this.alive = false; this.handsUpW = this.coverW = 0; this.ikLocal = null;
     logEvent(this.name, 'fatal: ' + cause, 'fatal');
@@ -6722,7 +6791,7 @@ class Dummy {
     if (other.userData && other.userData.dummy === this) return;
     const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
     if (other.userData && other.userData.kind === 'crate' && v > 3 && this.alive && this.effStr > 0.3) {
-      pending.push(() => { if (this.alive) { this.hp -= (v - 2.5) * 5; logEvent(this.name, 'hit by a crate at ' + v.toFixed(1) + ' m/s', 'hit'); if (this.hp <= 0) this.die('crushed by a crate', null, null, 'torso'); else this.knockDown(); } });
+      pending.push(() => { if (this.alive) { this.hp -= (v - 2.5) * 5; this.bruise('hit by a crate', (v - 2.5) * 5, seg.n); logEvent(this.name, 'hit by a crate at ' + v.toFixed(1) + ' m/s', 'hit'); if (this.hp <= 0) this.die('crushed by a crate', null, null, 'torso'); else this.knockDown(); } });
       return;
     }
     if (v > 4 && seg.zone !== 'arm') spawnDust(body.position.x, body.position.y, body.position.z, Math.min(1, (v - 3) / 8));
@@ -6735,7 +6804,7 @@ class Dummy {
     if (!this.alive || (!this.localMode && this.effStr > 0.5) || v <= 6) return;
     const mult = seg.zone === 'head' ? 2 : seg.zone === 'leg' ? 0.4 : 1;
     const dmg = Math.pow(v - 6, 1.5) * 9 * mult;
-    if (!this.impact || dmg > this.impact.dmg) this.impact = { dmg, label: LABEL[seg.n], v, t0: this.impact ? this.impact.t0 : simTime };
+    if (!this.impact || dmg > this.impact.dmg) this.impact = { dmg, label: LABEL[seg.n], n: seg.n, v, t0: this.impact ? this.impact.t0 : simTime };
   }
 
   facing() {
@@ -6792,11 +6861,11 @@ class Dummy {
       let bleed = 0;
       for (const w of this.wounds) { bleed += w.bleed; w.bleed *= Math.exp(-dt / (w.clot || 45)); }
       this.inj.bleed = bleed;
-      if (bleed > 0.01) this.hp -= bleed * 0.5 * dt;
       // blood volume (a body holds ~5 L): past ~15% lost it's breathing hard and slowing, past ~30% it can't stay up, past ~40% it's gone
       this.bloodLost += bleed * 0.0085 * dt;
       const bf = this.bloodLost / 5;
       this.shockK = smooth((bf - 0.15) / 0.2);
+      this.vitalsTick(dt);
       if (bf > 0.42) { this.hp = 0; this.die('lost too much blood', null, null, 'bleed'); return; }
       if (bf > 0.3 && !this.sinking && this.state === 'stand' && !this.localMode) { this.sinking = true; logEvent(this.name, 'goes pale and sinks to the ground', 'hit'); this.goDown(); }
       // stamina: sprinting burns it, resting gets it back
@@ -7047,9 +7116,9 @@ class Dummy {
     if (this.impact && simTime - this.impact.t0 > 0.08) {
       const im = this.impact; this.impact = null;
       if (this.alive && im.dmg >= 2) {
-        this.hp -= im.dmg;
+        this.hp -= im.dmg; this.bruise(im.label + ' hit the ground', im.dmg, im.n);
         if (this.hp <= 0) this.die(im.label + ' impact at ' + im.v.toFixed(1) + ' m/s', null, null, 'torso');
-        else logEvent(this.name, im.label + ' impact at ' + im.v.toFixed(1) + ' m/s (−' + Math.round(im.dmg) + ' hp)', 'hit');
+        else logEvent(this.name, im.label + ' impact at ' + im.v.toFixed(1) + ' m/s', 'hit');
       }
     }
     if (this.state === 'dead') return;   // limp: no muscles, no animation
@@ -8212,7 +8281,9 @@ class Dummy {
   resetAnatomy() {
     this.dis = { legL: false, legR: false, pelvis: false, para: false, quad: false, out: false, hemi: 0 };
     this.fatal = null; this.lungs = 0; this.coughT = 0; this.blind = false; this.dazed = false; this.ataxia = false;
-    this.organs = new Set();
+    this.organs = new Set(); this.heartHit = false; this.airway = false; this.armOut = {}; this.bruises = []; this.bloodLost = 0; this.shockK = 0; this.condK = 1;
+    this.hr0 ??= 60 + Math.random() * 20;
+    this.v = { hr: this.hr0, sys: 118, dia: 76, rr: 14, spo2: 98, o2: 1, drift: 0, loc: 'Alert', gcs: 15, cls: 1 };
     if (this.anatMesh) for (const id in this.anatMesh) this.anatMesh[id].material = anatMat(this.anatMesh[id].userData.st);
   }
   // knocked silly by a blast: unsteady and slow to take things in for a while, then itself again
@@ -8263,12 +8334,12 @@ class Dummy {
         case 'cordC': this.dis.quad = true; for (const kk of ['L', 'R']) this.limb(kk, ['uarm', 'farm', 'thigh', 'shin', 'foot'], 0.02); fx.drop = true; fx.dmg += 7; this.setFatal(R(25, 45), 'stopped breathing — spinal cord cut at the neck'); fx.note = 'paralysed from the neck down'; break;
         case 'cordT': case 'cordL': this.dis.para = true; for (const kk of ['L', 'R']) this.limb(kk, ['thigh', 'shin', 'foot'], 0.02); fx.drop = true; fx.dmg += 4; fx.note = 'legs paralysed'; break;
         case 'vert': fx.pain += 0.4; fx.dmg += 2; break;
-        case 'airway': fx.bleed += 0.8; this.lungs++; fx.dmg += 3; this.setFatal(R(45, 75), 'choked on its own blood'); fx.note = 'coughing blood'; break;
+        case 'airway': this.airway = true; fx.bleed += 0.8; this.lungs++; fx.dmg += 3; this.setFatal(R(45, 75), 'choked on its own blood'); fx.note = 'coughing blood'; break;
         case 'artery': fx.bleed += st.bleed; fx.artery = true; fx.dmg += 2; if (st.fatal) this.setFatal(R(...st.fatal), 'bled out — ' + st.name); fx.note = fx.note || 'arterial bleeding'; break;
         case 'vein': fx.bleed += st.bleed; fx.dmg += 1; break;
         case 'aorta': fx.bleed += 4; fx.artery = true; fx.dmg += 9; this.setFatal(R(7, 14), 'bled out — torn aorta'); fx.note = 'massive internal bleeding'; break;
         case 'vcava': fx.bleed += 3; fx.dmg += 7; this.setFatal(R(14, 24), 'bled out — torn vena cava'); break;
-        case 'heart': fx.bleed += 3.5; fx.artery = true; fx.dmg += 11; this.setFatal(Math.random() < 0.1 ? R(15, 35) : R(8, 15), 'shot through the heart'); this.fear = 1; fx.note = 'heart hit — seconds left'; break;
+        case 'heart': this.heartHit = true; fx.bleed += 3.5; fx.artery = true; fx.dmg += 11; this.setFatal(Math.random() < 0.1 ? R(15, 35) : R(8, 15), 'shot through the heart'); this.fear = 1; fx.note = 'heart hit — seconds left'; break;
         case 'lung': fx.bleed += 0.5; this.lungs++; fx.pain += 0.25; fx.dmg += 3; fx.note = 'lung collapsing'; if (this.lungs >= 2) this.setFatal(R(60, 100), 'suffocated — both lungs collapsed'); break;
         case 'liver': fx.bleed += 1.7; fx.pain += 0.4; fx.dbl = true; fx.dmg += 4; break;
         case 'spleen': fx.bleed += 1.4; fx.pain += 0.3; fx.dmg += 4; break;
@@ -8280,7 +8351,7 @@ class Dummy {
         case 'legBone': fx.pain += 0.6; this.dis['leg' + k] = true; this.limb(k, ['shin', 'foot'], 0.3); fx.drop = true; fx.dmg += 3; fx.note = (st.side > 0 ? 'left' : 'right') + ' leg broken'; break;
         case 'legNerve': this.dis['leg' + k] = true; this.limb(k, ['shin', 'foot'], 0.15); fx.drop = true; fx.note = (st.side > 0 ? 'left' : 'right') + ' leg gives out'; break;
         case 'footNerve': this.legHurt = st.side; this.limb(k, ['foot'], 0.1); break;
-        case 'armBone': case 'armNerve': fx.pain += st.kind === 'bone' ? 0.5 : 0.2; this.limb(k, ['uarm', 'farm'], 0.03); fx.note = fx.note || (st.side > 0 ? 'left' : 'right') + ' arm useless'; break;
+        case 'armBone': case 'armNerve': this.armOut[k] = st.fx === 'armBone' ? 'broken' : 'nerve cut'; fx.pain += st.kind === 'bone' ? 0.5 : 0.2; this.limb(k, ['uarm', 'farm'], 0.03); fx.note = fx.note || (st.side > 0 ? 'left' : 'right') + ' arm useless'; break;
         case 'handBone': case 'handNerve': this.limb(k, ['farm'], 0.05); break;
       }
     }
@@ -8474,7 +8545,7 @@ class Dummy {
 
   revive() {
     if (this.alive) return;
-    this.alive = true; this.hp = 100; this.pain = 0.2; this.legHurt = 0; this.fear = 0.8; this.mood = 'flee'; this.path = null;
+    this.alive = true; this.condK = 1; this.hp = 100; this.pain = 0.2; this.legHurt = 0; this.fear = 0.8; this.mood = 'flee'; this.path = null;
     this.rx = null; this.cradle = 0; this.hobble = null; this.legStyle = null; this.deck = null; this.sitHold = false; this.dangle = 0; this.dieSpin = 0; this.dieReach = false; this.holdDown = 0;
     if (this.cop) { this.mood = 'police'; this.fear = 0.2; const k = this.cop.kit; if (k.gunBody) { world.removeBody(k.gunBody); k.gunBody = null; } k.dropped = false; }
     this.wounds = []; this.inj = this.injury(); this.stamina = 1; this.attempts = 0; this.gu = null; this.crawl = null; this.legMul = 1; this.scrambles = 0; this.shock = null; this.resetAnatomy();
@@ -9038,10 +9109,10 @@ function explode(p) {
     if (k > 0.25) bloodBurst(d, p);
     if (d.alive) { d.fear = 1; d.setMood('flee'); }
     if (d.alive) {
-      d.hp -= 170 * Math.pow(k, 1.6);
+      d.hp -= 170 * Math.pow(k, 1.6); d.bruise('grenade blast', 170 * Math.pow(k, 1.6));
       if (d.hp <= 0) d.die('grenade at ' + near.toFixed(1) + ' m', null, null, 'head');
       else {
-        logEvent(d.name, 'grenade at ' + near.toFixed(1) + ' m (' + Math.round(d.hp) + ' hp left)', 'hit');
+        logEvent(d.name, 'grenade at ' + near.toFixed(1) + ' m', 'hit');
         // filmed: flattened by the blast and lying stunned a few seconds, then up onto the knees and away, unsteady
         d.knockDown(1.2 + 5 * k); d.blastDaze(4 + 6 * k);
       }
@@ -12060,7 +12131,7 @@ class Motorbike {
       const s = Math.sign(this.speed) || 1, dx = f.x * s, dz = f.z * s;
       const kmh = Math.round(sp * 3.6);
       d.scare(1, this.pos, true);
-      d.hp -= Math.max(0, sp - 2) * 5.5;
+      d.hp -= Math.max(0, sp - 2) * 5.5; d.bruise('hit by the motorcycle at ' + kmh + ' km/h', Math.max(0, sp - 2) * 5.5);
       d.fall(dx, dz, sp * 0.55, 1 + sp * 0.1);
       for (const p of d.parts) {
         const leg = p.seg.zone === 'leg';
@@ -12908,7 +12979,7 @@ function punchHit(d, part, point, dir) {
   sound('thud', 0.6);
   crossEl.classList.add('hit'); crossT = 0.12;
   if (!d.alive) return;
-  d.hp -= (head ? 9 : zone === 'arm' ? 4 : 6) + Math.random() * 5;
+  { const dm = (head ? 9 : zone === 'arm' ? 4 : 6) + Math.random() * 5; d.hp -= dm; d.bruise(head ? 'punched in the head' : 'punched', dm, head ? 'head' : null); }
   d.pain = Math.min(1, d.pain + (head ? 0.16 : 0.09));
   d.strDip = Math.max(d.strDip, head ? 0.35 : 0.2);
   d.punched = (simTime - (d.punchT || -99) < 4 ? d.punched || 0 : 0) + (head ? 1.4 : 1); d.punchT = simTime;
@@ -13779,7 +13850,7 @@ function carHitPeople(c) {
     d.carHitT = simTime;
     const sg = Math.sign(c.speed) || 1, fx = s * sg, fz = co * sg, kmh = Math.round(sp * 3.6);
     d.scare(1, c.pos, true);
-    d.hp -= Math.max(0, sp - 2) * 6.5;
+    d.hp -= Math.max(0, sp - 2) * 6.5; d.bruise('hit by a car at ' + kmh + ' km/h', Math.max(0, sp - 2) * 6.5);
     d.fall(fx, fz, sp * 0.6, 1 + sp * 0.1);
     for (const p of d.parts) {
       const leg = p.seg.zone === 'leg';
@@ -14107,8 +14178,136 @@ function updateReadout() {
   if (!ud || ud.kind !== 'dummy' || camera.position.distanceTo(r.point) > 45) { readoutEl.hidden = true; return; }
   const d = ud.dummy, label = d.moodLabel();
   const cls = !d.alive ? '' : d.fear < 0.25 && d.state === 'stand' ? 'm-calm' : d.fear < 0.6 ? 'm-uneasy' : 'm-scared';
-  readoutEl.innerHTML = `<b>${d.name}</b> · ${Math.max(0, Math.round(d.hp))} hp<br><span class="${cls}">${label}</span>${d.alive ? ` · fear ${Math.round(d.fear * 100)}%` : ''}`;
+  const [cond, cc] = condition(d);
+  readoutEl.innerHTML = `<b>${d.name}</b> · <span class="${cc}">${cond}</span><br><span class="${cls}">${label}</span>${d.alive ? ` · fear ${Math.round(d.fear * 100)}%` : ''}`;
   readoutEl.hidden = false;
+  cardD = d; cardT = simTime;
+}
+// ---- the body card ----
+const cardEl = document.getElementById('bodyCard');
+let cardD = null, cardT = -99, cardOn = true;
+function condition(d) {
+  if (!d.alive) return ['Dead', 'c-dead'];
+  if (d.fatal) return ['Dying', 'c-dead'];
+  if (d.dis.out) return ['Unconscious', 'c-crit'];
+  const bf = d.bloodLost / 5;
+  if (bf > 0.3 || d.hp < 25) return ['Critical', 'c-crit'];
+  if (bf > 0.15 || d.hp < 60 || d.inj.bleed > 1) return ['Serious', 'c-ser'];
+  if (d.wounds.length || d.bruises.length) return ['Injured', 'c-inj'];
+  return ['Unhurt', 'c-ok'];
+}
+const sideName = s => s > 0 ? 'Left' : 'Right';
+// where on the body a wound is, in words: the segment, the part of it, front or back
+function woundWhere(w) {
+  const sg = SEGS[J[w.n]], L = w.local, sd = sg.side ? sideName(sg.side) + ' ' : '';
+  let at = { pelvis: 'hip', abdomen: 'stomach', chest: 'chest', head: 'head', uarm: 'upper arm', farm: 'forearm', thigh: 'thigh', shin: 'shin', foot: 'foot' }[w.n.replace(/[LR]$/, '')];
+  if (w.n === 'chest' && L.y > sg.size[1]) at = 'neck';
+  if (w.n === 'head' && L.z > 0.03 && L.y < 0.03) at = 'face';
+  if (w.n.startsWith('farm') && -L.y > sg.size[1] * 0.3) at = 'hand';                  // (the forearm segment runs to the fingertips)
+  if (w.n === 'pelvis' && L.z < -0.02) at = 'buttock';
+  at = sd + at; at = at[0].toUpperCase() + at.slice(1);
+  return at + (at === 'Face' ? '' : L.z >= 0 ? ', front' : ', back');
+}
+// the two outlines (front, back) from the physics skeleton, each segment coloured by what's wrong with it
+function cardFigure(d) {
+  const K = 88, X0 = [34, 98], Y0 = 156, out = [];
+  const pt = (v, b) => [(X0[b] + (b ? -v.x : v.x) * K).toFixed(1), (Y0 - v.y * K).toFixed(1)];
+  const D = d.dis, side = n => SEGS[J[n]].side, legs = /^(thigh|shin|foot)/, arms = /^(uarm|farm)/;
+  const col = n => {
+    if (!d.alive) return '#34363b';
+    if (D.quad && (legs.test(n) || arms.test(n))) return '#4f6f9a';
+    if (D.para && legs.test(n)) return '#4f6f9a';
+    if (D.hemi && side(n) === (D.hemi < 0 ? -1 : 1) && (legs.test(n) || arms.test(n))) return '#4f6f9a';
+    if ((D.legL && /L$/.test(n) && legs.test(n)) || (D.legR && /R$/.test(n) && legs.test(n)) || (D.pelvis && n === 'pelvis')) return '#c9772e';
+    if (arms.test(n) && d.armOut[n.slice(-1)]) return d.armOut[n.slice(-1)] === 'broken' ? '#c9772e' : '#4f6f9a';
+    return '#5a606a';
+  };
+  for (let b = 0; b < 2; b++) {
+    for (const sg of SEGS) {
+      const n = sg.n, f = col(n);
+      const ol = 'stroke="#141619" stroke-width="1.3"';                               // (a dark edge, so arms and legs read against the body)
+      if (sg.shape === 'sphere') { const [x, y] = pt(sg.c, b); out.push(`<circle cx="${x}" cy="${y}" r="${(sg.size[0] * K * 0.92).toFixed(1)}" fill="${f}" ${ol}/>`); }
+      else if (sg.shape === 'cap') { const [x1, y1] = pt(sg.p, b), [x2, y2] = pt(sg.c.clone().multiplyScalar(2).sub(sg.p), b), sw = sg.size[0] * 1.7 * K, ln = `x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-linecap="round"`;
+        out.push(`<line ${ln} stroke="#141619" stroke-width="${(sw + 2.6).toFixed(1)}"/><line ${ln} stroke="${f}" stroke-width="${sw.toFixed(1)}"/>`); }
+      else { const [x, y] = pt(sg.c, b), w = sg.size[0] * K, h = sg.size[1] * K; out.push(`<rect x="${(x - w).toFixed(1)}" y="${(y - h).toFixed(1)}" width="${(2 * w).toFixed(1)}" height="${(2 * h).toFixed(1)}" rx="3" fill="${f}" ${ol}/>`); }
+      if (n === 'chest' && sg.neck) { const [x1, y1] = pt(sg.c.clone().add(new THREE.Vector3(0, sg.size[1], 0)), b), [x2, y2] = pt(sg.c.clone().add(sg.neck), b); out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${f}" stroke-width="${(0.1 * K).toFixed(1)}" stroke-linecap="round"/>`); }
+    }
+    out.push(`<text x="${X0[b]}" y="${Y0 + 7}" fill="#8a8e96" font-size="7" text-anchor="middle" letter-spacing="1">${b ? 'BACK' : 'FRONT'}</text>`);
+  }
+  // the wounds where they went in: bright and pulsing while an artery pumps, dark once it's stopped
+  for (const w of d.wounds) {
+    const sg = SEGS[J[w.n]], b = w.local.z >= 0 ? 0 : 1, [x, y] = pt(sg.c.clone().add(new THREE.Vector3(w.local.x, w.local.y, w.local.z)), b);
+    const live = d.alive && w.bleed > 0.03, r = 2 + Math.min(3.5, w.bleed * 2.2);
+    out.push(`<circle cx="${x}" cy="${y}" r="${r.toFixed(1)}" fill="${live ? (w.artery ? '#ff2a1a' : '#d01830') : '#5e1a1a'}" stroke="#0b0b0c" stroke-width="0.8"${live && w.artery ? ' class="pulse"' : ''}/>`);
+  }
+  return `<svg viewBox="0 0 132 164" aria-hidden="true">${out.join('')}</svg>`;
+}
+// what its injuries are doing to it, most serious first
+function cardEffects(d) {
+  const o = [], D = d.dis, V = d.v, bf = d.bloodLost / 5;
+  if (!d.alive) return [['bad', 'Dead — ' + (d.cause || 'unknown')]];
+  if (d.fatal) o.push(['bad', 'Will die: ' + d.fatal.cause + ' (~' + Math.max(1, Math.ceil(d.fatal.at - simTime)) + ' s)']);
+  if (D.quad) o.push(['bad', 'Paralysed from the neck down — not breathing']);
+  if (d.heartHit) o.push(['bad', 'Heart damaged — beating irregularly']);
+  if (d.lungs >= 2) o.push(['bad', 'Both lungs collapsed — suffocating']);
+  else if (d.lungs === 1) o.push(['warn', 'Collapsed lung — short of breath, can\'t sprint']);
+  if (d.airway) o.push(['warn', 'Blood in the airway — coughing blood']);
+  if (D.out) o.push(['bad', 'Unconscious']);
+  if (V.cls >= 4) o.push(['bad', 'Severe shock — organs shutting down']);
+  else if (V.cls === 3) o.push(['bad', 'In shock — too weak to stand, confused']);
+  else if (V.cls === 2) o.push(['warn', 'Losing blood — racing heart, slowing down']);
+  else if (d.bloodLost > 0.4) o.push(['', 'Light-headed']);
+  if (D.para) o.push(['bad', 'Spine hit — legs paralysed']);
+  if (D.hemi) o.push(['bad', sideName(D.hemi) + ' side paralysed (brain)']);
+  if (d.blind) o.push(['warn', 'Blind — feeling its way']);
+  if (d.dazed) o.push(['warn', 'Dazed — not taking things in']);
+  if (d.ataxia) o.push(['warn', 'Balance gone — staggering']);
+  if (D.pelvis) o.push(['bad', 'Pelvis broken — can\'t stand']);
+  for (const k of ['L', 'R']) if (D['leg' + k]) o.push(['bad', sideName(k === 'L' ? 1 : -1) + ' leg gave out — can\'t stand on it']);
+  if (d.legHurt && !D.legL && !D.legR) o.push(['warn', 'Limping on its ' + sideName(d.legHurt).toLowerCase() + ' leg']);
+  for (const k of ['L', 'R']) if (d.armOut[k] && !D.quad) o.push(['warn', sideName(k === 'L' ? 1 : -1) + ' arm ' + d.armOut[k] + ' — can\'t use it']);
+  const bones = [...new Set(d.wounds.flatMap(w => w.bones || []))].filter(b => !/arm bone/.test(b));
+  if (bones.length) o.push(['warn', 'Broken: ' + bones.join(', ')]);
+  const inner = d.wounds.filter(w => w.bleed > 0.03 && w.inner > 0.3 && (w.zone === 'torso' || w.zone === 'pelvis'));
+  if (inner.length) o.push(['warn', 'Bleeding inside — ' + [...new Set(inner.flatMap(w => (w.hit || []).slice(0, 1)))].join(', ')]);
+  if (d.pain > 0.6) o.push(['warn', 'Severe pain']); else if (d.pain > 0.3) o.push(['', 'In pain']);
+  if (d.stamina < 0.3) o.push(['', 'Exhausted']);
+  if (d.unaware) o.push(['', 'Hasn\'t noticed it\'s been hit yet']);
+  if (!o.length) o.push(['', d.wounds.length || d.bruises.length ? 'Nothing it can\'t walk off' : 'No injuries']);
+  return o;
+}
+function bodyCardTick() {
+  const d = cardD;
+  if (!cardOn || !d || d.gone || simTime - cardT > 4 || !playing) { cardEl.hidden = true; return; }
+  const V = d.v, [cond, cc] = condition(d), lost = d.bloodLost, left = Math.max(0, 5 - lost), rate = d.alive ? d.inj.bleed * 0.51 : 0;   // (bleed units → L/min)
+  const art = d.alive && d.wounds.some(w => w.artery && w.bleed > 0.03);
+  const move = !d.alive || d.dis.out ? '—' : !d.canStand() ? (d.state === 'crawl' ? 'crawling' : 'can\'t stand') : Math.round(d.maxSpeed() * 3.6) + ' km/h top';
+  const n = (x, u = '') => d.alive ? Math.round(x) + u : '—';
+  const ws = d.wounds.slice().sort((a, b) => b.bleed - a.bleed || b.t - a.t).slice(0, 5).map(w => {
+    const bl = d.alive && w.bleed > 0.03, c = bl ? (w.artery ? 'w-art' : 'w-bl') : 'w-old';
+    const what = w.hit && w.hit.length ? w.hit.slice(0, 2).join(', ') : 'muscle';
+    return `<li class="${c}">${woundWhere(w)} — ${what} · ${bl ? (w.bleed * 0.51).toFixed(2) + ' L/min' : 'stopped'}</li>`;
+  });
+  if (d.wounds.length > 5) ws.push(`<li class="w-old">+${d.wounds.length - 5} more</li>`);
+  for (const b of d.bruises.slice(-2)) ws.push(`<li class="w-old">${b.what}${b.n ? ' (' + LABEL[b.n] + ')' : ''} — bruising</li>`);
+  cardEl.innerHTML = `<header><b>${d.name}</b><span class="${cc}">${cond}</span></header>
+<div class="row">${cardFigure(d)}<dl>
+<dt>Blood</dt><dd>${left.toFixed(2)} L <span class="${lost > 1.5 ? 'bad' : lost > 0.75 ? 'warn' : ''}">−${Math.round(lost / 5 * 100)}%</span></dd>
+<dt>Losing</dt><dd class="${art ? 'bad' : rate > 0.2 ? 'warn' : ''}">${rate > 0.005 ? rate.toFixed(2) + ' L/min' + (art ? ' arterial' : '') : 'none'}</dd>
+<dt>Pulse</dt><dd class="${V.hr > 120 || (d.alive && V.hr < 50) ? 'warn' : ''}">${n(V.hr, ' bpm')}${d.heartHit && d.alive ? ' irreg.' : ''}</dd>
+<dt>BP</dt><dd class="${d.alive && V.sys < 90 ? 'bad' : ''}">${d.alive ? Math.round(V.sys) + '/' + Math.round(V.dia) : '—'}</dd>
+<dt>Breath</dt><dd>${n(V.rr, ' /min')}</dd>
+<dt>SpO₂</dt><dd class="${d.alive && V.spo2 < 90 ? 'bad' : ''}">${n(V.spo2, '%')}</dd>
+<dt>Mind</dt><dd>${V.loc}${d.alive ? ' · GCS ' + V.gcs : ''}</dd>
+<dt>Pain</dt><dd>${!d.alive ? '—' : d.pain > 0.6 ? 'severe' : d.pain > 0.3 ? 'moderate' : d.pain > 0.08 ? 'mild' : 'none'}</dd>
+<dt>Trauma</dt><dd class="${d.tis < 40 ? 'bad' : d.tis < 75 ? 'warn' : ''}">${d.alive ? Math.round(clamp(100 - d.tis, 0, 100)) + '%' : '—'}</dd>
+<dt>Shock</dt><dd>${d.alive ? ['', 'none', 'class II', 'class III', 'class IV'][V.cls] : '—'}</dd>
+<dt>Moves</dt><dd>${move}</dd>
+</dl></div>
+<div class="bar"><i style="width:${(left / 5 * 100).toFixed(1)}%"></i></div>
+${ws.length ? `<h4>Wounds</h4><ul>${ws.join('')}</ul>` : ''}
+<h4>Effects</h4><ul>${cardEffects(d).map(([c, t]) => `<li class="${c}">${t}</li>`).join('')}</ul>`;
+  cardEl.hidden = false;
 }
 const speedoEl = document.getElementById('speedo'), speedNum = document.getElementById('speedNum'), promptEl = document.getElementById('prompt');
 function hud(now) {
@@ -14123,6 +14322,7 @@ function hud(now) {
   else if (near) promptEl.innerHTML = touchMode ? 'Tap Ride to get on' : '<kbd>E</kbd>' + (bike.fallen ? ' pick up the motorcycle' : ' ride the motorcycle');
   if (touchMode) { tRide.hidden = !(riding || near || door || shop || carNear); tRide.textContent = shop ? 'Use' : driving ? 'Get out' : carNear ? 'Drive' : door ? (door.want ? 'Close' : 'Open') : riding ? 'Get off' : 'Ride'; tCam.hidden = !riding; }
   if (ready && !riding) updateReadout(); else readoutEl.hidden = true;
+  bodyCardTick();
   const up = dummies.filter(d => d.alive).length;
   if (touchMode) {
     tFire.textContent = vm.w === 4 ? (grab ? 'Drop' : 'Grab') : vm.w === 5 ? 'Throw' : vm.w === 6 ? 'Punch' : 'Fire';
@@ -14328,6 +14528,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyF') spawnDummyAtAim();
   else if (e.code === 'F3') { e.preventDefault(); perfToggle(); }
+  else if (e.code === 'KeyB') { cardOn = !cardOn; bodyCardTick(); }
   else if (e.code === 'KeyV') reviveAll();
   else if (e.code === 'KeyX') clearBodies();
   else if (e.code === 'KeyT') slow = !slow;
