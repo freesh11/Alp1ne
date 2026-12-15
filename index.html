@@ -431,7 +431,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
         <button class="opt" type="button" id="optSound" aria-pressed="true">Sound</button>
         <button class="opt" type="button" id="optMusic" aria-pressed="false" title="Ambient music: a track from your device, from 0:45, looping">Music</button>
         <button class="opt" type="button" id="optMusicPick" hidden>Change track</button>
-        <input type="file" id="musicFile" accept="audio/*" hidden>
+        <input type="file" id="musicFile" accept="audio/*,.mp3,audio/mpeg,audio/mp3,.m4a,.aac,.wav,.ogg" hidden>
         <button class="opt" type="button" id="optFull" aria-pressed="false">Full screen</button>
       </div>
       <details class="keys">
@@ -10299,7 +10299,7 @@ function initAudio() {
 }
 // ---- ambient music: a track the player picks from their own device (kept in this browser only, never uploaded), played
 // quietly under everything from 0:45 and looping back to 0:45 at the end ----
-const MUSIC = { start: 45, vol: 0.9, buf: null, src: null, gain: null, blob: null, name: '', on: false, loading: false };
+const MUSIC = { start: 45, vol: 0.9, buf: null, src: null, el: null, elNode: null, gain: null, blob: null, name: '', on: false, loading: false, err: false, retry: false };
 try { MUSIC.on = localStorage.getItem('rc-music-on') === '1'; } catch (e) {}
 function musicDB(mode, fn) {
   try {
@@ -10310,27 +10310,53 @@ function musicDB(mode, fn) {
 }
 function musicUI() {
   const b = document.getElementById('optMusic'), c = document.getElementById('optMusicPick');
-  b.setAttribute('aria-pressed', String(!!(MUSIC.on && MUSIC.blob)));
-  b.textContent = MUSIC.blob ? 'Music' + (MUSIC.on ? '' : ' (off)') : 'Music…';
+  b.setAttribute('aria-pressed', String(!!(MUSIC.on && MUSIC.blob && !MUSIC.err)));
+  b.textContent = !MUSIC.blob ? 'Music…' : MUSIC.err ? 'Music (can\'t play that file)' : !MUSIC.on ? 'Music (off)' : MUSIC.loading ? 'Music (loading…)' : 'Music';
   b.title = MUSIC.blob ? MUSIC.name + ' — from 0:' + String(MUSIC.start).padStart(2, '0') + ', looping' : 'Pick a track from your device to play as ambient music';
   c.hidden = !MUSIC.blob;
 }
-function musicStop() { if (MUSIC.src) { try { MUSIC.src.stop(); } catch (e) {} MUSIC.src.disconnect(); MUSIC.src = null; } }
+function musicStop() {
+  if (MUSIC.src) { try { MUSIC.src.stop(); } catch (e) {} MUSIC.src.disconnect(); MUSIC.src = null; }
+  if (MUSIC.el) MUSIC.el.pause();
+}
+// the bytes of a file, on browsers with and without Blob.arrayBuffer
+const blobBytes = b => b.arrayBuffer ? b.arrayBuffer() : new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsArrayBuffer(b); });
+// Two ways to play it. Decoded into memory: gapless at the loop, but a 3–4 minute mp3 is ~70 MB decoded, too much for a
+// phone. Streamed through an <audio> element (how phones play mp3s anyway): next to no memory, a hair of a gap at the loop.
+function musicElement() {
+  if (!MUSIC.el) {
+    const el = MUSIC.el = new Audio(); el.preload = 'auto'; el.setAttribute('playsinline', ''); el.crossOrigin = 'anonymous';
+    el.addEventListener('ended', () => { el.currentTime = MUSIC.st0 || 0; el.play().catch(() => {}); });
+    el.addEventListener('timeupdate', () => { if (el.duration && el.currentTime > el.duration - 0.25) el.currentTime = MUSIC.st0 || 0; });   // (back to 0:45 just before the end)
+    el.addEventListener('error', () => { MUSIC.err = true; MUSIC.loading = false; musicUI(); });
+    try { MUSIC.elNode = actx.createMediaElementSource(el); MUSIC.elNode.connect(MUSIC.gain); } catch (e) { el.volume = 0.35; }   // (no route through the mixer: play it straight)
+  }
+  const el = MUSIC.el;
+  if (el._blob !== MUSIC.blob) { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(MUSIC.blob); el._blob = MUSIC.blob; el._seek = true; }
+  const go = () => {
+    if (el._seek && el.duration) { MUSIC.st0 = Math.min(MUSIC.start, Math.max(0, el.duration - 1)); el.currentTime = MUSIC.st0; el._seek = false; }
+    el.play().then(() => { MUSIC.loading = false; MUSIC.retry = false; musicUI(); }).catch(() => { MUSIC.retry = true; MUSIC.loading = false; musicUI(); });   // (the browser wants a tap first: see below)
+  };
+  if (el.readyState >= 1) go(); else { MUSIC.loading = true; musicUI(); el.addEventListener('loadedmetadata', go, { once: true }); el.load(); }
+}
 function musicStart() {
   musicUI();
-  if (!actx || !MUSIC.on || !MUSIC.blob || muted) { musicStop(); return; }
-  if (MUSIC.src) return;
+  if (!actx || !MUSIC.on || !MUSIC.blob || MUSIC.err || muted) { musicStop(); return; }
+  if (!MUSIC.gain) { MUSIC.gain = actx.createGain(); MUSIC.gain.gain.value = MUSIC.vol; MUSIC.gain.connect(master); }
+  if (MUSIC.src || (MUSIC.el && !MUSIC.el.paused)) return;
+  if (TOUCH || MUSIC.blob.size > 12e6 || MUSIC.useEl) { musicElement(); return; }
   if (!MUSIC.buf) {
-    if (MUSIC.loading) return; MUSIC.loading = true;
-    MUSIC.blob.arrayBuffer().then(ab => actx.decodeAudioData(ab)).then(buf => { MUSIC.buf = buf; MUSIC.loading = false; musicStart(); })
-      .catch(() => { MUSIC.loading = false; MUSIC.blob = null; musicUI(); });
+    if (MUSIC.loading) return; MUSIC.loading = true; musicUI();
+    const fail = () => { MUSIC.loading = false; MUSIC.useEl = true; musicStart(); };            // (can't decode it here: stream it instead)
+    blobBytes(MUSIC.blob).then(ab => actx.decodeAudioData(ab, buf => { MUSIC.buf = buf; MUSIC.loading = false; musicStart(); }, fail)).catch(fail);   // (the callback form: older Safari has no promise)
     return;
   }
-  if (!MUSIC.gain) { MUSIC.gain = actx.createGain(); MUSIC.gain.gain.value = MUSIC.vol; MUSIC.gain.connect(master); }
   const src = actx.createBufferSource(), st = Math.min(MUSIC.start, Math.max(0, MUSIC.buf.duration - 1));
   src.buffer = MUSIC.buf; src.loop = true; src.loopStart = st; src.loopEnd = MUSIC.buf.duration;
-  src.connect(MUSIC.gain); src.start(0, st); MUSIC.src = src;
+  src.connect(MUSIC.gain); src.start(0, st); MUSIC.src = src; musicUI();
 }
+// phones only let sound start from a tap: if it was refused, the next tap anywhere starts it
+addEventListener('pointerdown', () => { if (MUSIC.retry && MUSIC.on) { MUSIC.retry = false; initAudio(); musicStart(); } }, true);
 function musicSet(on) { MUSIC.on = on; try { localStorage.setItem('rc-music-on', on ? '1' : '0'); } catch (e) {} if (on) initAudio(); musicStart(); }
 {
   const file = document.getElementById('musicFile');
@@ -10338,7 +10364,7 @@ function musicSet(on) { MUSIC.on = on; try { localStorage.setItem('rc-music-on',
   document.getElementById('optMusicPick').addEventListener('click', () => file.click());
   file.addEventListener('change', () => {
     const f = file.files && file.files[0]; file.value = ''; if (!f) return;
-    musicStop(); MUSIC.buf = null; MUSIC.blob = f; MUSIC.name = f.name.replace(/\.[^.]+$/, '');
+    musicStop(); MUSIC.buf = null; MUSIC.useEl = false; MUSIC.err = false; MUSIC.blob = f; MUSIC.name = f.name.replace(/\.[^.]+$/, '');
     musicDB('readwrite', st => st.put({ blob: f, name: MUSIC.name }, 'track'));
     musicSet(true);
   });
