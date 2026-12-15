@@ -429,6 +429,9 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
       <div class="opts">
         <div class="seg" role="group" aria-label="Graphics quality"><span>Graphics</span><button type="button" data-gfx="balanced" aria-pressed="false">Balanced</button><button type="button" data-gfx="high" aria-pressed="false">High</button><button type="button" data-gfx="ultra" aria-pressed="false">Ultra</button></div>
         <button class="opt" type="button" id="optSound" aria-pressed="true">Sound</button>
+        <button class="opt" type="button" id="optMusic" aria-pressed="false" title="Ambient music: a track from your device, from 0:45, looping">Music</button>
+        <button class="opt" type="button" id="optMusicPick" hidden>Change track</button>
+        <input type="file" id="musicFile" accept="audio/*" hidden>
         <button class="opt" type="button" id="optFull" aria-pressed="false">Full screen</button>
       </div>
       <details class="keys">
@@ -10291,7 +10294,56 @@ function initAudio() {
     }
     actx.resume();
     loadShotSamples();
+    musicStart();
   } catch (e) { actx = null; }
+}
+// ---- ambient music: a track the player picks from their own device (kept in this browser only, never uploaded), played
+// quietly under everything from 0:45 and looping back to 0:45 at the end ----
+const MUSIC = { start: 45, vol: 0.9, buf: null, src: null, gain: null, blob: null, name: '', on: false, loading: false };
+try { MUSIC.on = localStorage.getItem('rc-music-on') === '1'; } catch (e) {}
+function musicDB(mode, fn) {
+  try {
+    const rq = indexedDB.open('rc-music', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('t');
+    rq.onsuccess = () => { try { const tx = rq.result.transaction('t', mode); fn(tx.objectStore('t')); } catch (e) {} };
+  } catch (e) {}
+}
+function musicUI() {
+  const b = document.getElementById('optMusic'), c = document.getElementById('optMusicPick');
+  b.setAttribute('aria-pressed', String(!!(MUSIC.on && MUSIC.blob)));
+  b.textContent = MUSIC.blob ? 'Music' + (MUSIC.on ? '' : ' (off)') : 'Music…';
+  b.title = MUSIC.blob ? MUSIC.name + ' — from 0:' + String(MUSIC.start).padStart(2, '0') + ', looping' : 'Pick a track from your device to play as ambient music';
+  c.hidden = !MUSIC.blob;
+}
+function musicStop() { if (MUSIC.src) { try { MUSIC.src.stop(); } catch (e) {} MUSIC.src.disconnect(); MUSIC.src = null; } }
+function musicStart() {
+  musicUI();
+  if (!actx || !MUSIC.on || !MUSIC.blob || muted) { musicStop(); return; }
+  if (MUSIC.src) return;
+  if (!MUSIC.buf) {
+    if (MUSIC.loading) return; MUSIC.loading = true;
+    MUSIC.blob.arrayBuffer().then(ab => actx.decodeAudioData(ab)).then(buf => { MUSIC.buf = buf; MUSIC.loading = false; musicStart(); })
+      .catch(() => { MUSIC.loading = false; MUSIC.blob = null; musicUI(); });
+    return;
+  }
+  if (!MUSIC.gain) { MUSIC.gain = actx.createGain(); MUSIC.gain.gain.value = MUSIC.vol; MUSIC.gain.connect(master); }
+  const src = actx.createBufferSource(), st = Math.min(MUSIC.start, Math.max(0, MUSIC.buf.duration - 1));
+  src.buffer = MUSIC.buf; src.loop = true; src.loopStart = st; src.loopEnd = MUSIC.buf.duration;
+  src.connect(MUSIC.gain); src.start(0, st); MUSIC.src = src;
+}
+function musicSet(on) { MUSIC.on = on; try { localStorage.setItem('rc-music-on', on ? '1' : '0'); } catch (e) {} if (on) initAudio(); musicStart(); }
+{
+  const file = document.getElementById('musicFile');
+  document.getElementById('optMusic').addEventListener('click', () => { if (!MUSIC.blob) file.click(); else musicSet(!MUSIC.on); });
+  document.getElementById('optMusicPick').addEventListener('click', () => file.click());
+  file.addEventListener('change', () => {
+    const f = file.files && file.files[0]; file.value = ''; if (!f) return;
+    musicStop(); MUSIC.buf = null; MUSIC.blob = f; MUSIC.name = f.name.replace(/\.[^.]+$/, '');
+    musicDB('readwrite', st => st.put({ blob: f, name: MUSIC.name }, 'track'));
+    musicSet(true);
+  });
+  musicDB('readonly', st => { const g = st.get('track'); g.onsuccess = () => { if (g.result && g.result.blob) { MUSIC.blob = g.result.blob; MUSIC.name = g.result.name || ''; musicUI(); if (actx) musicStart(); } }; });
+  musicUI();
 }
 // recorded gunshots (a Glock 17 and an M4A1 at a range): each shot plays the recording with a slightly different pitch and level,
 // so a string of shots never sounds machine-copied; on full auto the tails overlap the way the echo does
@@ -14700,7 +14752,7 @@ function todButtons() { document.querySelectorAll('[data-tod]').forEach(b => b.s
 document.querySelectorAll('[data-tod]').forEach(b => b.addEventListener('click', () => { TK.tod = b.dataset.tod; try { localStorage.setItem('ragdoll-city-tod', TK.tod); } catch (e) { /* ignore */ } if (MAP.id === 'world') tkSetTime(TK.tod); todButtons(); }));
 todButtons();
 const optSound = document.getElementById('optSound'), optFull = document.getElementById('optFull');
-optSound.addEventListener('click', () => { muted = !muted; initAudio(); optSound.setAttribute('aria-pressed', String(!muted)); });
+optSound.addEventListener('click', () => { muted = !muted; initAudio(); optSound.setAttribute('aria-pressed', String(!muted)); musicStart(); });
 if (!document.fullscreenEnabled) optFull.hidden = true;
 optFull.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -14883,7 +14935,7 @@ tapButton('tRevive', reviveAll);
 tapButton('tClear', clearBodies);
 tapButton('tXray', () => setXray(!xray));
 tapButton('tSlow', () => { slow = !slow; });
-tapButton('tSound', () => { muted = !muted; initAudio(); });
+tapButton('tSound', () => { muted = !muted; initAudio(); musicStart(); });
 window.addEventListener('resize', () => { if (touchMode && joy.id === null) restStick(); });
 
 // ================= boot =================
