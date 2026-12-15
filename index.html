@@ -6333,7 +6333,10 @@ class Dummy {
     else if (path.length) dmg *= 0.5;
     this.hp -= dmg + fx.dmg;
     this.addWound(part, point, zone, dmg);
-    { const w = this.wounds[this.wounds.length - 1]; w.bleed += fx.bleed; w.artery = fx.artery; w.clot = fx.artery ? 150 : fx.bleed > 1 ? 80 : 45; w.hit = fx.names.slice(); w.bones = path.filter(st => st.kind === 'bone').map(st => st.name); w.note = fx.note; w.wpn = wpn.name; w.inner = fx.bleed; this.inj = this.injury(); }
+    { const w = this.wounds[this.wounds.length - 1]; w.bleed += fx.bleed; w.artery = fx.artery; w.clot = fx.artery ? 150 : fx.bleed > 1 ? 80 : 45; w.hit = fx.names.slice(); w.bones = path.filter(st => st.kind === 'bone').map(st => st.name); w.note = fx.note; w.wpn = wpn.name; w.inner = fx.bleed;
+      // how much of it comes out of the skin: a limb has nowhere else for it to go, but a hole into the chest, belly or skull
+      // bleeds mostly inside (a small entry hole closes up as the skin springs back; an exit is bigger and bleeds more)
+      w.extK = zone === 'arm' || zone === 'leg' ? 1 : clamp((w.bleed - fx.bleed + (fx.vessel || 0)) / Math.max(0.01, w.bleed) + 0.15, 0.15, 1); this.inj = this.injury(); }   // (a cut vessel in the neck or a limb bleeds out; heart, aorta, liver, lung bleed in)
     const now = simTime;
     this.hits = this.hits.filter(t => now - t < 0.9); this.hits.push(now);
     const label = LABEL[seg.n];
@@ -8393,8 +8396,8 @@ class Dummy {
         case 'cordT': case 'cordL': this.dis.para = true; for (const kk of ['L', 'R']) this.limb(kk, ['thigh', 'shin', 'foot'], 0.02); fx.drop = true; fx.dmg += 4; fx.note = 'legs paralysed'; break;
         case 'vert': fx.pain += 0.4; fx.dmg += 2; break;
         case 'airway': this.airway = true; fx.bleed += 0.8; this.lungs++; fx.dmg += 3; this.setFatal(R(45, 75), 'choked on its own blood'); fx.note = 'coughing blood'; break;
-        case 'artery': fx.bleed += st.bleed; fx.artery = true; fx.dmg += 2; if (st.fatal) this.setFatal(R(...st.fatal), 'bled out — ' + st.name); fx.note = fx.note || 'arterial bleeding'; break;
-        case 'vein': fx.bleed += st.bleed; fx.dmg += 1; break;
+        case 'artery': fx.bleed += st.bleed; fx.vessel = (fx.vessel || 0) + st.bleed; fx.artery = true; fx.dmg += 2; if (st.fatal) this.setFatal(R(...st.fatal), 'bled out — ' + st.name); fx.note = fx.note || 'arterial bleeding'; break;
+        case 'vein': fx.bleed += st.bleed; fx.vessel = (fx.vessel || 0) + st.bleed; fx.dmg += 1; break;
         case 'aorta': fx.bleed += 4; fx.artery = true; fx.dmg += 9; this.setFatal(R(7, 14), 'bled out — torn aorta'); fx.note = 'massive internal bleeding'; break;
         case 'vcava': fx.bleed += 3; fx.dmg += 7; this.setFatal(R(14, 24), 'bled out — torn vena cava'); break;
         case 'heart': this.heartHit = true; fx.bleed += 3.5; fx.artery = true; fx.dmg += 11; this.setFatal(Math.random() < 0.1 ? R(15, 35) : R(8, 15), 'shot through the heart'); this.fear = 1; fx.note = 'heart hit — seconds left'; break;
@@ -9515,7 +9518,7 @@ function bloodCollect(p, n, vol, b) {
   const big = vol * 1.6 >= 1.2;
   if (n.y > 0.6) { if (big || inPool(p.x, p.z, p.y, 0.2)) poolFeed(p.x, p.z, p.y, vol * 1.6, true); }
   else if (n.y > -0.6) { if (big || wallWet(p, n, b)) wallFeed(p, n, b, vol * 1.6, vol < 0.5); }
-  else spawnDrop(_dP.copy(p).addScaledVector(n, 0.01), _bv.set(0, -0.05, 0), Math.min(0.012, 0.01 * Math.cbrt(vol)));   // under something: it hangs, then falls
+  else spawnDrop(_dP.copy(p).addScaledVector(n, 0.01), _bv.set(0, -0.05, 0), Math.min(0.0066, 0.01 * Math.cbrt(vol)));   // under something: it hangs, then falls (never more than ~150 µl at once)
 }
 // what a drop does when it lands. Its stain follows from the drop: the spread grows with the Reynolds number (≈ Re^¼
 // across), an oblique hit stretches it so that width / length = sin(impact angle), and whether the rim breaks up into
@@ -9823,9 +9826,9 @@ function flStep(dt) {
     const a = T.sinkAt, c = FL.cell, ci = a % FL.n, cj = a / FL.n | 0;
     if (T.wall) {                                                        // into the corner with the floor
       if (T.sinkMl > 0.2) { const F = T.face; flWorld(F, T.u0 + (ci + 0.5) * c, 0, _flP).addScaledVector(F.N, 0.04); poolFeed(_flP.x, _flP.z, T.sink[a], T.sinkMl, true); T.sinkMl = 0; }
-    } else for (let q = 0; q < 3 && T.sinkMl > 1.6; q++) {               // off an edge: drops, which land and collect below
-      T.sinkMl -= 1.6;
-      spawnDrop(_dP.set(T.x0 + (ci + 0.5) * c, T.gy - 0.01, T.z0 + (cj + 0.5) * c), _bv.set((Math.random() - 0.5) * 0.2, -0.3, (Math.random() - 0.5) * 0.2), 0.0095);
+    } else for (let q = 0; q < 6 && T.sinkMl > 0.12; q++) {              // off an edge: drops of ~0.12 ml (a flat edge holds up to ~150 µl), which land and collect below
+      T.sinkMl -= 0.12;
+      spawnDrop(_dP.set(T.x0 + (ci + 0.5) * c, T.gy - 0.01 - q * 0.012, T.z0 + (cj + 0.5) * c), _bv.set((Math.random() - 0.5) * 0.04, -0.05 - q * 0.25, (Math.random() - 0.5) * 0.04), 0.0061);
     }
   }
   // carpet: what lies on it soaks in (fast at first, until the pile is full), and the soaked blood wicks outward slowly
@@ -9925,7 +9928,7 @@ function updateBlood(dt) {
       if (w.bleed < 0.015) continue;
       total += w.bleed; if (!worst || w.bleed > worst.bleed) worst = w;
       // an artery pumps: a jet on every beat (and a weaker flow between); a vein wells up and runs (see bodyFlow)
-      const n = w.artery && d.alive ? (sysP ? Math.min(3, 1 + Math.round(w.bleed * 0.6)) : Math.random() < 0.25 ? 1 : 0) : 0;
+      const n = w.artery && d.alive && (w.extK ?? 1) > 0.45 ? (sysP ? Math.min(3, 1 + Math.round(w.bleed * 0.6)) : Math.random() < 0.25 ? 1 : 0) : 0;
       for (let q = 0; q < n && spawned < 7; q++) {
         const p = fromC(w.part.body.pointToWorldFrame(w.local)), bv = w.part.body.velocity;
         spawned++;
@@ -10075,16 +10078,17 @@ function restDown(m, bi, out) {
 const mainBone = (g, v) => { let bk = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = g.attributes.skinWeight.getComponent(v, k); if (w > bw) { bw = w; bk = k; } } return g.attributes.skinIndex.getComponent(v, bk); };
 // where on the rest body a wound is: the vertex nearest the hole, on the skin of the part that was hit (called again for
 // the exit wound: one wound, bleeding from both holes)
-function woundSoak(d, w, point, part = w.part) {
+function woundSoak(d, w, point, part = w.part, exit = false) {
   const S = skinSetup(d), pi = d.parts.indexOf(part);
   if (!w.soak) w.soak = { vol: 0, at: [] };
+  if (exit) w.exit = true;
   d.meshes.forEach((m, mi) => {
     let best = -1, bd = 0.08 * 0.08;
     for (const g of S[mi].groups) if (g.part === pi) for (const v of g.verts) { const dd = m.getVertexPosition(v, _sk1).applyMatrix4(m.matrixWorld).distanceToSquared(point); if (dd < bd) { bd = dd; best = v; } }
     if (best < 0) return;
     const geo = m.geometry, pos = geo.attributes.position, c = new THREE.Vector3().fromBufferAttribute(pos, best), near = [];
     for (let v = 0; v < pos.count; v++) if (_sk1.fromBufferAttribute(pos, v).distanceToSquared(c) < 0.55 * 0.55) near.push(v);
-    w.soak.at.push({ mi, v: best, c, bone: mainBone(geo, best), near: Uint32Array.from(near) });
+    w.soak.at.push({ mi, v: best, c, bone: mainBone(geo, best), near: Uint32Array.from(near), exit });
   });
 }
 // ---- blood running over the body ----
@@ -10130,33 +10134,61 @@ const bodyPos = (d, G, c, out) => { const m = d.meshes[G.gm[c]]; return m.getVer
 function bodyWalk(d, start) {
   const G = bodyGraph(d), Ys = new Map(), path = [start], seen = new Set([start]);
   const wy = c => { let y = Ys.get(c); if (y === undefined) { y = bodyPos(d, G, c, _bfP).y; Ys.set(c, y); } return y; };
-  let c = start;
+  let c = start; const cum = []; let px = 0, py = 0, pz = 0;              // (cum: metres along the path to each point)
   for (let s = 0; s < 320; s++) {
     bodyPos(d, G, c, _bfP);
-    if (_bfP.y - groundY(_bfP.x, _bfP.z, _bfP.y + 0.1) < 0.025) return { path, ground: true };     // it's reached the floor
+    // (a real rivulet runs near straight down: the mesh's sideways zig-zag mostly doesn't count; no step is longer than the 9 cm gaps it jumps)
+    cum.push(s ? cum[s - 1] + Math.min(0.1, Math.hypot(_bfP.y - py, 0.3 * Math.hypot(_bfP.x - px, _bfP.z - pz))) : 0); px = _bfP.x; py = _bfP.y; pz = _bfP.z;
+    if (_bfP.y - groundY(_bfP.x, _bfP.z, _bfP.y + 0.1) < 0.025) return { path, cum, ground: true };     // it's reached the floor
     let best = -1, by = _bfP.y - 0.0004;
     for (const n of G.adj[c]) if (!seen.has(n)) { const y = wy(n); if (y < by) { by = y; best = n; } }
     if (best < 0) for (const n of bodyNear(G, c, 0.09)) if (!seen.has(n)) { const y = wy(n); if (y < by - 0.0006) { by = y; best = n; } }   // (over a gap, onto the next piece)
     if (best < 0) break;                                                 // nowhere lower: it drips from here
     c = best; seen.add(c); path.push(c);
   }
-  return { path, ground: false };
+  while (cum.length < path.length) cum.push(cum[cum.length - 1] || 0);
+  return { path, cum, ground: false };
 }
+// How much of a wound's bleeding comes out of one of its holes: an exit wound is bigger and bleeds more than the entry
+function holeShare(w, a) {
+  const at = w.soak.at, nE = at.reduce((n, x) => n + (x.exit ? 1 : 0), 0), nI = at.length - nE;
+  return (w.extK ?? 1) * (nE && nI ? (a.exit ? 0.7 / nE : 0.3 / nI) : 1 / at.length);
+}
+// Out of the hole, blood first soaks into the clothes round it; what the cloth can't take up fast enough runs. A run on the
+// skin or a soaked shirt is a thin rivulet: for a film of viscous liquid on a slope the flow is Q = ρg·sinθ·h³·w / 3μ, so at
+// a given flow it runs at u = (ρg·sinθ / 3μ)^⅓ · (Q/w)^⅔ — a few cm/s for an ooze, tens of cm/s for a bad bleed
+const WICK = 0.35;                                                         // ml/s the cloth round a hole can draw away while it's still dry
 function bodyFlow(d, w, a, K, st) {
   const G = bodyGraph(d);
   if (!a.fl || simTime - a.fl.t > 0.4) {                               // (the pose changes: find its way down again)
-    const nw = bodyWalk(d, G.cid[a.mi][a.v]); nw.front = a.fl ? Math.min(a.fl.front, nw.path.length) : 0; nw.t = simTime; nw.drip = a.fl ? a.fl.drip : 0; a.fl = nw;
+    const nw = bodyWalk(d, G.cid[a.mi][a.v]); nw.dist = a.fl ? Math.min(a.fl.dist, nw.cum[nw.cum.length - 1]) : 0; nw.front = 0; while (nw.front < nw.path.length && nw.cum[nw.front] <= nw.dist) nw.front++;
+    nw.t = simTime; nw.drip = a.fl ? a.fl.drip : 0; a.fl = nw;           // (keeping how far it had got, along the new way down)
   }
-  const F = a.fl, ml = w.bleed * 8.5 * st * (d.alive ? 1 : 0.6) / w.soak.at.length;
-  F.front = Math.min(F.path.length, F.front + st * (10 + 30 * Math.min(1, w.bleed)));   // (a few centimetres a second, quicker for a bad wound)
+  const F = a.fl, rate = w.bleed * 8.5 * (d.alive ? 1 : 0.6) * holeShare(w, a), ml = rate * st;   // (ml/s out of this hole)
+  const sat = smooth((a.soakMl || 0) / (a.soakCap || 1) * 1.25), run = rate / (rate + WICK * (1 - sat) + 1e-6);
+  const Q = rate * run * 1e-6, u = clamp(95 * Math.pow(Q / 0.006, 2 / 3) * 0.93, 0.004, 1.2);   // (a 6 mm rivulet; sinθ^⅓ ≈ 0.93 down a body)
+  F.dist += u * st; while (F.front < F.path.length && F.cum[F.front] <= F.dist) F.front++;
   // the streak it leaves: the line it runs down, and a little either side
   const n = F.front | 0, paint = (c, sv) => { const k = K[G.gm[c]]; for (const v of G.mem[c]) if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } };
   for (let i = 0; i < n; i++) { const c = F.path[i]; paint(c, 0.85 + 0.1 * soakNoise(c)); for (const o of G.adj[c]) paint(o, 0.2 + 0.35 * soakNoise(o + i)); }
   for (let i = 0; i < n; i += 2) { const c = F.path[i], p = d.parts[G.part[c]]; if (p) { p.bloody = Math.max(p.bloody || 0, Math.min(1, 0.35 + w.bleed)); if (G.hand[c]) p.handRed = true; } }   // (a shoe it reaches leaves red prints)
   if (F.front < F.path.length) return;                                  // not there yet: the clothes are soaking it up
-  bodyPos(d, G, F.path[F.path.length - 1], _bfP);
-  if (F.ground) poolFeed(_bfP.x, _bfP.z, _bfP.y, ml);
-  else if ((F.drip += ml) >= 1.3) { spawnDrop(_bfP.add(_dP.set(0, -0.012, 0)), _bv.set(0, -0.1, 0), 0.01 * Math.cbrt(F.drip / 1.6)); F.drip = 0; }
+  const last = F.path[F.path.length - 1];
+  bodyPos(d, G, last, _bfP);
+  if (F.ground) { poolFeed(_bfP.x, _bfP.z, _bfP.y, ml * run); return; }
+  // it drips: a drop hangs until its weight beats surface tension round the place it hangs from (Tate: ρgV ≈ 2πaσ·f). Off a
+  // fingertip that's ~45 µl (a 4.4 mm drop); off a shoe or a hem ~70–90 µl; off a broad underside up to ~150 µl, the most a
+  // flat surface holds (blood drips measured 4.15–6.15 mm). It leaves with the body's own motion, so a walking person lays
+  // a trail of drops stretched the way they were going; a fast bleed from one point comes off as a stream
+  const pt = d.parts[G.part[last]], hand = G.hand[last], foot = pt && /^foot/.test(pt.seg.n);
+  const lying = d.localMode && d.state !== 'fall', Vd = hand ? 0.045 : foot ? 0.07 : lying ? 0.13 : 0.09;
+  F.drip += ml * run;
+  const bv = pt ? pt.body.velocity : null;
+  for (let k = 0; F.drip >= Vd && k < 6; k++) {
+    F.drip -= Vd;
+    _bv.set(bv ? bv.x : 0, (bv ? bv.y : 0) - 0.05 - k * 0.25, bv ? bv.z : 0);             // (a stream: the next drop already on its way down)
+    spawnDrop(_dP.copy(_bfP).add(_dQ.set(0, -0.006 - k * 0.012, 0)), _bv, Math.cbrt(6 * Vd * 1e-6 / Math.PI));
+  }
 }
 // a hand that's been pressed to a wound: red over the palm and fingers (so the prints it leaves come from somewhere)
 function soakHand(d, side, sv) {
@@ -10175,8 +10207,14 @@ function updateSoak(dt) {
     for (const w of d.wounds) {
       if (!w.soak || w.bleed < 0.01) continue;
       w.soak.vol += w.bleed * st * (d.alive ? 1 : 0.5);
-      const V = w.soak.vol, R = Math.min(w.zone === 'head' ? 0.09 : w.zone === 'arm' || w.zone === 'leg' ? 0.14 : 0.26, 0.025 + 0.032 * Math.sqrt(V)), run = 1 + Math.min(3.5, V * 0.25), full = Math.min(1, 0.7 + V * 0.1);
+      const V = w.soak.vol, run = 1 + Math.min(3.5, V * 0.25), full = Math.min(1, 0.7 + V * 0.1);
+      const cap = w.zone === 'head' ? 0.015 : 0.04, Rmax = w.zone === 'head' ? 0.1 : w.zone === 'arm' || w.zone === 'leg' ? 0.16 : 0.34;
       for (const a of w.soak.at) {
+        // how much this hole's cloth has taken in, and how big a patch that makes (area = volume / what each cm² holds)
+        const rate = w.bleed * 8.5 * (d.alive ? 1 : 0.5) * holeShare(w, a), sat = smooth((a.soakMl || 0) / (a.soakCap || 1) * 1.25);
+        a.soakCap = cap * Math.PI * (Rmax * 100) ** 2;
+        a.soakMl = Math.min(a.soakCap, (a.soakMl || 0) + rate * st * WICK * (1 - sat) / (rate + WICK * (1 - sat) + 1e-6) + rate * st * 0.05);
+        const R = Math.max(0.02, Math.min(Rmax, Math.sqrt(a.soakMl / cap / Math.PI) / 100));
         const m = d.meshes[a.mi], k = K[a.mi], P = m.geometry.attributes.position.array, g = restDown(m, a.bone, _sk2);
         for (const v of a.near) {
           const dx = P[v * 3] - a.c.x, dy = P[v * 3 + 1] - a.c.y, dz = P[v * 3 + 2] - a.c.z, d2 = dx * dx + dy * dy + dz * dz;
@@ -12602,7 +12640,7 @@ function shootBullet0(from, dir, W, opt = {}) {
     bloodHit(part, pt, dir, nrm, W, exitPt, exitN);
     const nw = d.wounds.length;
     d.hitBy(part, pt, dir, nrm, W, through ? len : budget);
-    if (through && d.wounds.length > nw) woundSoak(d, d.wounds[d.wounds.length - 1], exitPt, d.parts[g.p1]);
+    if (through && d.wounds.length > nw) woundSoak(d, d.wounds[d.wounds.length - 1], exitPt, d.parts[g.p1], true);
     if (!opt.npc) { crossEl.classList.add('hit'); crossT = 0.12; }
     if (!through) return pt;                                                    // it stops in there
     budget -= len + 0.04;
