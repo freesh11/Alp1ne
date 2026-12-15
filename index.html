@@ -12000,6 +12000,20 @@ function updateBrass(dt) {
 }
 // a damped spring shoved from rest peaks at v/ω·(this): the kick that gives a wanted peak is peak·ω·springK(ζ)
 function springK(z) { const wd = Math.sqrt(1 - z * z), tp = Math.atan2(wd, z) / wd; return 1 / (Math.exp(-z * tp) * Math.sin(wd * tp) / wd); }
+// How each weapon moves in your hands. ads: seconds to bring it up to the eye (a pistol snaps up; a long gun has to be
+// shouldered); out: seconds from a sprint back to ready (a rifle carried low comes up slower than a pistol); mass: how much
+// it lags, settles and sways; bob: how much it bounces with each step. sprint: the carry while running — pos/rot offsets,
+// and how it moves with the stride (pump: up and down each step, swing: side to side each stride, fwd: in and out)
+const VM_ANIM = {
+  rifle:   { ads: 0.27, out: 0.3, mass: 1, bob: 1, sway: 0.8,     // low ready: muzzle down and across the body, stock tucked under the arm
+    sprint: { pos: [-0.035, -0.035, 0.035], rot: [-0.3, 0.48, 0.34], pump: 0.011, swing: 0.016, fwd: 0.006, roll: 0.05 } },
+  pistol:  { ads: 0.17, out: 0.17, mass: 0.45, bob: 1.3, sway: 1.3, // close in and low, muzzle down, pumping with the arm as it runs
+    sprint: { pos: [-0.015, -0.04, 0.05], rot: [-0.38, 0.32, 0.26], pump: 0.028, swing: 0.012, fwd: 0.028, roll: 0.08 } },
+  shotgun: { ads: 0.33, out: 0.34, mass: 1.25, bob: 0.95, sway: 0.9, // port arms: across the chest, muzzle up and to the left
+    sprint: { pos: [-0.05, -0.02, 0.05], rot: [0.18, 0.62, 0.62], pump: 0.009, swing: 0.012, fwd: 0.004, roll: 0.04 } },
+  hands:   { ads: 0.2, out: 0.15, mass: 0.35, bob: 1.4, sway: 1,
+    sprint: { pos: [0, -0.06, 0.05], rot: [-0.25, 0.12, 0.1], pump: 0.035, swing: 0.02, fwd: 0.035, roll: 0.06 } },
+};
 const vm = { rb: 0, rbv: 0, rr: 0, rrv: 0, rs: 0, rsv: 0, rl: 0, rlv: 0, w: 1, raise: 1, switchTo: 0, ads: 0, kick: 0, kickRot: 0, swayX: 0, swayY: 0, reload: null, pump: 0, throwT: 0, flashT: 0, bob: 0 };
 
 // ================= player =================
@@ -12852,6 +12866,7 @@ function setWeapon(w) {
 }
 
 // ---- viewmodel animation ----
+const _vmR = new THREE.Vector3(), _vmF = new THREE.Vector3();
 const ammoNum = document.getElementById('ammoNum'), ammoName = document.getElementById('ammoName'), ammoEl = document.getElementById('ammo');
 function updateViewmodel(dt, mdx, mdy) {
   // weapon switching: lower, swap, raise
@@ -12862,7 +12877,11 @@ function updateViewmodel(dt, mdx, mdy) {
   for (const k in models) models[k].group.visible = Number(k) === vm.w;
   const W = WEAPONS[vm.w], mdl = models[vm.w];
   const isGun = !!W.mag;
-  vm.ads += ((aiming && isGun && !vm.reload ? 1 : 0) - vm.ads) * Math.min(1, dt * 12);
+  const A = VM_ANIM[W.key] || VM_ANIM.hands, wantAds = aiming && isGun && !vm.reload;
+  // aiming: up to the eye in the gun's own time, eased in and out (lowering is a little quicker), then it settles
+  { const was = vm.adsT || 0; vm.adsT = clamp(was + (wantAds ? dt / A.ads : -dt / (A.ads * 0.8)), 0, 1);
+    if ((vm.adsT === 1 && was < 1) || (vm.adsT === 0 && was > 0)) vm.adsHit = 0;
+    const u = vm.adsT; vm.ads = u * u * u * (u * (u * 6 - 15) + 10); }
   vm.kick = Math.max(0, vm.kick - dt * 9); vm.kickRot = Math.max(0, vm.kickRot - dt * 7);
   { const R = W.rec || { bw: 30, rw: 15, rz: 0.6 }, n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
     for (let i = 0; i < n; i++) {
@@ -12877,17 +12896,35 @@ function updateViewmodel(dt, mdx, mdy) {
   const base = mdl.ads ? mdl.hip.clone().lerp(mdl.ads, vm.ads) : mdl.hip.clone();
   const calm = 1 - vm.ads * 0.85;
   const pos = base.add(new THREE.Vector3(
-    (Math.sin(vm.bob) * 0.012 * hs + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm,
-    (Math.abs(Math.cos(vm.bob)) * -0.01 * hs + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - (1 - vm.raise) * 0.32,
+    (Math.sin(vm.bob) * 0.012 * A.bob * hs + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm,
+    (Math.abs(Math.cos(vm.bob)) * -0.01 * A.bob * hs + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - (1 - vm.raise) * 0.32,
     W.rec ? vm.rb : vm.kick * (W.back ?? 0.035)));
   let rx = (W.rec ? vm.rr : vm.kickRot * (W.rise ?? 0.07)) - (1 - vm.raise) * 0.6, ry = vm.swayX * 1.5 * calm - vm.rs, rz = vm.swayX * -2 * calm - vm.rl;
   if (W.rec) pos.y += vm.rr * 0.045;                                                // the flip lifts the whole gun, pivoting in the wrists
   // at the hip each gun is turned in a touch toward the crosshair and canted, the way it's actually carried; aiming squares it up
   if (mdl.hipRot) { const k = 1 - vm.ads; rx += mdl.hipRot[0] * k; ry += mdl.hipRot[1] * k; rz += mdl.hipRot[2] * k; }
-  // sprinting: gun canted down and across the body; landing: arms dip with the knees
-  const spW = player.sprintW * (isGun ? 1 : 0.4);
-  pos.x -= 0.03 * spW; pos.y -= 0.04 * spW; pos.z += 0.03 * spW; rx -= 0.28 * spW; ry += 0.55 * spW; rz += 0.3 * spW;
-  pos.y += Math.sin(vm.bob * 2) * 0.01 * spW;
+  // on the way to the eye it comes up in a slight arc and cants in; arriving it settles with a small bump; held there it
+  // moves with your breathing, more when you're out of breath
+  { const arc = Math.sin(Math.PI * vm.adsT); pos.y -= 0.012 * arc * A.mass; rz += 0.07 * arc * (wantAds ? 1 : -0.6);
+    vm.adsHit = (vm.adsHit ?? 9) + dt; const st = Math.exp(-vm.adsHit * 12) * Math.sin(vm.adsHit * 38) * A.mass * (vm.adsT > 0.5 ? 1 : 0.5);
+    rx += 0.012 * st; pos.y += 0.003 * st;
+    const br = A.sway * (0.6 + 1.6 * (1 - player.stamina));
+    rx += Math.sin(t * 1.25) * 0.0024 * br * vm.ads; ry += Math.sin(t * 0.63 + 1) * 0.003 * br * vm.ads; }
+  // moving: it lags when you speed up or stop, tilts into a strafe, and the arms lift or drop with a jump
+  { _vmR.setFromMatrixColumn(camera.matrixWorld, 0); _vmF.setFromMatrixColumn(camera.matrixWorld, 2);
+    const vx = player.vel.x * _vmR.x + player.vel.z * _vmR.z, vz = -(player.vel.x * _vmF.x + player.vel.z * _vmF.z), ih = 1 / Math.max(dt, 1e-3);
+    const ax = (vx - (vm.pvx ?? vx)) * ih, az = (vz - (vm.pvz ?? vz)) * ih; vm.pvx = vx; vm.pvz = vz;
+    const kk = Math.min(1, dt * 7), cl = 1 - vm.ads * 0.7;
+    vm.lagX = (vm.lagX || 0) + (clamp(-ax * 0.0011, -0.018, 0.018) * A.mass - (vm.lagX || 0)) * kk;
+    vm.lagZ = (vm.lagZ || 0) + (clamp(az * 0.0011, -0.018, 0.018) * A.mass - (vm.lagZ || 0)) * kk;
+    vm.tilt = (vm.tilt || 0) + (clamp(-vx * 0.012, -0.06, 0.06) - (vm.tilt || 0)) * kk;
+    pos.x += vm.lagX * cl; pos.z += vm.lagZ * cl; rz += vm.tilt * cl;
+    pos.y -= clamp(player.vel.y * 0.006, -0.025, 0.025) * cl; }
+  // sprinting: each weapon carried its own way, swinging with the stride; it comes back up in the weapon's own time
+  vm.spT = clamp((vm.spT || 0) + (player.sprintW > 0.5 ? dt / 0.22 : -dt / A.out), 0, 1);
+  const spW = smooth(vm.spT), S = A.sprint, ph = vm.bob;
+  pos.x += (S.pos[0] + S.swing * Math.sin(ph)) * spW; pos.y += (S.pos[1] + S.pump * Math.sin(ph * 2)) * spW; pos.z += (S.pos[2] + S.fwd * Math.cos(ph)) * spW;
+  rx += (S.rot[0] + 0.05 * Math.sin(ph * 2)) * spW; ry += S.rot[1] * spW; rz += (S.rot[2] + S.roll * Math.sin(ph)) * spW;
   vm.land = Math.max(0, (vm.land || 0) - dt * 3.5); pos.y -= 0.05 * vm.land; rx -= 0.08 * vm.land;
   pos.y -= 0.015 * player.crouch;
   // reload choreography
