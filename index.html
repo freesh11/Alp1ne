@@ -5693,6 +5693,18 @@ function legIK(k, A, pole, outT, outS) {
 // Every dummy carries a full set of internal structures, fixed to its body segments (character space, metres):
 // brain regions, spinal cord, heart, lungs, abdominal organs, the big arteries and veins, the main nerves and the long bones.
 // A bullet's path is traced through them, and whatever it passes through decides how the body reacts.
+// The ribs, character space (left side; x mirrors): each leaves its vertebra, swings back and out round the lungs and
+// comes forward and down to its cartilage (1–7 to the breastbone, 8–10 to the cartilage above, 11–12 floating)
+const RIB_NAME = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'];
+const RIB_A = [0.066, 0.096, 0.118, 0.134, 0.145, 0.152, 0.156, 0.156, 0.153, 0.146, 0.132, 0.11];
+function ribPts(i, s) {
+  const yb = 1.497 - 0.0205 * i, a = RIB_A[i], drop = 0.03 + 0.004 * i, end = i < 7 ? 2.62 - i * 0.02 : i < 10 ? 2.25 : i === 10 ? 1.75 : 1.45, out = [[s * 0.024, yb + 0.004, -0.085]];
+  for (let k = 0; k <= 8; k++) {
+    const th = 0.35 + (end - 0.35) * k / 8, c = Math.cos(th);
+    out.push([s * a * Math.sin(th), yb - drop * (1 - c) / 2 + 0.006 * Math.sin(th), -0.024 - (c > 0 ? 0.088 : 0.095) * c]);
+  }
+  return out;
+}
 const ANAT = [];
 function buildAnatomy() {
   if (ANAT.length) return;
@@ -5768,6 +5780,13 @@ function buildAnatomy() {
   both({ id: 'radialA', name: 'radial artery', kind: 'artery', fx: 'artery', bleed: 0.55, seg: 'farm#', tube: [[0.146, 1.17, -0.026], [0.16, 0.92, -0.032]], r: 0.0032 });
   both({ id: 'medianN', name: 'median and ulnar nerves', kind: 'nerve', fx: 'handNerve', seg: 'farm#', tube: [[0.138, 1.17, -0.04], [0.14, 0.92, -0.052]], r: 0.004 });
   both({ id: 'forearm', name: 'forearm bones', kind: 'bone', fx: 'handBone', seg: 'farm#', tube: [[0.152, 1.17, -0.05], [0.152, 0.93, -0.05]], r: 0.016 });
+  // the rest of the skeleton: skull, ribs, breastbone, collarbones, shoulder blades and the thin outer shin bone
+  add({ id: 'skull', name: 'skull', kind: 'bone', fx: 'skull', seg: 'head', ell: [0, 1.738, -0.004, 0.079, 0.083, 0.103] });
+  for (let i = 0; i < 12; i++) both({ id: 'rib' + (i + 1), name: RIB_NAME[i] + ' rib', kind: 'bone', fx: 'rib', seg: i < 9 ? 'chest' : 'abdomen', tube: ribPts(i, 1), r: 0.0055 });
+  add({ id: 'sternum', name: 'breastbone', kind: 'bone', fx: 'rib', seg: 'chest', ell: [0, 1.415, 0.064, 0.02, 0.075, 0.009] });
+  both({ id: 'clavicle', name: 'collarbone', kind: 'bone', fx: 'clav', seg: 'chest', tube: [[0.018, 1.488, 0.058], [0.07, 1.495, 0.06], [0.12, 1.5, 0.02], [0.148, 1.502, -0.025]], r: 0.0065 });
+  both({ id: 'scapula', name: 'shoulder blade', kind: 'bone', fx: 'scap', seg: 'chest', ell: [0.085, 1.43, -0.118, 0.045, 0.065, 0.01] });
+  both({ id: 'fibula', name: 'fibula', kind: 'bone', fx: 'fibula', seg: 'shin#', tube: [[0.108, 0.53, -0.006], [0.11, 0.1, -0.006]], r: 0.0055 });
 }
 // segment AB vs a unit sphere after scaling by 1/r: returns the entry parameter, or -1
 const _a1 = new THREE.Vector3(), _a2 = new THREE.Vector3(), _a3 = new THREE.Vector3(), _a4 = new THREE.Vector3(), _aq = new THREE.Quaternion();
@@ -5810,7 +5829,8 @@ function traceAnatomy(d, point, dir, len) {
     if (t >= 0) hits.push({ st, t });
   }
   hits.sort((a, b) => a.t - b.t);
-  return hits.map(h => h.st);
+  const out = hits.map(h => h.st); out.ts = hits.map(h => h.t);
+  return out;
 }
 
 
@@ -5824,16 +5844,387 @@ function anatMat(st) {
   const key = st.kind === 'brain' ? (XCOL[st.fx] ? st.fx : 'brain') : st.kind === 'organ' ? st.fx : st.kind;
   return XR.mat[key] || (XR.mat[key] = new THREE.MeshStandardMaterial({ color: XCOL[key] || '#cccccc', roughness: 0.55, metalness: 0.0 }));
 }
-function anatGeo(st) {
-  if (XR.geo[st.id]) return XR.geo[st.id];
-  return XR.geo[st.id] = st.c ? (XR.geo._s || (XR.geo._s = new THREE.SphereGeometry(1, 16, 12)))
-    : new THREE.TubeGeometry(new THREE.CatmullRomCurve3(st.pts), 10 * (st.pts.length - 1), st.r, 7);
-}
 function setXray(on) {
   xray = on;
-  for (const m of [matSkin, COP_MAT, DUMMY_MAT, ...Object.values(SCANS).map(s => s.mat)]) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
+  for (const m of new Set([matSkin, COP_MAT, DUMMY_MAT, ...Object.values(SCANS).map(s => s.mat), ...dummies.flatMap(d => d.meshes.map(m => m.material))])) { m.transparent = on; m.opacity = on ? 0.2 : 1; m.depthWrite = !on; m.needsUpdate = true; }
   for (const d of dummies) { if (on && !d.anat) d.buildAnat(); d.syncAnat(); }
   const b = document.getElementById('tXray'); if (b) b.setAttribute('aria-pressed', String(on));
+}
+// ---- what the X-ray shows: a skeleton and organs shaped like the real ones ----
+// Procedural pieces built once in character space (metres) and shared by every dummy. A bone that breaks gets a geometry
+// of its own: split where it broke, the far piece knocked off line, splinters of bone round the break, the marrow showing.
+const _rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const _h3 = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+function vn3(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
+  const c = (a, b, d) => _h3(ix + a, iy + b, iz + d);
+  return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v), L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), w);
+}
+function fbm3(x, y, z, o = 3) { let a = 0.5, s = 0; for (let i = 0; i < o; i++) { s += a * (vn3(x, y, z) * 2 - 1); x = x * 2.03 + 1.7; y = y * 2.03; z = z * 2.03; a *= 0.5; } return s; }
+const _xc = new THREE.Color(), XCL = {};
+const xcol = hex => XCL[hex] || (XCL[hex] = new THREE.Color(hex));
+const BONE = '#e9dfc6', MARROW = '#8f2a1c', CART = '#bcd3da';
+// a sphere pushed into shape: shape(u, o) moves the unit-sphere point o (starting at u); col(u, o, c) colours it
+function blob(c, r, shape, col, w = 28, h = 20) {
+  const s = new THREE.SphereGeometry(1, w, h); s.deleteAttribute('uv'); s.deleteAttribute('normal');
+  const g = mergeVertices(s), p = g.attributes.position, cl = new Float32Array(p.count * 3), u = new THREE.Vector3(), o = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    u.fromBufferAttribute(p, i); o.copy(u); if (shape) shape(u, o);
+    if (typeof col === 'string') _xc.copy(xcol(col)); else col(u, o, _xc);
+    p.setXYZ(i, c[0] + o.x * r[0], c[1] + o.y * r[1], c[2] + o.z * r[2]); cl[i * 3] = _xc.r; cl[i * 3 + 1] = _xc.g; cl[i * 3 + 2] = _xc.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cl, 3)); g.computeVertexNormals(); return g;
+}
+// a tube along a curve, radius rf(t) and colour cf(t, angle) for t over [t0, t1] of the whole curve; the ends rounded,
+// flat, open or broken (a jagged rim, every vertex torn a different amount)
+function tubeG(pts, rf, cf, o = {}) {
+  const V = pts.map(p => p.isVector3 ? p : new THREE.Vector3(p[0], p[1], p[2]));
+  const cu = V.length > 2 ? new THREE.CatmullRomCurve3(V, !!o.loop, 'centripetal') : new THREE.LineCurve3(V[0], V[1]);
+  const t0 = o.t0 ?? 0, t1 = o.t1 ?? 1, n = o.n || 8, m = o.m || Math.max(3, Math.round(cu.getLength() * (t1 - t0) / 0.006)), R = _rng(o.seed || 7);
+  const pos = [], col = [], idx = [], P = [], T = [];
+  let nv = null;
+  const cc = (t, a) => { const c = typeof cf === 'string' ? xcol(cf) : cf(t, a); col.push(c.r, c.g, c.b); };
+  for (let i = 0; i <= m; i++) {
+    const t = t0 + (t1 - t0) * i / m, p = cu.getPointAt(Math.min(1, t)), tg = cu.getTangentAt(Math.min(1, t)).normalize();
+    if (!nv) { nv = Math.abs(tg.z) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1); }
+    nv.addScaledVector(tg, -nv.dot(tg)).normalize();
+    const bv = new THREE.Vector3().crossVectors(tg, nv), r = rf(t), jag = (i === 0 && o.cap0 === 'jag') || (i === m && o.cap1 === 'jag');
+    P.push(p); T.push(tg);
+    for (let j = 0; j < n; j++) {
+      const a = j / n * Math.PI * 2, k = jag ? 0.75 + 0.5 * R() : 1, sh = jag ? (R() - 0.5) * r * 2.2 : 0;
+      pos.push(p.x + (nv.x * Math.cos(a) + bv.x * Math.sin(a)) * r * k + tg.x * sh, p.y + (nv.y * Math.cos(a) + bv.y * Math.sin(a)) * r * k + tg.y * sh, p.z + (nv.z * Math.cos(a) + bv.z * Math.sin(a)) * r * k + tg.z * sh);
+      cc(t, a);
+    }
+  }
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) { const a = i * n + j, b = i * n + (j + 1) % n; idx.push(a, a + n, b, b, a + n, b + n); }
+  const cap = (end, kind) => {
+    if (!kind) return;
+    const i = end ? m : 0, p = P[i], tg = T[i].clone().multiplyScalar(end ? 1 : -1), t = end ? t1 : t0, r = rf(t), base = i * n, c0 = pos.length / 3;
+    if (kind === 'round') {
+      for (const [f, s] of [[0.45, 0.8], [0.8, 0.45]]) { for (let j = 0; j < n; j++) { const q = base + j; pos.push(p.x + (pos[q * 3] - p.x) * s + tg.x * r * f, p.y + (pos[q * 3 + 1] - p.y) * s + tg.y * r * f, p.z + (pos[q * 3 + 2] - p.z) * s + tg.z * r * f); cc(t, j / n * 6.28); } }
+      const r1 = c0, r2 = c0 + n;
+      for (let j = 0; j < n; j++) { const j2 = (j + 1) % n; idx.push(...(end ? [base + j, r1 + j, base + j2, base + j2, r1 + j, r1 + j2, r1 + j, r2 + j, r1 + j2, r1 + j2, r2 + j, r2 + j2] : [base + j, base + j2, r1 + j, base + j2, r1 + j2, r1 + j, r1 + j, r1 + j2, r2 + j, r1 + j2, r2 + j2, r2 + j])); }
+      pos.push(p.x + tg.x * r, p.y + tg.y * r, p.z + tg.z * r); cc(t, 0);
+      for (let j = 0; j < n; j++) { const j2 = (j + 1) % n; idx.push(...(end ? [r2 + j, c0 + 2 * n, r2 + j2] : [r2 + j, r2 + j2, c0 + 2 * n])); }
+    } else {
+      const d = kind === 'jag' ? (R() - 0.3) * r : 0;
+      pos.push(p.x + tg.x * d, p.y + tg.y * d, p.z + tg.z * d);
+      if (kind === 'jag') { const c = xcol(MARROW); col.push(c.r, c.g, c.b); } else cc(t, 0);
+      for (let j = 0; j < n; j++) { const j2 = (j + 1) % n; idx.push(...(end ? [base + j, c0, base + j2] : [base + j, base + j2, c0])); }
+    }
+  };
+  if (!o.loop) { cap(false, o.cap0 === undefined ? 'round' : o.cap0); cap(true, o.cap1 === undefined ? 'round' : o.cap1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  g.computeVertexNormals(); return g;
+}
+function mergeG(list) {
+  const gs = list.filter(Boolean).map(g => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color') g.deleteAttribute(k); if (!g.attributes.normal) g.computeVertexNormals(); return g; });
+  return gs.length === 1 ? gs[0] : mergeGeometries(gs);
+}
+const boneCol = (t, a) => _xc.copy(xcol(BONE)).multiplyScalar(0.9 + 0.1 * Math.sin(a * 3 + t * 40));
+const ballG = (c, r, col = BONE) => blob(c, Array.isArray(r) ? r : [r, r, r], null, (u, o, k) => k.copy(xcol(col)).multiplyScalar(0.92 + 0.08 * u.y), 14, 10);
+// A long bone: a shaft that flares at each end (fl), the knobs (extra(true) near end / extra(false) far end) carried by
+// whichever piece they're on. brk = { f, ang, ax, seed }: split at f, the far piece turned about the break and shoved aside.
+function boneG(a, b, r, fl, extra, brk, mid) {
+  const pts = mid ? [a, ...mid, b] : [a, b];
+  const rf = t => r * (1 + (fl[0] - 1) * smooth((0.22 - t) / 0.22) + (fl[1] - 1) * smooth((t - 0.78) / 0.22));
+  const cf = (t, an) => { boneCol(t, an); if (brk) _xc.lerp(xcol('#b0332a'), smooth(1 - Math.abs(t - brk.f) / 0.07) * 0.75); return _xc; };
+  const ex = extra ? extra() : { p: [], d: [] };
+  if (!brk) return mergeG([tubeG(pts, rf, cf), ...ex.p, ...ex.d]);
+  const A = tubeG(pts, rf, cf, { t1: brk.f - 0.01, cap1: 'jag', seed: brk.seed }), B = tubeG(pts, rf, cf, { t0: brk.f + 0.01, cap0: 'jag', seed: brk.seed + 3 });
+  const cu = pts.length > 2 ? new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)), false, 'centripetal') : new THREE.LineCurve3(new THREE.Vector3(...a), new THREE.Vector3(...b));
+  const P = cu.getPointAt(brk.f), ax = new THREE.Vector3(...brk.ax).normalize(), q = new THREE.Quaternion().setFromAxisAngle(ax, brk.ang);
+  const sh = ax.clone().cross(cu.getTangentAt(brk.f)).normalize().multiplyScalar(r * (0.6 + brk.ang * 2));
+  const M = new THREE.Matrix4().makeTranslation(P.x + sh.x, P.y + sh.y, P.z + sh.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-P.x, -P.y, -P.z));
+  for (const g of [B, ...ex.d]) g.applyMatrix4(M);
+  // splinters: a bullet shatters a long bone into a cloud of them, a fall snaps it with a few
+  const R = _rng(brk.seed + 11), chips = [];
+  for (let i = 0; i < (brk.how === 'shot' ? 9 : 3); i++) {
+    const c = new THREE.IcosahedronGeometry(1, 0); c.deleteAttribute('uv');
+    c.scale(r * (0.25 + R() * 0.5), r * (0.12 + R() * 0.3), r * (0.2 + R() * 0.4)); c.rotateX(R() * 6); c.rotateY(R() * 6);
+    c.translate(P.x + (R() - 0.5) * r * 5, P.y + (R() - 0.5) * r * 5, P.z + (R() - 0.5) * r * 5);
+    const cl = new Float32Array(c.attributes.position.count * 3); for (let k = 0; k < cl.length; k += 3) { cl[k] = xcol(BONE).r; cl[k + 1] = xcol(BONE).g; cl[k + 2] = xcol(BONE).b; }
+    c.setAttribute('color', new THREE.BufferAttribute(cl, 3)); chips.push(c);
+  }
+  return mergeG([A, B, ...ex.p, ...ex.d, ...chips]);
+}
+const mir = (p, s) => [p[0] * s, p[1], p[2]];
+// one vertebra: body in front of the cord, the arch and spine of bone behind it, a process each side
+function vertG(p, tg, rb, h) {
+  const f = new THREE.Vector3(0, 0, 1).addScaledVector(tg, -tg.z).normalize(), c = p.clone().addScaledVector(f, rb + 0.008);
+  const g = [tubeG([c.clone().addScaledVector(tg, -h / 2), c.clone().addScaledVector(tg, h / 2)], () => rb, boneCol, { cap0: 'flat', cap1: 'flat', n: 10, m: 2 }),
+    tubeG([p.clone().addScaledVector(f, -0.004), p.clone().addScaledVector(f, -0.018 - rb).addScaledVector(tg, -0.01)], t => 0.0042 - t * 0.0015, boneCol, { n: 6, m: 3 })];
+  for (const s of [1, -1]) g.push(tubeG([p.clone().addScaledVector(f, 0.002), p.clone().add(new THREE.Vector3(s * (0.012 + rb), 0, 0)).addScaledVector(f, -0.006)], () => 0.0032, boneCol, { n: 6, m: 3 }));
+  g.push(tubeG([c.clone().addScaledVector(tg, h / 2), c.clone().addScaledVector(tg, h / 2 + h * 0.3)], () => rb * 0.95, '#a9c0cc', { cap0: 'flat', cap1: 'flat', n: 10, m: 1 }));   // the disc
+  return g;
+}
+function spineG(st, n, rb) {
+  const cu = new THREE.CatmullRomCurve3(st.tube.map(p => new THREE.Vector3(...p))), out = [], L = cu.getLength(), h = L / n * 0.72;
+  for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; out.push(...vertG(cu.getPointAt(t), cu.getTangentAt(t).normalize(), rb, h)); }
+  return mergeG(out);
+}
+// the folds of the brain: grooves wherever a smooth noise field crosses zero
+const sulcus = (u, sc) => { const v = Math.abs(fbm3(u.x * sc + 3.1, u.y * sc, u.z * sc, 3)); return smooth(1 - v / 0.085); };
+const XD = []; XD.cover = new Set();
+XR.bone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
+XR.wet = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, side: THREE.DoubleSide });
+XR.boneT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, transparent: true, opacity: 0.38, depthWrite: false });
+XR.dmg.side = THREE.DoubleSide;
+function buildXD() {
+  if (XD.length) return;
+  buildAnatomy();
+  const byId = Object.fromEntries(ANAT.map(s => [s.id, s]));
+  // add(id(s), seg, material, make(brk) → geometry in character space, breakable, lobes for per-vertex marks)
+  const D = (ids, seg, mat, make, o = {}) => {
+    ids = ids == null ? [] : [].concat(ids); const si = J[seg], c = SEGS[si].c;
+    const mk = brk => { const g = make(brk); g.translate(-c.x, -c.y, -c.z); return g; };
+    const e = { ids, si, mat, make: mk, brk: !!o.brk, geo: mk(null) };
+    if (o.lobes) {
+      // each vertex belongs to the structure it's deepest inside (by normalised distance to its ellipsoid)
+      const p = e.geo.attributes.position, v = new THREE.Vector3(), L = o.lobes.map(id => byId[id]);
+      e.vid = new Uint8Array(p.count);
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); let best = 0, bd = 1e9; L.forEach((st, k) => { if (!st || !st.c) return; const dx = (v.x - st.c.x) / st.r.x, dy = (v.y - st.c.y) / st.r.y, dz = (v.z - st.c.z) / st.r.z, dd = dx * dx + dy * dy + dz * dz; if (dd < bd) { bd = dd; best = k; } }); e.vid[i] = best; }
+      e.ids = o.lobes;
+    }
+    for (const id of e.ids) XD.cover.add(id);
+    XD.push(e);
+  };
+  const D2 = (id, seg, mat, make, o) => { for (const s of [1, -1]) { const k = s > 0 ? 'L' : 'R'; D(id ? [].concat(id).map(x => x + k) : [], seg.replace('#', k), mat, brk => make(s, brk), o); } };
+
+  // ---- brain: two folded hemispheres, the finely ridged cerebellum, the brainstem running down into the cord ----
+  D(null, 'head', 'wet', () => mergeG([1, -1].map(s => blob([s * 0.028, 1.742, -0.006], [0.046, 0.054, 0.09], (u, o) => {
+    if (u.x * s < 0) o.x = u.x * 0.5;                                                   // the flat inner face along the midline
+    if (u.y < 0) o.y = u.y * 0.72 - (u.x * s > 0.3 && u.z > -0.3 && u.z < 0.5 ? 0.12 * (u.x * s - 0.3) : 0);   // temporal lobe hanging low at the side
+    o.x *= 1 - 0.14 * Math.max(0, u.z) ** 2;
+    o.multiplyScalar(1 - 0.075 * sulcus(u, 3.2));
+  }, (u, o, c) => c.copy(xcol('#e6b9b6')).lerp(xcol('#7a4a50'), sulcus(u, 3.2) * 0.85).multiplyScalar(0.94 + 0.06 * vn3(u.x * 9, u.y * 9, u.z * 9)), 72, 52))),
+  { lobes: ['frontal', 'parietal', 'temporalL', 'temporalR', 'occipital', 'motorL', 'motorR'] });
+  D('cerebellum', 'head', 'wet', () => blob([0, 1.668, -0.062], [0.05, 0.026, 0.032], (u, o) => {
+    o.multiplyScalar(1 - 0.06 * smooth(1 - Math.abs(Math.sin(u.y * 26 + fbm3(u.x * 3, u.y * 3, u.z * 3) * 2)) / 0.35));
+    if (Math.abs(u.x) < 0.15 && u.z < 0) o.z *= 0.85;
+  }, (u, o, c) => c.copy(xcol('#d0a3ad')).lerp(xcol('#6d4552'), 0.7 * smooth(1 - Math.abs(Math.sin(u.y * 26 + fbm3(u.x * 3, u.y * 3, u.z * 3) * 2)) / 0.35)), 48, 40));
+  D('brainstem', 'head', 'wet', () => tubeG([[0, 1.715, -0.018], [0, 1.67, -0.022], [0, 1.625, -0.04]], t => 0.011 + 0.005 * (1 - t) + 0.006 * Math.exp(-(((t - 0.35) / 0.12) ** 2)), '#c99da4', { n: 12 }));
+  // eyes in their sockets
+  for (const s of [1, -1]) D(null, 'head', 'wet', () => blob([s * 0.031, 1.712, 0.083], [0.0115, 0.0115, 0.0115], null, (u, o, c) => c.copy(xcol(u.z > 0.9 ? '#c9b6a8' : '#efe9e0')), 16, 12));
+  // ---- skull: the vault (see-through, so the brain shows), the face, the jaw and teeth ----
+  const EYE = [1, -1].map(s => new THREE.Vector3(s * 0.5, 0.62, 0.6).normalize());
+  D(null, 'head', 'boneT', () => {
+    const teeth = [];
+    for (const [y, rr] of [[1.638, 0.031], [1.628, 0.029]]) for (let i = 0; i < 14; i++) {
+      const a = -1.25 + 2.5 * i / 13, t = new THREE.BoxGeometry(0.0055, 0.0085, 0.005); t.deleteAttribute('uv'); t.rotateY(a); t.translate(rr * Math.sin(a), y, 0.067 + rr * Math.cos(a));
+      const cl = new Float32Array(t.attributes.position.count * 3).fill(0.95); t.setAttribute('color', new THREE.BufferAttribute(cl, 3)); teeth.push(t);
+    }
+    return mergeG([
+      blob([0, 1.738, -0.004], [0.079, 0.083, 0.103], (u, o) => { if (u.y < -0.35 && u.z > -0.1) o.y = -0.35 + (u.y + 0.35) * 0.4; }, (u, o, c) => c.copy(xcol(BONE)).multiplyScalar(0.85 + 0.15 * vn3(u.x * 6, u.y * 6, u.z * 6)), 40, 30),
+      blob([0, 1.668, 0.066], [0.057, 0.046, 0.042], (u, o) => {
+        for (const e of EYE) { const k = u.dot(e); if (k > 0.9) o.multiplyScalar(1 - 0.35 * smooth((k - 0.9) / 0.08)); }
+        const nz = u.dot(new THREE.Vector3(0, 0.05, 1)); if (nz > 0.96 && u.y < 0.2) o.multiplyScalar(0.8);
+        if (u.z < 0) o.z *= 0.6;
+      }, (u, o, c) => { c.copy(xcol(BONE)); for (const e of EYE) if (u.dot(e) > 0.92) c.multiplyScalar(0.35); if (u.z > 0.96 && u.y < 0.2 && u.y > -0.3) c.multiplyScalar(0.4); return c; }, 32, 24),
+      tubeG([[-0.053, 1.69, -0.005], [-0.05, 1.632, 0.012], [-0.035, 1.612, 0.06], [0, 1.604, 0.097], [0.035, 1.612, 0.06], [0.05, 1.632, 0.012], [0.053, 1.69, -0.005]], () => 0.0075, boneCol, { n: 8 }),
+      ...teeth]);
+  }, { lobes: ['skull', 'face'] });
+
+  // ---- spine ----
+  D('vertC', 'chest', 'bone', () => spineG(byId.vertC, 7, 0.009));
+  D('vertT', 'chest', 'bone', () => spineG(byId.vertT, 12, 0.012));
+  D('vertL', 'abdomen', 'bone', () => spineG(byId.vertL, 5, 0.017));
+  D('sacrum', 'pelvis', 'bone', () => mergeG([blob([0, 1.035, -0.095], [0.045, 0.062, 0.02], (u, o) => { o.x *= 0.5 + 0.5 * (u.y + 1) / 2; o.z -= 0.6 * u.y * u.y; }, (u, o, c) => c.copy(xcol(BONE)).multiplyScalar(Math.abs(u.x) > 0.25 && Math.abs(u.x) < 0.4 && u.z > 0 && Math.sin(u.y * 14) > 0.4 ? 0.55 : 0.92)),
+    tubeG([[0, 0.975, -0.088], [0, 0.955, -0.078], [0, 0.945, -0.066]], t => 0.007 - t * 0.004, boneCol, { n: 6 })]));
+  // ---- ribs, cartilage, breastbone, collarbones, shoulder blades ----
+  for (let i = 0; i < 12; i++) D2('rib' + (i + 1), i < 9 ? 'chest' : 'abdomen', 'bone', (s, brk) => {
+    const P = ribPts(i, s), cu = new THREE.CatmullRomCurve3(P.map(p => new THREE.Vector3(...p)), false, 'centripetal');
+    const rf = t => 0.0045 + 0.0015 * Math.sin(t * Math.PI), cf = (t, a) => { boneCol(t, a); if (brk) _xc.lerp(xcol('#b0332a'), smooth(1 - Math.abs(t - brk.f) / 0.08) * 0.8); return _xc; };
+    if (!brk) return tubeG(P, rf, cf, { n: 7 });
+    const A = tubeG(P, rf, cf, { n: 7, t1: brk.f - 0.012, cap1: 'jag', seed: brk.seed }), B = tubeG(P, rf, cf, { n: 7, t0: brk.f + 0.012, cap0: 'jag', seed: brk.seed + 2 });
+    const k = cu.getPointAt(brk.f).setY(0).normalize().multiplyScalar(-0.006 - brk.ang * 0.02); B.translate(k.x, -0.003, k.z);   // the broken end driven in towards the lung
+    return mergeG([A, B]);
+  }, { brk: true });
+  D(null, 'chest', 'bone', () => mergeG([1, -1].flatMap(s => RIB_A.slice(0, 10).map((a, i) => {
+    const P = ribPts(i, s), e = P[P.length - 1], st = i < 7 ? [s * 0.017, 1.48 - i * 0.021, 0.064] : [s * (0.03 + (i - 7) * 0.013), 1.338 + 0.006 * (9 - i), 0.056];
+    return tubeG([e, [(e[0] + st[0]) / 2, (e[1] + st[1]) / 2 + 0.006, (e[2] + st[2]) / 2 + 0.008], st], () => 0.0045, CART, { n: 6 });
+  }))));
+  D('sternum', 'chest', 'bone', () => mergeG([blob([0, 1.468, 0.062], [0.026, 0.02, 0.008], null, (u, o, c) => boneCol(0.3, u.x * 9), 16, 12), blob([0, 1.4, 0.066], [0.017, 0.058, 0.008], null, (u, o, c) => boneCol(u.y, u.x * 9), 16, 16), blob([0, 1.332, 0.064], [0.007, 0.014, 0.004], null, CART, 10, 8)]));
+  D2('clavicle', 'chest', 'bone', (s, brk) => boneG(...[[0.018, 1.488, 0.058], [0.148, 1.502, -0.025]].map(p => mir(p, s)), 0.006, [1.4, 1.5], null, brk, [mir([0.07, 1.495, 0.06], s), mir([0.12, 1.5, 0.02], s)]), { brk: true });
+  D2('scapula', 'chest', 'bone', s => {
+    const SA = new THREE.Vector3(s * 0.045, 1.49, -0.113), IA = new THREE.Vector3(s * 0.058, 1.35, -0.123), G = new THREE.Vector3(s * 0.132, 1.452, -0.078);
+    const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(1, 0); sh.quadraticCurveTo(0.45, 0.45, 0.04, 1); sh.lineTo(-0.02, 0.9); sh.quadraticCurveTo(-0.08, 0.45, 0, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 8 }); g.deleteAttribute('uv'); g.deleteAttribute('normal');
+    const e1 = IA.clone().sub(SA), e2 = G.clone().sub(SA), nn = e1.clone().cross(e2).normalize().multiplyScalar(0.004 * s), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const a = p.getX(i), b = p.getY(i), z = p.getZ(i); p.setXYZ(i, SA.x + e1.x * a + e2.x * b + nn.x * z, SA.y + e1.y * a + e2.y * b + nn.y * z, SA.z + e1.z * a + e2.z * b + nn.z * z - 0.012 * Math.sin(b * 3)); }
+    const cl = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { cl[i * 3] = xcol(BONE).r; cl[i * 3 + 1] = xcol(BONE).g; cl[i * 3 + 2] = xcol(BONE).b; }
+    g.setAttribute('color', new THREE.BufferAttribute(cl, 3)); g.computeVertexNormals();
+    return mergeG([g, tubeG([mir([0.05, 1.468, -0.126], s), mir([0.1, 1.48, -0.122], s), mir([0.145, 1.492, -0.07], s)], t => 0.004 + 0.003 * t, boneCol, { n: 7 }), ballG(G.toArray(), 0.009)]);
+  });
+  // ---- pelvis: the flared wings, the ring of bone below them round each hip socket ----
+  D2('pelvisBone', 'pelvis', 'bone', s => {
+    const nu = 18, nv = 9, pos = [], col = [], idx = [];
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+      const al = 0.3 + 1.85 * i / nu, v = j / nv, R = 0.036 + 0.072 * v ** 0.8;
+      pos.push(s * (0.03 + R * Math.sin(al)), 1.0 + 0.12 * v - 0.03 * v * (al - 1.2) ** 2, -0.035 - R * Math.cos(al));
+      const c = xcol(BONE).clone().multiplyScalar(0.8 + 0.2 * v); col.push(c.r, c.g, c.b);
+    }
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = i * (nv + 1) + j; idx.push(a, a + nv + 1, a + 1, a + 1, a + nv + 1, a + nv + 2); }
+    const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); w.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); w.setIndex(idx); w.computeVertexNormals();
+    return mergeG([w, tubeG([[0.074, 0.997, 0.006], [0.05, 0.976, 0.046], [0.012, 0.962, 0.062], [0.026, 0.935, 0.04], [0.055, 0.925, -0.006], [0.07, 0.93, -0.036], [0.082, 0.962, -0.02]].map(p => mir(p, s)), () => 0.009, boneCol, { n: 8, loop: true }),
+      blob(mir([0.08, 0.985, 0.0], s), [0.022, 0.022, 0.022], (u, o) => { if (u.x * s < -0.2) o.x *= 0.3; }, (u, o, c) => c.copy(xcol(BONE)).multiplyScalar(u.x * s < -0.2 ? 0.6 : 0.9), 14, 10),
+      tubeG([mir([0.04, 1.0, -0.075], s), mir([0.075, 0.99, -0.03], s)], () => 0.012, boneCol, { n: 8 })]);
+  });
+  // ---- arms ----
+  D2('humerus', 'uarm#', 'bone', (s, brk) => boneG(mir([0.152, 1.434, -0.05], s), mir([0.152, 1.212, -0.05], s), 0.0095, [1.3, 2.0],
+    () => ({ p: [ballG(mir([0.143, 1.448, -0.05], s), 0.021), ballG(mir([0.163, 1.452, -0.043], s), 0.011)], d: [ballG(mir([0.137, 1.212, -0.05], s), 0.009), ballG(mir([0.166, 1.212, -0.047], s), 0.008)] }), brk), { brk: true });
+  D2('forearm', 'farm#', 'bone', (s, brk) => mergeG([
+    boneG(mir([0.145, 1.19, -0.062], s), mir([0.142, 0.935, -0.058], s), 0.0062, [1.6, 1.25], () => ({ p: [ballG(mir([0.145, 1.2, -0.07], s), 0.0095)], d: [] }), brk && { ...brk }),
+    boneG(mir([0.162, 1.185, -0.042], s), mir([0.163, 0.932, -0.04], s), 0.006, [1.3, 2.0], null, brk && { ...brk, f: clamp(brk.f + 0.05, 0.1, 0.9), seed: brk.seed + 5 })]), { brk: true });
+  D2(null, 'farm#', 'bone', s => {
+    const g = [];
+    for (let i = 0; i < 8; i++) g.push(ballG(mir([0.155 + ((i % 2) - 0.5) * 0.011, 0.915 + (i > 3 ? -0.009 : 0), -0.05 + ((i % 4) - 1.5) * 0.009], s), 0.0052));
+    [-0.032, -0.044, -0.056, -0.068].forEach((z, k) => {
+      const L = [0.065, 0.068, 0.064, 0.058][k], p0 = [0.156, 0.903, z], p1 = [0.155, 0.903 - L, z * 1.04], f = [0.042, 0.046, 0.043, 0.035][k];
+      g.push(boneG(mir(p0, s), mir(p1, s), 0.0034, [1.4, 1.6]));
+      let p = p1; for (const [fr, r] of [[0.55, 0.003], [0.35, 0.0026], [0.25, 0.0022]]) { const q = [p[0] - 0.005, p[1] - f * fr * 1.6, p[2] * 1.01]; g.push(boneG(mir(p, s), mir(q, s), r, [1.4, 1.4])); p = q; }
+    });
+    let p = [0.15, 0.91, -0.028]; for (const [q, r] of [[[0.143, 0.872, -0.014], 0.0038], [[0.139, 0.845, -0.006], 0.0032], [[0.137, 0.826, -0.001], 0.0027]]) { g.push(boneG(mir(p, s), mir(q, s), r, [1.4, 1.4])); p = q; }
+    return mergeG(g);
+  });
+  // ---- legs ----
+  D2('femur', 'thigh#', 'bone', (s, brk) => boneG(mir([0.092, 0.958, 0.0], s), mir([0.083, 0.59, 0.0], s), 0.012, [1.4, 2.0],
+    () => ({ p: [ballG(mir([0.079, 0.983, 0.002], s), 0.021), tubeG([mir([0.079, 0.983, 0.002], s), mir([0.103, 0.962, 0.0], s)], () => 0.011, boneCol, { n: 8 }), ballG(mir([0.112, 0.958, -0.007], s), 0.014)],
+       d: [ballG(mir([0.07, 0.586, -0.005], s), 0.016), ballG(mir([0.097, 0.586, -0.005], s), 0.016), ballG(mir([0.084, 0.565, 0.04], s), [0.016, 0.02, 0.008])] }), brk), { brk: true });
+  D2('tibia', 'shin#', 'bone', (s, brk) => boneG(mir([0.08, 0.55, 0.008], s), mir([0.08, 0.118, 0.004], s), 0.011, [2.2, 1.5], () => ({ p: [], d: [ballG(mir([0.067, 0.103, 0.002], s), 0.008)] }), brk), { brk: true });
+  D2('fibula', 'shin#', 'bone', (s, brk) => boneG(mir([0.108, 0.53, -0.006], s), mir([0.11, 0.1, -0.006], s), 0.0055, [1.5, 1.7], null, brk), { brk: true });
+  D2(null, 'foot#', 'bone', s => {
+    const g = [blob(mir([0.081, 0.08, 0.0], s), [0.014, 0.011, 0.018], null, BONE, 14, 10), blob(mir([0.082, 0.042, -0.028], s), [0.014, 0.02, 0.03], null, BONE, 14, 10)];
+    for (const [x, y, z] of [[0.073, 0.063, 0.03], [0.092, 0.058, 0.032], [0.068, 0.055, 0.05], [0.08, 0.055, 0.052], [0.094, 0.05, 0.05]]) g.push(ballG(mir([x, y, z], s), 0.009));
+    [-0.02, -0.01, 0, 0.01, 0.02].forEach((dx, k) => {
+      const p0 = [0.082 + dx, 0.05, 0.06], p1 = [0.082 + dx * 1.5, 0.022, 0.14 - k * 0.005], r = k ? 0.0036 : 0.0058;
+      g.push(boneG(mir(p0, s), mir(p1, s), r, [1.4, 1.6]));
+      let p = p1; for (let j = 0; j < (k ? 3 : 2); j++) { const q = [p[0], 0.016, p[2] + (k ? 0.016 : 0.022)]; g.push(boneG(mir(p, s), mir(q, s), r * 0.85, [1.3, 1.3])); p = q; }
+    });
+    return mergeG(g);
+  });
+
+  // ---- chest organs ----
+  const apex = new THREE.Vector3(0.55, -0.7, 0.45).normalize();
+  D('heart', 'chest', 'wet', () => blob([0.02, 1.378, 0.006], [0.046, 0.05, 0.042], (u, o) => {
+    const k = u.dot(apex); if (k > 0) { o.addScaledVector(apex, k * k * 0.55); const perp = o.clone().addScaledVector(apex, -o.dot(apex)); o.addScaledVector(perp, -0.35 * k * k); }
+    if (u.y > 0.55) o.y += 0.08 * Math.sin(u.x * 8);                                      // the atria and great vessels bulging on top
+  }, (u, o, c) => {
+    c.copy(xcol('#9c1b24')).multiplyScalar(0.85 + 0.2 * vn3(u.x * 6, u.y * 6, u.z * 6));
+    const ag = Math.abs(u.dot(apex) - 0.15), iv = Math.abs(u.dot(new THREE.Vector3(-0.75, -0.2, 0.62).normalize()));
+    if (ag < 0.07 || (iv < 0.05 && u.dot(apex) > 0.1)) c.lerp(xcol('#e7c46a'), 0.8);       // fat in the grooves where the coronary arteries run
+    return c;
+  }, 40, 30));
+  for (const [id, s, cx] of [['lungL', 1, 0.088], ['lungR', -1, -0.086]]) D(id, 'chest', 'wet', () => blob([cx, 1.41, -0.03], [s > 0 ? 0.054 : 0.063, 0.108, 0.068], (u, o) => {
+    const top = Math.max(0, u.y); o.x *= 1 - 0.5 * top * top; o.z *= 1 - 0.4 * top * top;              // the narrow apex up under the collarbone
+    { const w = smooth((-u.y - 0.3) / 0.7), h = Math.min(1, Math.hypot(u.x, u.z)); o.y += (-0.85 + 0.5 * (1 - h) ** 2 - o.y) * w; }   // the base hollowed over the dome of the diaphragm
+    if (u.x * s < -0.2) { o.x *= 0.65; if (s > 0 && u.z > -0.1 && u.y < 0.3) o.x *= 0.6; }             // the flat inner face; the left one hollowed for the heart
+  }, (u, o, c) => {
+    c.copy(xcol('#e09da0')).lerp(xcol('#8a6670'), 0.35 * smooth((vn3(u.x * 14, u.y * 14, u.z * 14) - 0.55) / 0.3));
+    if (Math.abs(u.y + 0.6 * u.z - 0.05) < 0.035) c.multiplyScalar(0.45);       // the fissure between the lobes
+    return c;
+  }, 40, 30));
+  D('trachea', 'chest', 'wet', () => mergeG([
+    tubeG([[0, 1.6, 0.035], [0, 1.54, 0.035], [0, 1.47, 0.018], [0, 1.445, 0.0]], t => 0.011 * (1 + 0.12 * (Math.sin(t * 90) > 0.2 ? 1 : 0)), (t, a) => xcol(Math.sin(t * 90) > 0.2 ? CART : '#d7a4a2'), { n: 10, cap0: null, cap1: null }),
+    ...[1, -1].map(s => tubeG([[0, 1.445, 0.0], [s * 0.03, 1.432, -0.008], [s * 0.06, 1.415, -0.018]], t => 0.0085 - t * 0.003, CART, { n: 8, cap0: null }))]));
+  // ---- belly ----
+  D('liver', 'abdomen', 'wet', () => blob([-0.058, 1.29, 0.012], [0.088, 0.058, 0.064], (u, o) => {
+    o.y *= 1 - 0.45 * (u.x + 1) / 2; if (u.y < 0) o.y *= 0.8;                              // a wedge: deep on the right, thin as it reaches across to the left
+  }, (u, o, c) => c.copy(xcol('#6e2419')).multiplyScalar(0.85 + 0.25 * vn3(u.x * 8, u.y * 8, u.z * 8)).lerp(xcol('#c9b9a0'), Math.abs(u.x - 0.2) < 0.03 && u.z > 0 ? 0.6 : 0), 40, 28));
+  D('stomach', 'abdomen', 'wet', () => tubeG([[0.025, 1.335, -0.012], [0.07, 1.315, 0.015], [0.082, 1.275, 0.048], [0.052, 1.238, 0.064], [0.0, 1.242, 0.06], [-0.032, 1.258, 0.045]],
+    t => 0.01 + 0.02 * Math.sin(Math.min(1, t * 1.25) * Math.PI) ** 0.7, (t, a) => xcol('#e2a58e').clone().multiplyScalar(0.85 + 0.15 * Math.sin(a * 5 + t * 30)), { n: 14 }));
+  D('spleen', 'abdomen', 'wet', () => blob([0.1, 1.29, -0.04], [0.03, 0.05, 0.03], (u, o) => { o.x -= 0.5 * (1 - u.y * u.y) * 0.6; }, '#5e1d38', 20, 14));
+  D('pancreas', 'abdomen', 'wet', () => tubeG([[-0.04, 1.232, -0.008], [0.0, 1.238, -0.02], [0.05, 1.245, -0.03], [0.088, 1.255, -0.035]], t => 0.014 - t * 0.008, (t, a) => xcol('#e7b663').clone().multiplyScalar(0.8 + 0.2 * _h3(t * 40, a, 1)), { n: 9 }));
+  D2('kidney', 'abdomen', 'wet', s => mergeG([blob([s * 0.062, 1.208, -0.072], [0.026, 0.05, 0.022], (u, o) => { if (u.x * s < 0) o.x += s * 0.55 * Math.exp(-(u.y * u.y + u.z * u.z) / 0.18); }, '#7c2a22', 24, 18),
+    blob([s * 0.058, 1.258, -0.07], [0.016, 0.009, 0.012], null, '#d9a640', 12, 8)]));
+  // the bowel: a frame of colon round a tangle of small intestine
+  D('bowel', 'pelvis', 'wet', () => {
+    const R = _rng(42), pts = [], c = new THREE.Vector3(0, 1.1, 0.035), rr = new THREE.Vector3(0.075, 0.055, 0.04);
+    let p = new THREE.Vector3(-0.03, 1.15, 0.04), v = new THREE.Vector3(1, 0, 0);
+    for (let i = 0; i < 140; i++) {
+      v.x += (R() - 0.5) * 1.2; v.y += (R() - 0.5) * 1.2; v.z += (R() - 0.5) * 1.2;
+      const q = p.clone().sub(c).divide(rr); if (q.length() > 0.8) v.addScaledVector(q, -1.2);
+      v.normalize(); p = p.clone().addScaledVector(v, 0.014); pts.push(p);
+    }
+    const colon = [[-0.03, 0.99, 0.0], [-0.08, 1.04, 0.04], [-0.092, 1.13, 0.04], [-0.088, 1.195, 0.045], [-0.04, 1.205, 0.07], [0.04, 1.205, 0.07], [0.092, 1.215, 0.04], [0.098, 1.13, 0.03], [0.09, 1.04, 0.03], [0.04, 0.985, 0.03], [0.0, 0.96, -0.03], [0, 0.935, -0.06]];
+    return mergeG([tubeG(pts, () => 0.0105, (t, a) => xcol('#e7ad99').clone().multiplyScalar(0.85 + 0.15 * Math.sin(t * 400)), { n: 7 }),
+      tubeG(colon, t => 0.017 + 0.004 * Math.abs(Math.sin(t * 160)), (t, a) => xcol('#c9a487').clone().multiplyScalar(0.8 + 0.2 * Math.abs(Math.sin(t * 160))), { n: 10 })]);
+  });
+  D('bladder', 'pelvis', 'wet', () => blob([0, 0.978, 0.05], [0.038, 0.032, 0.034], (u, o) => { if (u.y > 0.3) o.y = 0.3 + (u.y - 0.3) * 0.6; }, '#e3c57d', 20, 14));
+  // everything else (vessels, nerves, the cord) as it was: tubes and lumps along the traced structures
+  for (const st of ANAT) if (!XD.cover.has(st.id)) {
+    const si = st.si, c0 = SEGS[si].c, raw = st.c ? null : st.pts.map(p => p.clone().add(c0));
+    D(st.id, SEGS[si].n, 'wet', () => st.c ? blob([st.c.x + c0.x, st.c.y + c0.y, st.c.z + c0.z], [st.r.x, st.r.y, st.r.z], null, XCOL[st.kind] || XCOL[st.fx] || '#cccccc', 16, 12)
+      : tubeG(raw, () => st.r, XCOL[st.fx] && st.kind !== 'bone' ? XCOL[st.fx] : XCOL[st.kind] || '#cccccc', { n: 7 }));
+  }
+}
+const ptSeg = (q, a, b) => { const d = _a1.subVectors(b, a), s = clamp(_a2.subVectors(q, a).dot(d) / Math.max(1e-12, d.lengthSq()), 0, 1); return _a3.copy(a).addScaledVector(d, s).distanceTo(q); };
+// the walls of a bullet track, by what it tore through
+const TRACK_COL = { bone: '#ddd2b8', heart: '#5c0b12', lung: '#d98c92', liver: '#4a140d', gut: '#b87a62', bowel: '#b87a62', spleen: '#4a1430', kidney: '#5e2219', pancreas: '#c99a55', bladder: '#c9a464',
+  artery: '#b0101e', aorta: '#b0101e', vein: '#2b0f22', vcava: '#2b0f22', nerve: '#e8d26a', cord: '#efdca0', airway: '#c48a8a', brain: '#d8a8aa', brainstem: '#c9959c', cerebellum: '#c9959c', motor: '#d8a8aa', occipital: '#d8a8aa', frontal: '#d8a8aa', parietal: '#d8a8aa', temporal: '#d8a8aa', face: '#7a1c1a' };
+const TRACK_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0, side: THREE.DoubleSide });
+// (a little glow of their own so the round still reads at the bottom of a dark hole)
+const COPPER_MAT = new THREE.MeshStandardMaterial({ color: '#c07a44', roughness: 0.3, metalness: 0.85, emissive: '#6a3a18', emissiveIntensity: 0.5 }), LEAD_MAT = new THREE.MeshStandardMaterial({ color: '#7f8186', roughness: 0.45, metalness: 0.6, emissive: '#3a3b3e', emissiveIntensity: 0.5 });
+const BULLET = (() => {
+  const lathe = pts => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 14); g.deleteAttribute('uv'); g.computeVertexNormals(); return g; };
+  // a 9 mm hollow point opened into petals; a 5.56 mm round bent where it yawed; a lead pellet
+  const pistol = lathe([[0, -0.006], [0.0045, -0.0058], [0.0047, 0.0], [0.0062, 0.0035], [0.0074, 0.0048], [0.0058, 0.0052], [0.0035, 0.0038], [0, 0.0032]]);
+  { const p = pistol.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y > 0.002) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.35 * Math.max(0, Math.sin(a * 3)); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } } pistol.computeVertexNormals(); }
+  const rifle = lathe([[0, -0.011], [0.0028, -0.0105], [0.0029, 0.002], [0.0022, 0.007], [0.0012, 0.0095], [0, 0.0105]]);
+  { const p = rifle.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) + 0.0025 * Math.max(0, y / 0.01) ** 2); } rifle.computeVertexNormals(); }
+  const pellet = new THREE.IcosahedronGeometry(0.0042, 2);
+  return { pistol, rifle, pellet };
+})();
+// the skin's side of it: cut away inside each hole (ragged; an exit torn into a split or star), a bruised rim round it
+// (what shows through is the wound track, which is wider than the hole where it meets the skin, so the hollow body never does)
+const HOLE_GLSL = `
+varying vec3 vHoleW;
+uniform vec4 uH[16];
+uniform vec4 uHn[16];
+uniform int uHc;
+uniform float uXr;
+// how far p is from hole i, in hole radii (under 1: inside it); the outline ragged, an exit torn into a split or a star
+float holeQ(vec3 p, int i) {
+  vec3 dv = p - uH[i].xyz, n = uHn[i].xyz;
+  float dn = dot(dv, n); vec3 tp = dv - n * dn;
+  vec3 t1 = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), t2 = cross(n, t1);
+  float a = atan(dot(tp, t2), dot(tp, t1)), fi = fract(uHn[i].w) * 40.0;
+  float rag = uHn[i].w >= 1.0 ? 0.5 + 0.5 * pow(abs(sin(a * 1.5 + fi * 1.7)), 0.6) + 0.12 * sin(a * 7.0 + fi) : 1.0 + 0.1 * sin(a * 5.0 + fi * 2.3);
+  return length(tp) / (uH[i].w * rag) + abs(dn) / (uH[i].w * 2.5);
+}`;
+function holeVert(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHoleW;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvHoleW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+}
+function holeInject(sh, U) {
+  Object.assign(sh.uniforms, U); holeVert(sh);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + HOLE_GLSL)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    {
+      float hq = 1e3, hex = 0.0;
+      for (int i = 0; i < 16; i++) { if (i >= uHc) break; float q = holeQ(vHoleW, i); if (q < hq) { hq = q; hex = step(1.0, uHn[i].w); } }
+      if (hq < 1.0) discard;
+      diffuseColor.rgb = mix(diffuseColor.rgb, hex > 0.5 ? vec3(0.45, 0.1, 0.09) : vec3(0.28, 0.07, 0.05), smoothstep(1.9, 1.0, hq) * 0.9);
+    }`);
+}
+// the track is drawn only where it can be seen through one of the holes (so where it runs close under the skin of a thin
+// limb it never shows through), all of it in the X-ray
+function trackInject(sh, U) {
+  Object.assign(sh.uniforms, U); holeVert(sh);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + HOLE_GLSL)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+    if (uXr < 0.5) {
+      bool seen = false; vec3 ray = vHoleW - cameraPosition;
+      for (int i = 0; i < 16; i++) {
+        if (i >= uHc) break;
+        float dd = dot(ray, uHn[i].xyz); if (abs(dd) < 1e-5) continue;
+        float t = dot(uH[i].xyz - cameraPosition, uHn[i].xyz) / dd;
+        if (t > 0.0 && t < 1.0 && holeQ(cameraPosition + ray * t, i) < 1.1) { seen = true; break; }
+      }
+      if (!seen) discard;
+    }`);
 }
 
 // ================= dummies =================
@@ -5952,7 +6343,7 @@ class Dummy {
       this.totalMass += seg.mass;
       this.parts.push({ seg, body, bone: this.vb[seg.bone], tp: tg[i].p.clone(), tq: tg[i].q.clone(), tv: new CANNON.Vec3(), hasT: false, str: 1, base: 1, vw: 0, kick: 0, pivB: seg.p ? toC(seg.p.clone().sub(seg.c)) : null });
     });
-    this.holes = [];
+    this.holes = []; this.chans = [];
     this.constraints = [];
     for (const part of this.parts) {
       const seg = part.seg;
@@ -6812,17 +7203,17 @@ class Dummy {
   }
 
   // bullet hole stuck to the bone, so it rides along with the skin
-  addHole(part, point, normal, exit = false) {
+  addHole(part, point, normal, exit = false, hr = exit ? 0.011 : 0.0055) {
     const bone = part.bone;
-    const m = new THREE.Mesh(holeGeo, matHole);
+    const m = new THREE.Object3D(); m.userData.hr = hr; m.userData.ex = exit; m.userData.seed = Math.random() * 0.9;   // (a marker: the hole itself is cut in the skin's shader)
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     _m1.compose(point.clone().addScaledVector(normal, 0.002), q, ONE);
     // pinned through the physics part the bullet actually hit, so the hole lands on the skin whatever pose is showing
     const b = part.body;
     _m2.compose(_pv.set(b.position.x, b.position.y, b.position.z), _qv.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w), ONE).multiply(T.O[J[part.seg.n]]);
     _m2.invert().multiply(_m1).decompose(m.position, m.quaternion, m.scale);
-    if (exit) { m.scale.multiply(_pv.set(1.5 + Math.random() * 0.8, 1.3 + Math.random() * 0.8, 1)); m.rotateZ(Math.random() * 6.3); }   // an exit wound: bigger, torn, not round
-    bone.add(m); this.holes.push(m);
+    m.rotateZ(Math.random() * 6.3);
+    bone.add(m); this.holes.push(m); this.holeSkin();
     if (this.holes.length > 24) { const h = this.holes.shift(); h.parent && h.parent.remove(h); }
   }
 
@@ -7171,7 +7562,7 @@ class Dummy {
     if (this.impact && simTime - this.impact.t0 > 0.08) {
       const im = this.impact; this.impact = null;
       if (this.alive && im.dmg >= 2) {
-        this.hp -= im.dmg; this.bruise(im.label + ' hit the ground', im.dmg, im.n);
+        this.hp -= im.dmg; this.bruise(im.label + ' hit the ground', im.dmg, im.n); this.bluntBreak(im.n, im.v, 'fall');
         if (this.hp <= 0) this.die(im.label + ' impact at ' + im.v.toFixed(1) + ' m/s', null, null, 'torso');
         else logEvent(this.name, im.label + ' impact at ' + im.v.toFixed(1) + ' m/s', 'hit');
       }
@@ -7872,7 +8263,7 @@ class Dummy {
     // it's going, the way a person works it free, instead of being pulled the short way: through the body
     // (not crawling: the arm reaching back in its stroke was caught, and the two hand targets wound the arm right round)
     if (this.alive && (this.state === 'fall' || this.state === 'down' || this.state === 'getup' || (this.state === 'stand' && this.stateT < 1.2))) {
-      const ab = this.parts[J.abdomen].body, st = this.armOut || (this.armOut = { L: 0, R: 0 });
+      const ab = this.parts[J.abdomen].body, st = this.armBack || (this.armBack = { L: 0, R: 0 });   // (not armOut: that says which arm is broken or cut)
       for (const [key, side] of [['L', 1], ['R', -1]]) {
         const fa = this.parts[J['farm' + key]].body, lp = ab.quaternion.conjugate().vmult(fa.position.vsub(ab.position));
         // (really behind the back, within the trunk's width: a relaxed arm hangs with the forearm a little behind the belly's
@@ -7885,7 +8276,7 @@ class Dummy {
           this.ikLocal[key] = { p: new THREE.Vector3(side * 0.46, SEGS[J.pelvis].c.y + 0.1, -0.02), w: smooth(st[key]), pole: new THREE.Vector3(side, -0.2, -0.7) };
         }
       }
-    } else if (this.armOut) this.armOut.L = this.armOut.R = 0;
+    } else if (this.armBack) this.armBack.L = this.armBack.R = 0;
   }
   buildGroundPose(dt) {
     const st = this.state, held = grab && grab.dummy === this, t = simTime, ph = this.trem;
@@ -8348,7 +8739,7 @@ class Dummy {
     this.organs = new Set(); this.heartHit = false; this.airway = false; this.armOut = {}; this.bruises = []; this.painQ = []; this.realize = null; this.fence = null; this.jerk = null; this.bloodLost = 0; this.shockK = 0; this.condK = 1;
     this.hr0 ??= 60 + Math.random() * 20;
     this.v = { hr: this.hr0, sys: 118, dia: 76, rr: 14, spo2: 98, o2: 1, drift: 0, loc: 'Alert', gcs: 15, cls: 1 };
-    if (this.anatMesh) for (const id in this.anatMesh) this.anatMesh[id].material = anatMat(this.anatMesh[id].userData.st);
+    this.broken = new Map(); this.dropAnat();
   }
   // knocked silly by a blast: unsteady and slow to take things in for a while, then itself again
   blastDaze(sec) {
@@ -8386,7 +8777,8 @@ class Dummy {
     let brain = 0;
     for (const st of hits) {
       this.organs.add(st.id); fx.names.push(st.name);
-      if (this.anatMesh && this.anatMesh[st.id]) this.anatMesh[st.id].material = XR.dmg;
+      this.markAnat(st.id);
+      if (st.kind === 'bone') { this.boneFx(st, fx); continue; }
       const k = st.side > 0 ? 'L' : 'R';
       switch (st.fx) {
         case 'brainstem': fx.kill = 'shot through the brainstem — dead before it hit the ground'; fx.instant = true; break;
@@ -8397,7 +8789,6 @@ class Dummy {
         case 'face': fx.pain += 0.6; fx.bleed += 1.2; fx.dmg += 3; break;
         case 'cordC': this.dis.quad = true; for (const kk of ['L', 'R']) this.limb(kk, ['uarm', 'farm', 'thigh', 'shin', 'foot'], 0.02); fx.drop = true; fx.dmg += 7; this.setFatal(R(25, 45), 'stopped breathing — spinal cord cut at the neck'); fx.note = 'paralysed from the neck down'; break;
         case 'cordT': case 'cordL': this.dis.para = true; for (const kk of ['L', 'R']) this.limb(kk, ['thigh', 'shin', 'foot'], 0.02); fx.drop = true; fx.dmg += 4; fx.note = 'legs paralysed'; break;
-        case 'vert': fx.pain += 0.4; fx.dmg += 2; break;
         case 'airway': this.airway = true; fx.bleed += 0.8; this.lungs++; fx.dmg += 3; this.setFatal(R(45, 75), 'choked on its own blood'); fx.note = 'coughing blood'; break;
         case 'artery': fx.bleed += st.bleed; fx.vessel = (fx.vessel || 0) + st.bleed; fx.artery = true; fx.dmg += 2; if (st.fatal) this.setFatal(R(...st.fatal), 'bled out — ' + st.name); fx.note = fx.note || 'arterial bleeding'; break;
         case 'vein': fx.bleed += st.bleed; fx.vessel = (fx.vessel || 0) + st.bleed; fx.dmg += 1; break;
@@ -8411,12 +8802,10 @@ class Dummy {
         case 'pancreas': fx.pain += 0.7; fx.bleed += 0.4; fx.dbl = true; fx.dmg += 2; break;
         case 'gut': case 'bowel': fx.pain += 0.45; fx.bleed += 0.35; fx.dbl = true; fx.dmg += 2; break;
         case 'bladder': fx.pain += 0.3; fx.dmg += 1; break;
-        case 'pelvisBone': fx.pain += 0.6; this.dis.pelvis = true; fx.drop = true; fx.dmg += 3; fx.note = 'pelvis broken'; break;
-        case 'legBone': fx.pain += 0.6; this.dis['leg' + k] = true; this.limb(k, ['shin', 'foot'], 0.3); fx.drop = true; fx.dmg += 3; fx.note = (st.side > 0 ? 'left' : 'right') + ' leg broken'; break;
         case 'legNerve': this.dis['leg' + k] = true; this.limb(k, ['shin', 'foot'], 0.15); fx.drop = true; fx.note = (st.side > 0 ? 'left' : 'right') + ' leg gives out'; break;
         case 'footNerve': this.legHurt = st.side; this.limb(k, ['foot'], 0.1); break;
-        case 'armBone': case 'armNerve': this.armOut[k] = st.fx === 'armBone' ? 'broken' : 'nerve cut'; fx.pain += st.kind === 'bone' ? 0.5 : 0.2; this.limb(k, ['uarm', 'farm'], 0.03); fx.note = fx.note || (st.side > 0 ? 'left' : 'right') + ' arm useless'; break;
-        case 'handBone': case 'handNerve': this.limb(k, ['farm'], 0.05); break;
+        case 'armNerve': this.armOut[k] = 'nerve cut'; fx.pain += 0.2; this.limb(k, ['uarm', 'farm'], 0.03); fx.note = fx.note || (st.side > 0 ? 'left' : 'right') + ' arm useless'; break;
+        case 'handNerve': this.limb(k, ['farm'], 0.05); break;
       }
     }
     // through much of the brain: gone at once; two regions: knocked unconscious and dying; one: it lives, changed
@@ -8481,16 +8870,183 @@ class Dummy {
   }
   // the X-ray view of its insides
   buildAnat() {
-    buildAnatomy();
+    buildXD();
     this.anat = SEGS.map(() => { const g = new THREE.Group(); g.visible = xray; scene.add(g); return g; });
     this.anatMesh = {};
-    for (const st of ANAT) {
-      const m = new THREE.Mesh(anatGeo(st), this.organs.has(st.id) ? XR.dmg : anatMat(st));
-      m.userData.st = st; m.renderOrder = 3;
-      if (st.c) { m.position.copy(st.c); m.scale.copy(st.r); }
-      this.anat[st.si].add(m); this.anatMesh[st.id] = m;
+    for (const e of XD) {
+      const m = new THREE.Mesh(e.geo, XR[e.mat] || e.mat);
+      m.userData.e = e; m.renderOrder = e.mat === 'boneT' ? 4 : 3;
+      this.anat[e.si].add(m); for (const id of e.ids) this.anatMesh[id] = m;
     }
+    for (const id of this.organs) this.markAnat(id);
+    for (const id of this.broken.keys()) this.showBreak(id);
     this.syncAnat();
+  }
+  dropAnat() {
+    if (!this.anat) return;
+    for (const g of this.anat) { scene.remove(g); g.traverse(m => { if (m.isMesh && m.userData.e && m.geometry !== m.userData.e.geo) m.geometry.dispose(); }); }
+    this.anat = null; this.anatMesh = null;
+  }
+  // a structure the bullet went through glows red in the X-ray (just its own patch, on a brain or skull)
+  markAnat(id) {
+    const m = this.anatMesh && this.anatMesh[id]; if (!m) return;
+    const e = m.userData.e;
+    if (e.brk && this.broken.has(id)) return this.showBreak(id);
+    if (e.vid) {
+      if (m.geometry === e.geo) m.geometry = e.geo.clone();
+      // (a broken skull: just round the bullet's track, so you can see where it went in and out)
+      const k = e.ids.indexOf(id), c = m.geometry.attributes.color, st = ANAT.find(s => s.id === id), ln = this.broken.get(id)?.line, p = m.geometry.attributes.position, v = new THREE.Vector3();
+      if (st && st.kind === 'bone' && !ln) return;
+      for (let i = 0; i < e.vid.length; i++) if (e.vid[i] === k && (!ln || ptSeg(v.fromBufferAttribute(p, i), ln[0], ln[1]) < 0.028)) c.setXYZ(i, 1, 0.1, 0.07);
+      c.needsUpdate = true; return;
+    }
+    m.material = XR.dmg;
+  }
+  showBreak(id) {
+    const m = this.anatMesh && this.anatMesh[id]; if (!m) return;
+    const e = m.userData.e;
+    if (!e.brk) return this.markAnat(id);
+    if (m.geometry !== e.geo) m.geometry.dispose();
+    m.geometry = e.make(this.broken.get(id)); m.material = XR[e.mat];
+  }
+  // A bone breaks where it was hit (or somewhere along it, from a blow): remembered, shown split in the X-ray
+  fracture(st, how, pt, line) {
+    if (this.broken.has(st.id)) return false;
+    let f = 0.3 + Math.random() * 0.4;
+    const b = this.parts[st.si].body; _aq.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w).invert();
+    const toL = p => p.clone().sub(fromC(b.position)).applyQuaternion(_aq);
+    if (line) line = line.map(toL);
+    if (pt && st.pts) {
+      const L = toL(pt), lens = [];
+      let tot = 0, acc = 0, best = 1e9;
+      for (let i = 0; i + 1 < st.pts.length; i++) { lens.push(st.pts[i].distanceTo(st.pts[i + 1])); tot += lens[i]; }
+      for (let i = 0; i + 1 < st.pts.length; i++) {
+        const A = st.pts[i], d = _a1.subVectors(st.pts[i + 1], A), s = clamp(_a2.subVectors(L, A).dot(d) / d.lengthSq(), 0, 1), dist = _a3.copy(A).addScaledVector(d, s).distanceTo(L);
+        if (dist < best) { best = dist; f = (acc + s * lens[i]) / tot; }
+        acc += lens[i];
+      }
+      f = clamp(f, 0.12, 0.88);
+    }
+    const ax = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5];
+    this.broken.set(st.id, { line, f, how, ang: (how === 'shot' ? 0.1 : 0.2) + Math.random() * 0.3, ax, seed: 1 + (Math.random() * 1e6 | 0), name: st.name, t: simTime });
+    this.showBreak(st.id);
+    return true;
+  }
+  // what a broken bone does to it, however it broke
+  boneFx(st, fx) {
+    const k = st.side > 0 ? 'L' : 'R', sd = st.side > 0 ? 'left' : 'right';
+    switch (st.fx) {
+      case 'vert': fx.pain += 0.4; fx.dmg += 2; break;
+      case 'pelvisBone': fx.pain += 0.6; this.dis.pelvis = true; fx.drop = true; fx.dmg += 3; fx.note = 'pelvis broken'; break;
+      case 'legBone': fx.pain += 0.6; this.dis['leg' + k] = true; this.limb(k, ['shin', 'foot'], 0.3); fx.drop = true; fx.dmg += 3; fx.note = sd + ' leg broken'; break;
+      case 'fibula': fx.pain += 0.3; this.legHurt = st.side; this.limb(k, ['foot'], 0.4); fx.note = fx.note || sd + ' fibula broken — limping'; break;
+      case 'armBone': this.armOut[k] = 'broken'; fx.pain += 0.5; this.limb(k, ['uarm', 'farm'], 0.03); fx.note = fx.note || sd + ' arm useless'; break;
+      case 'handBone': fx.pain += 0.35; this.limb(k, ['farm'], 0.05); fx.note = fx.note || sd + ' forearm broken'; break;
+      case 'clav': fx.pain += 0.45; this.limb(k, ['uarm'], 0.25); fx.note = fx.note || sd + ' collarbone broken'; break;
+      case 'scap': fx.pain += 0.3; this.limb(k, ['uarm'], 0.5); break;
+      case 'rib': fx.pain += 0.3; fx.dmg += 1; fx.note = fx.note || 'ribs broken — every breath hurts'; break;
+      case 'skull': fx.pain += 0.5; fx.dmg += 2; fx.note = fx.note || 'skull fractured'; break;
+    }
+  }
+  // a hard blow (a fall, a car, a blast) can snap the bone under it: the harder, the likelier (none below ~7.5 m/s)
+  bluntBreak(n, v, how) {
+    if (Math.random() >= clamp((v - 7.5) / 7, 0, 0.8)) return;
+    buildAnatomy();
+    const sd = /L$/.test(n) ? 'L' : /R$/.test(n) ? 'R' : Math.random() < 0.5 ? 'L' : 'R', r = a => a[Math.random() * a.length | 0];
+    const pick = { head: ['skull'], chest: ['rib' + (2 + (Math.random() * 7 | 0)) + sd, 'clavicle' + sd], abdomen: ['rib' + (9 + (Math.random() * 4 | 0)) + sd], pelvis: ['pelvisBone' + sd],
+      uarm: ['humerus' + sd], farm: ['forearm' + sd], thigh: ['femur' + sd], shin: ['tibia' + sd, 'fibula' + sd], foot: ['fibula' + sd] }[n.replace(/[LR]$/, '')];
+    const st = pick && ANAT.find(s => s.id === r(pick));
+    if (!st || !this.fracture(st, how)) return;
+    if (!this.alive) return;
+    const fx = { pain: 0, dmg: 0, note: '', drop: false }; this.boneFx(st, fx);
+    this.hp -= fx.dmg; this.painQ.push({ at: simTime + 0.05, amt: fx.pain, dur: 1.2, got: 0 });
+    logEvent(this.name, st.name + ' broken' + ({ fall: ' in the fall', car: ' by the car', bike: ' by the motorcycle', blast: ' by the blast' }[how] || ''), 'hit');
+    if (fx.drop && this.state === 'stand') this.knockDown();
+  }
+  // ---- seeing into a wound ----
+  // The skin is cut away round each hole (a shader on this dummy's own copy of its materials), the underside of the skin
+  // shows as fat and muscle at the rim, and the track the bullet tore is a tube of whatever it went through: open at
+  // both ends if it went through (you can see daylight), closed with the bullet sitting at the bottom if it didn't.
+  holeSkin() {
+    if (!this.holeU) this.holeU = { uH: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, uHn: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, uHc: { value: 0 }, uXr: { value: 0 } };
+    for (const m of this.meshes) {
+      if (m.material.userData.holes) continue;
+      const base = m.material, mat = base.clone(), U = this.holeU;
+      mat.userData = { holes: true };
+      mat.onBeforeCompile = (sh, r) => { base.onBeforeCompile(sh, r); holeInject(sh, U); };
+      mat.customProgramCacheKey = () => 'holes:' + base.customProgramCacheKey();
+      m.material = mat; m.onBeforeRender = () => this.holeUniforms();
+    }
+    if (!this.trackMat) { const U = this.holeU; this.trackMat = TRACK_MAT.clone(); this.trackMat.onBeforeCompile = sh => trackInject(sh, U); this.trackMat.customProgramCacheKey = () => 'track'; }
+  }
+  holeUniforms() {
+    if (this.holeF === renderer.info.render.frame) return; this.holeF = renderer.info.render.frame;
+    const U = this.holeU, H = this.holes, n = Math.min(16, H.length);
+    for (let i = 0; i < n; i++) {
+      const h = H[H.length - n + i], e = h.matrixWorld.elements, nl = Math.hypot(e[8], e[9], e[10]) || 1;
+      U.uH.value[i].set(e[12], e[13], e[14], h.userData.hr); U.uHn.value[i].set(e[8] / nl, e[9] / nl, e[10] / nl, (h.userData.ex ? 1 : 0) + h.userData.seed);
+    }
+    U.uHc.value = n; U.uXr.value = xray ? 1 : 0;
+  }
+  addChannel(part, pt, dir, L, through, W, n0, p1, n1) {
+    const nd = dir.clone().normalize(), path = traceAnatomy(this, pt, nd, L);
+    path.forEach((st, i) => { if (st.kind === 'bone') this.fracture(st, 'shot', pt.clone().addScaledVector(nd, path.ts[i] * L + 0.01), [pt, pt.clone().addScaledVector(nd, L)]); });
+    // what the track runs through, sampled along it: a ring of fat under the skin, then muscle, then the organs it hit
+    const N = 32, tis = [], b0 = {}, loc = st => { if (!b0[st.si]) { const b = this.parts[st.si].body; b0[st.si] = [fromC(b.position), new THREE.Quaternion(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w).invert()]; } return b0[st.si]; };
+    for (let i = 0; i <= N; i++) {
+      const s = i / N, p = pt.clone().addScaledVector(nd, s * L), depth = Math.min(s * L, through ? (1 - s) * L : 9);
+      let col = depth < 0.006 ? '#e6cf8f' : '#7a1c1a';
+      for (const st of path) {
+        const [bp, bq] = loc(st), q = p.clone().sub(bp).applyQuaternion(bq);
+        const e2 = st.c ? ((q.x - st.c.x) / st.r.x) ** 2 + ((q.y - st.c.y) / st.r.y) ** 2 + ((q.z - st.c.z) / st.r.z) ** 2 : 0;
+        const inside = st.c ? e2 < 1 && (st.fx !== 'skull' || e2 > 0.8)   // (the skull is a shell round the brain)
+          : st.pts.some((a, k) => k + 1 < st.pts.length && ptSeg(q, a, st.pts[k + 1]) < st.r + 0.004);
+        if (inside) { col = TRACK_COL[st.kind === 'organ' || st.kind === 'brain' ? st.fx : st.kind] || TRACK_COL[st.kind] || col; if (st.kind === 'bone') break; }
+      }
+      tis.push(xcol(col));
+    }
+    const rIn = W.pellet ? 0.0033 : 0.004, rMid = W.pellet ? 0.004 : W.key === 'rifle' ? 0.012 : 0.0065, rOut = W.pellet ? 0.005 : W.key === 'rifle' ? 0.013 : 0.0075, rEnd = W.pellet ? 0.0052 : W.key === 'rifle' ? 0.0065 : 0.0095;
+    const R = _rng(1 + (Math.random() * 1e6 | 0)), pr = (PART_R[part.seg.n] || 0.15) * 0.3, h0 = Math.min(pr, holeR(W) * 1.25), h1 = Math.min(pr, holeR(W, true) * 1.2), e0 = 0.012 / L;
+    // which body part each stretch of the track is in, and how far its skin is (so a wide track keeps inside a thin limb):
+    // a shot that runs on from an arm into the chest is two pieces, each carried by its own part as the body moves
+    const NO = L < 0.08 ? 4 : 8, own = [], lim = [], pi0 = this.parts.indexOf(part);
+    for (let i = 0; i <= NO; i++) {
+      const k = skinOwner(this, pt.clone().addScaledVector(nd, i / NO * L));
+      own.push(k < 0 || !i ? pi0 : k); lim.push(k < 0 ? 0.06 : Math.min(0.06, skinOwner.dist));
+    }
+    const limAt = t => { const x = clamp(t, 0, 1) * NO, i = Math.min(NO - 1, Math.floor(x)); return lim[i] + (lim[i + 1] - lim[i]) * (x - i); };
+    const body = t => t < 0.25 ? rIn + (rMid - rIn) * smooth(t / 0.25) : through ? rMid + (rOut - rMid) * smooth((t - 0.6) / 0.4) : rMid + (rEnd - rMid) * smooth((t - 0.7) / 0.3);
+    const rf = t => Math.max(t < e0 ? h0 : 0, through && t > 1 - e0 ? h1 : 0, Math.min(0.7 * limAt(t), body(t) * (0.85 + 0.3 * R())));
+    const cf = t => { const i = Math.round(t * N); _xc.copy(tis[clamp(i, 0, N)]).multiplyScalar(0.55 + 0.35 * R()); return _xc; };
+    const a = pt.clone().addScaledVector(nd, 0.001), b = pt.clone().addScaledVector(nd, L + (through ? 0.004 : 0));
+    const pieces = []; let s0 = 0;
+    for (let i = 1; i <= NO; i++) if (i === NO || own[i] !== own[s0]) { pieces.push([s0 / NO, i / NO, own[s0]]); s0 = i; }
+    const m0 = Math.max(6, Math.round(L / 0.004)), out = [];
+    pieces.forEach(([t0, t1, k], pi) => {
+      const first = pi === 0, last = pi === pieces.length - 1, mm = Math.max(2, Math.round(m0 * (t1 - t0)));
+      const g = tubeG([a, b], rf, cf, { n: 12, m: mm, t0, t1, cap0: null, cap1: last && !through ? 'round' : null });
+      // the mouth of the track lies along the skin, however slanting the shot (the end ring slid along the track onto the skin's plane)
+      const fit = (ring, P, N) => { const pa = g.attributes.position, v = new THREE.Vector3(), dn = nd.dot(N); if (Math.abs(dn) < 0.45) return;
+        for (let j = 0; j < 12; j++) { const i = ring * 12 + j; v.fromBufferAttribute(pa, i); v.addScaledVector(nd, clamp(-v.clone().sub(P).dot(N) / dn, -0.01, 0.01)); pa.setXYZ(i, v.x, v.y, v.z); } };
+      if (first && n0) fit(0, pt.clone().addScaledVector(n0, -0.0008), n0);
+      if (last && through && p1 && n1) fit(mm, p1.clone().addScaledVector(n1, -0.0008), n1);
+      g.computeVertexNormals();
+      // into the frame of the bone the skin hangs on, the same way the holes are pinned
+      const q = this.parts[k], bd = q.body;
+      _m2.compose(_pv.set(bd.position.x, bd.position.y, bd.position.z), _qv.set(bd.quaternion.x, bd.quaternion.y, bd.quaternion.z, bd.quaternion.w), ONE).multiply(T.O[J[q.seg.n]]).invert();
+      g.applyMatrix4(_m2);
+      const m = new THREE.Mesh(g, this.trackMat || TRACK_MAT); m.renderOrder = 1; m.onBeforeRender = () => this.holeU && this.holeUniforms();
+      if (last && !through) {
+        // the round at the bottom: a pellet stays round, a pistol bullet mushrooms, a rifle bullet sits bent and torn
+        const bu = W.pellet ? BULLET.pellet : W.key === 'rifle' ? BULLET.rifle : BULLET.pistol, bm = new THREE.Mesh(bu, bu === BULLET.pellet ? LEAD_MAT : COPPER_MAT);
+        bm.position.copy(b).addScaledVector(nd, -(W.pellet ? 0.0045 : W.key === 'rifle' ? 0.012 : 0.0065)).applyMatrix4(_m2);
+        bm.quaternion.setFromUnitVectors(_pv.set(0, 1, 0), nd.clone().transformDirection(_m2)); bm.rotateY(Math.random() * 6.3); bm.rotateX((Math.random() - 0.5) * 0.6); bm.scale.setScalar(_m2.getMaxScaleOnAxis());   // (the bone's frame may be in other units)
+        m.add(bm);
+      }
+      q.bone.add(m); out.push(m);
+    });
+    this.chans.push(out);
+    if (this.chans.length > 16) for (const c of this.chans.shift()) { c.parent && c.parent.remove(c); c.geometry.dispose(); }
   }
   syncAnat() {
     if (!this.anat) return;
@@ -8499,7 +9055,8 @@ class Dummy {
 
   // skin follows physics: each driven bone = body transform × fixed offset
   syncMeshes(force) {
-    if (xray) this.syncAnat();
+    if (xray) { if (!this.anat) this.buildAnat(); this.syncAnat(); }
+    if (this.holes.length && this.meshes.some(m => !m.material.userData.holes)) this.holeSkin();
     if (!force && this.state === 'dead' && this.parts.every(p => p.body.sleepState === CANNON.Body.SLEEPING)) return;
     if (this.state !== 'dead') for (const [v, a] of this.copyPairs) v.quaternion.copy(a.quaternion);
     this.blendWeights(force);
@@ -8624,7 +9181,9 @@ class Dummy {
     for (const m of this.meshes) m.geometry.dispose();
     if (this.jointsOff) { this.jointsOff = false; for (const c of this.constraints) world.addConstraint(c); world.addConstraint(this.limits); }
     if (this.cop) disposeCopKit(this);
-    if (this.anat) for (const g of this.anat) scene.remove(g);
+    this.dropAnat();
+    if (this.trackMat) this.trackMat.dispose();
+    for (const m of this.meshes) if (m.material.userData.holes) m.material.dispose();
     for (const c of this.constraints) world.removeConstraint(c);
     world.removeConstraint(this.limits);
     for (const p of this.parts) world.removeBody(p.body);
@@ -9174,7 +9733,7 @@ function explode(p) {
     if (k > 0.25) bloodBurst(d, p);
     if (d.alive) { d.fear = 1; d.setMood('flee'); }
     if (d.alive) {
-      d.hp -= 170 * Math.pow(k, 1.6); d.bruise('grenade blast', 170 * Math.pow(k, 1.6));
+      d.hp -= 170 * Math.pow(k, 1.6); d.bruise('grenade blast', 170 * Math.pow(k, 1.6)); d.bluntBreak(SEGS[Math.random() * NJ | 0].n, 20 * k, 'blast');
       if (d.hp <= 0) d.die('grenade at ' + near.toFixed(1) + ' m', null, null, 'head');
       else {
         logEvent(d.name, 'grenade at ' + near.toFixed(1) + ' m', 'hit');
@@ -12466,7 +13025,7 @@ class Motorbike {
       const s = Math.sign(this.speed) || 1, dx = f.x * s, dz = f.z * s;
       const kmh = Math.round(sp * 3.6);
       d.scare(1, this.pos, true);
-      d.hp -= Math.max(0, sp - 2) * 5.5; d.bruise('hit by the motorcycle at ' + kmh + ' km/h', Math.max(0, sp - 2) * 5.5);
+      d.hp -= Math.max(0, sp - 2) * 5.5; d.bruise('hit by the motorcycle at ' + kmh + ' km/h', Math.max(0, sp - 2) * 5.5); d.bluntBreak(Math.random() < 0.5 ? 'shinL' : 'shinR', sp, 'bike');
       d.fall(dx, dz, sp * 0.55, 1 + sp * 0.1);
       for (const p of d.parts) {
         const leg = p.seg.zone === 'leg';
@@ -12609,6 +13168,7 @@ let crossT = 0;
 // (a rifle round through a chest, a pistol round through a limb and often the body, buckshot rarely all the way); what it
 // gets through it leaves by an exit wound and carries on to whatever is behind.
 const PEN = { rifle: 0.9, pistol: 0.5, shotgun: 0.16 };
+const holeR = (W, exit) => exit ? (W.pellet ? 0.006 : W.key === 'rifle' ? 0.016 : 0.009) : (W.pellet ? 0.0042 : W.key === 'rifle' ? 0.005 : 0.0055);
 let SKIN = {}, SKIN_STAMP = 1;                              // (the hit skin of each kind of body: '' is the mannequin)
 const _sv = new THREE.Vector3(), _sA = new THREE.Vector3(), _sB = new THREE.Vector3(), _sM = new THREE.Matrix4();
 function skinSetup(d) {
@@ -12692,6 +13252,19 @@ function skinSegments(d, from, dir, maxT, out) {
   }
   if (inn) out.push({ d, t0: inn.t, n0: inn.n, p0: inn.part, t1: last && last.t > inn.t ? last.t : null, n1: last ? last.n : null, p1: last ? last.part : inn.part });
 }
+// the body part whose skin is nearest a point inside the body, and how near (from the skin this shot has already posed)
+function skinOwner(d, p) {
+  const S = skinSetup(d); let best = -1, bd = 1e9;
+  d.meshes.forEach((m, mi) => {
+    const C = d._sk && d._sk[mi]; if (!C) return;
+    for (const g of S[mi].groups) {
+      if (C.st[g.verts[0]] !== SKIN_STAMP) continue;                            // (not near this shot)
+      for (const v of g.verts) { const i = v * 3, dx = C.pos[i] - p.x, dy = C.pos[i + 1] - p.y, dz = C.pos[i + 2] - p.z, dd = dx * dx + dy * dy + dz * dz; if (dd < bd) { bd = dd; best = g.part; } }
+    }
+  });
+  skinOwner.dist = Math.sqrt(bd);
+  return best;
+}
 // one bullet (or pellet): returns where it ended up
 let _glassHits = null;
 function shootBullet(from, dir, W, opt = {}) {
@@ -12727,12 +13300,13 @@ function shootBullet0(from, dir, W, opt = {}) {
     const d = g.d, part = d.parts[g.p0], pt = from.clone().addScaledVector(dir, g.t0), nrm = g.n0.clone();
     const len = g.t1 !== null ? g.t1 - g.t0 : Infinity, through = len <= budget;
     const exitPt = through ? from.clone().addScaledVector(dir, g.t1) : null, exitN = through ? g.n1.clone() : null;
-    d.addHole(part, pt, nrm);
-    if (through) d.addHole(d.parts[g.p1], exitPt, exitN, true);
+    d.addHole(part, pt, nrm, false, holeR(W));
+    if (through) d.addHole(d.parts[g.p1], exitPt, exitN, true, holeR(W, true));
     bloodHit(part, pt, dir, nrm, W, exitPt, exitN);
     const nw = d.wounds.length;
     d.hitBy(part, pt, dir, nrm, W, through ? len : budget);
     if (through && d.wounds.length > nw) woundSoak(d, d.wounds[d.wounds.length - 1], exitPt, d.parts[g.p1], true);
+    d.addChannel(part, pt, dir, through ? len : Math.min(budget, len, (PART_R[part.seg.n] || 0.15) * 1.6), through, W, nrm, exitPt, exitN);
     if (!opt.npc) { crossEl.classList.add('hit'); crossT = 0.12; }
     if (!through) return pt;                                                    // it stops in there
     budget -= len + 0.04;
@@ -14209,6 +14783,7 @@ function carHitPeople(c) {
     const sg = Math.sign(c.speed) || 1, fx = s * sg, fz = co * sg, kmh = Math.round(sp * 3.6);
     d.scare(1, c.pos, true);
     d.hp -= Math.max(0, sp - 2) * 6.5; d.bruise('hit by a car at ' + kmh + ' km/h', Math.max(0, sp - 2) * 6.5);
+    d.bluntBreak(Math.random() < 0.5 ? 'shinL' : 'shinR', sp * 1.1, 'car'); d.bluntBreak(['thighL', 'thighR', 'pelvis', 'chest', 'head'][Math.random() * 5 | 0], sp * 0.8, 'car');
     d.fall(fx, fz, sp * 0.6, 1 + sp * 0.1);
     for (const p of d.parts) {
       const leg = p.seg.zone === 'leg';
@@ -14624,7 +15199,7 @@ function cardEffects(d) {
   for (const k of ['L', 'R']) if (D['leg' + k]) o.push(['bad', sideName(k === 'L' ? 1 : -1) + ' leg gave out — can\'t stand on it']);
   if (d.legHurt && !D.legL && !D.legR) o.push(['warn', 'Limping on its ' + sideName(d.legHurt).toLowerCase() + ' leg']);
   for (const k of ['L', 'R']) if (d.armOut[k] && !D.quad) o.push(['warn', sideName(k === 'L' ? 1 : -1) + ' arm ' + d.armOut[k] + ' — can\'t use it']);
-  const bones = [...new Set(d.wounds.flatMap(w => w.bones || []))].filter(b => !/arm bone/.test(b));
+  const bones = [...new Set([...d.broken.values()].map(b => b.name))].filter(b => !/arm bone/.test(b));
   if (bones.length) o.push(['warn', 'Broken: ' + bones.join(', ')]);
   const inner = d.wounds.filter(w => w.bleed > 0.03 && w.inner > 0.3 && (w.zone === 'torso' || w.zone === 'pelvis'));
   if (inner.length) o.push(['warn', 'Bleeding inside — ' + [...new Set(inner.flatMap(w => (w.hit || []).slice(0, 1)))].join(', ')]);
