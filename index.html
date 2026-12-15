@@ -522,9 +522,12 @@ const NJ = SEGS.length;
 const J = Object.fromEntries(SEGS.map((s, i) => [s.n, i]));
 SEGS.forEach(s => { s.pi = s.parent ? J[s.parent] : -1; });
 const LABEL = { pelvis: 'pelvis', abdomen: 'stomach', chest: 'chest', head: 'head', uarmL: 'left arm', farmL: 'left arm', uarmR: 'right arm', farmR: 'right arm', thighL: 'left leg', shinL: 'left leg', footL: 'left foot', thighR: 'right leg', shinR: 'right leg', footR: 'right foot' };
-const IMPULSE = { pelvis: 18, torso: 20, head: 8.5, arm: 9, leg: 11 };     // a bullet jolts a body; it doesn't throw it (the muscles giving way do that)
+// A bullet carries ~3–6 N·s (9 mm ≈ 5, 5.56 ≈ 3.6): about 0.05 m/s for a whole body, so it can't knock anyone down
+// (Karger & Kneubuehl 1996). These are ~2× that, so the struck limb visibly jolts; what makes people fold, flinch and
+// fall is their own nervous system (below), not the hit.
+const IMPULSE = { pelvis: 7, torso: 7, head: 3.5, arm: 3.5, leg: 4.5 };
 // how hard a hit shoves the whole body (m/s), which the dummy then has to catch with its feet
-const PUSH = { pelvis: 0.5, torso: 0.55, head: 0.3, arm: 0.15, leg: 0.25 };        // (the hit itself rarely puts anyone down: legs and nerve do)
+const PUSH = { pelvis: 0.12, torso: 0.12, head: 0.06, arm: 0.04, leg: 0.06 };      // (never enough to topple: legs, nerves and fear do that)
 let UPPER_L = 0.28, LOWER_L = 0.31;
 
 const n3 = (x, y, z) => { const l = Math.hypot(x, y, z); return new CANNON.Vec3(x / l, y / l, z / l); };
@@ -6302,7 +6305,7 @@ class Dummy {
       const ch = this.parts[J.chest].body, sh = toC(seg.p.clone().sub(SEGS[J.chest].c)); ch.quaternion.vmult(sh, sh);
       ch.applyImpulse(toC(dir.clone().multiplyScalar(IMPULSE.arm * 0.9 * wpn.push * dim)), sh);
     }
-    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.45 : 1.6) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
+    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.15 : 0.5) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
     { const k = wpn.pellet ? 0.8 : 1, i0 = J[seg.n]; part.kick = Math.max(part.kick, k);
       for (const q of this.parts) if (q.seg.pi === i0 || J[q.seg.n] === seg.pi) q.kick = Math.max(q.kick, k * 0.7);
       for (const q of this.parts) q.kick = Math.max(q.kick, 0.25 * k); }
@@ -6335,7 +6338,7 @@ class Dummy {
     if (this.hp <= 0 && this.hp > -45 && (fx.names.length || zone !== 'head')) { this.hp = 6; this.setFatal(2.5 + Math.random() * 5, 'shot to the ' + label + what); }
     if (this.hp <= 0) { this.die('shot to the ' + label + what, part, point, zone); witness(this, 0.55); return; }
     // the reflex: blink, head, shoulders, arms, knees, in that order (smaller each hit in a quick run)
-    if (!this.localMode && firstPellet) this.startle = { t: -0.14, amp: this.startleAmp() };   // (the hit snaps it back first; the reflex hunch follows)
+    if (!this.localMode && firstPellet) this.startle = { t: 0, amp: this.startleAmp() };       // (the brainstem's reflex: timed in the pose)
     // adrenaline: often it doesn't know it's been hit (a punch, a sting) until it sees the blood or a limb fails
     if (!fx.drop && !fx.dbl && zone !== 'head' && !this.localMode && this.state === 'stand' && this.pain < 0.2 && !this.unaware && firstPellet && dmg < 30 && Math.random() < 0.22) {
       this.unaware = { at: simTime + 2 + Math.random() * 8, part, point: point.clone(), zone, seg, side: zone === 'arm' ? -seg.side : zone === 'leg' ? seg.side : seg.c.x >= 0 ? 1 : -1 };
@@ -6344,13 +6347,17 @@ class Dummy {
       logEvent(this.name, 'hit in the ' + label + ' — doesn\'t seem to notice yet', 'hit');
       return;
     }
-    this.pain = Math.min(1, this.pain + (dmg / 55 + fx.pain) / (this.tough || 1));
-    if (fx.dbl && !this.localMode) this.doubleOver = { t: 0, dur: 1.6 };
+    // what it feels, and when: the reflexes above run at once; anything it *does* about the wound waits for the news to arrive
+    // (first pain) plus a reaction time (~0.2 s); the burning that makes it fold over comes later still (second pain)
+    const nd = this.nerveDelay(part, point), pIn = (dmg / 55 + fx.pain) / (this.tough || 1);
+    this.painQ.push({ at: simTime + nd.fast, amt: pIn * 0.45, dur: 0.1, got: 0 }, { at: simTime + nd.slow, amt: pIn * 0.55, dur: 1.4, got: 0 });
+    const aw = nd.fast + 0.18 + Math.random() * 0.12;
+    if (fx.dbl && !this.localMode) this.doubleOver = { t: -nd.slow, dur: 1.6 };
     if (firstPellet) { this.scare(0.6, player.pos, true); witness(this, 0.3); logEvent(this.name, 'shot in the ' + label + what + (fx.note ? ' · ' + fx.note : ''), 'hit'); }
     // a paralysing or crippling wound drops it where it stands
     if (fx.drop && !this.localMode && (this.state === 'stand' || this.state === 'kneel')) {
-      this.startClutch(part, point, seg.c.x >= 0 ? 1 : -1, 3);
-      if (this.dis.quad || this.dis.out) { this.fall(dir.x, dir.z, 0.6, 99); this.str = 0; } else this.knockDown(this.dis.para ? 1.5 : 0.4);
+      this.startClutch(part, point, seg.c.x >= 0 ? 1 : -1, 3, aw);
+      if (this.dis.quad || this.dis.out) { this.fall(dir.x, dir.z, 0.15, 99, 0.3, { mode: 'limp' }); this.str = 0; }   // (out cold: no hands go out) else this.knockDown(this.dis.para ? 1.5 : 0.4);
       return;
     }
     const clutchDur = 1.9 + this.pain * 3;
@@ -6360,17 +6367,17 @@ class Dummy {
     // already down: it curls up tighter and keeps writhing, holding the new wound
     if (this.localMode) {
       this.downNeed = Math.max(this.downNeed, this.stateT + 3 + this.pain * 3);
-      this.startClutch(part, point, armSide, clutchDur);
+      this.startClutch(part, point, armSide, clutchDur, aw);
       return;
     }
     // shot while getting up or crawling: back down it goes
-    if (this.state === 'getup' || this.state === 'crawl') { this.startClutch(part, point, armSide, clutchDur); this.attempts++; this.knockDown(); return; }
+    if (this.state === 'getup' || this.state === 'crawl') { this.startClutch(part, point, armSide, clutchDur, aw); this.attempts++; this.knockDown(); return; }
     // can it keep its feet?
     const running = this.moveSpeed > 2.2;
     const pl = Math.hypot(this.push.x, this.push.z);
     const thresh = 1.75 - (this.legHurt ? 0.5 : 0) - this.pain * 0.4 - (running ? 0.5 : 0) - (this.state === 'kneel' ? 0.6 : 0) + (Math.random() - 0.5) * 0.3;
     if (pl > thresh || (running && (zone === 'leg' || Math.random() < 0.35))) {
-      this.startClutch(part, point, armSide, clutchDur);              // holds the wound on the way down
+      this.startClutch(part, point, armSide, clutchDur, aw);              // holds the wound on the way down
       if (!running && this.state === 'stand') { this.beginTopple(); return; }
       const fx = this.push.x + (running ? Math.sin(this.root.yaw) * this.moveSpeed * 0.7 : 0);
       const fz = this.push.z + (running ? Math.cos(this.root.yaw) * this.moveSpeed * 0.7 : 0);
@@ -6379,33 +6386,29 @@ class Dummy {
       else this.fall(fx / fl, fz / fl, Math.min(2.5, fl) * 0.6);
       return;
     }
-    // its own decision: some go down from a graze, some keep going with a mortal wound
-    if (firstPellet && this.state === 'stand' && Math.random() < this.downChance(zone, seg)) {
-      this.startClutch(part, point, armSide, clutchDur + 1);
-      if (zone === 'leg') this.legHurt = seg.side;
-      this.goDown(); logEvent(this.name, 'goes down holding its ' + label, 'hit');
-      return;
-    }
+    // its own decision: some go down from a graze, some keep going with a mortal wound. That's mostly the mind, not the
+    // wound (the bullet can't push it over; people drop because they expect to), so it happens once it knows it's hit
+    if (firstPellet && this.state === 'stand' && !this.realize) this.realize = { at: simTime + aw + Math.random() * 0.35, zone, seg, part, point: point.clone(), armSide, label };
     const localDir = this.toLocalDir(dir);
     if (zone === 'torso' || zone === 'pelvis' || zone === 'head') {
       this.flinch = { axis: new THREE.Vector3().crossVectors(U3, localDir).normalize(), amt: zone === 'head' ? 0.95 : zone === 'pelvis' ? 0.45 : 0.8, t: 0 };
       { const lx = _gv1.set(point.x - this.root.x, 0, point.z - this.root.z).applyAxisAngle(U3, -this.root.yaw).x;   // how far off the body's centre line it hit
-        if (zone !== 'head' && Math.abs(lx) > 0.04) this.spin = { rate: -Math.sign(lx) * Math.sign(localDir.z || 1) * clamp(Math.abs(lx) / 0.15, 0, 1) * 2.2, t: 0, dur: 0.22 }; }
-      this.startClutch(part, point, armSide, clutchDur);
+        if (zone !== 'head' && Math.abs(lx) > 0.04) this.spin = { rate: -Math.sign(lx) * Math.sign(localDir.z || 1) * clamp(Math.abs(lx) / 0.15, 0, 1) * 1.3, t: 0, dur: 0.22 }; }
+      this.startClutch(part, point, armSide, clutchDur, aw);
       if (seg.n === 'abdomen' || zone === 'pelvis') this.doubleOver = { t: 0, dur: 1.2 };     // gut shot: doubles over
-      if (this.state === 'stand') this.shock = { t: 0, dur: 0.8 + Math.random() * 0.7 };
+      if (this.state === 'stand') this.shock = { t: -aw, dur: 0.8 + Math.random() * 0.7 };
     } else if (zone === 'arm') {
       for (const p of this.parts) if (p.seg.zone === 'arm' && p.seg.side === seg.side) p.base = 0.12;
       this.flinch = { axis: new THREE.Vector3().crossVectors(U3, localDir).normalize(), amt: 0.3, t: 0 };
-      // the shoulder is driven back: the body twists away from the hit
-      this.spin = { rate: -seg.side * Math.sign(localDir.z || 1) * 2.6, t: 0, dur: 0.28 };
-      this.startClutch(part, point, armSide, clutchDur);
-      if (this.state === 'stand') this.shock = { t: 0, dur: 0.7 + Math.random() * 0.6 };
+      // the body twists away from the hit (a reflex: the bullet can't turn it)
+      this.spin = { rate: -seg.side * Math.sign(localDir.z || 1) * 1.5, t: 0, dur: 0.28 };
+      this.startClutch(part, point, armSide, clutchDur, aw);
+      if (this.state === 'stand') this.shock = { t: -aw, dur: 0.7 + Math.random() * 0.6 };
     } else if (zone === 'leg') {
       // the leg buckles under it: the knee folds and the hips drop that side; mostly it catches itself
       if (this.state === 'kneel') { this.knockDown(); return; }
       this.buckle(seg.side, this.canStand() ? 0.34 : 0, this.canStand() ? 1.5 : 1.8, this.canStand() ? 0.45 + Math.random() * 0.4 : 99);
-      this.startClutch(part, point, armSide, clutchDur + 0.4);
+      this.startClutch(part, point, armSide, clutchDur + 0.4, aw);
     }
     this.styleHit(zone, seg, part, point, dir);
   }
@@ -6437,7 +6440,18 @@ class Dummy {
     if (V.o2 < 0.42 && !this.dis.out) {
       this.dis.out = true; for (const kk of ['L', 'R']) this.limb(kk, ['uarm', 'farm', 'thigh', 'shin', 'foot'], 0.03);
       logEvent(this.name, 'passes out — ' + (bf > 0.25 ? this.bloodLost.toFixed(1) + ' L of blood lost' : 'not getting enough oxygen'), 'hit');
-      if (this.state === 'stand' && !this.localMode) this.goDown();
+      // fainting is loss of muscle tone, not a decision: the knees buckle and it folds where it stands, no hands out
+      if (this.state === 'fall' || this.state === 'down') this.stunT = 99;
+      else { const y = this.root.yaw; this.crawl = null; this.gu = null; this.shock = null; this.fall(Math.sin(y), Math.cos(y), 0, 99, 0.25, { mode: 'limp' }); }
+      this.str = 0; this.jerk = { until: simTime + 2 + Math.random() * 3, next: simTime + 0.4 };   // (then a few brief, irregular jerks)
+    }
+    if (this.jerk) {
+      if (simTime > this.jerk.until) this.jerk = null;
+      else if (simTime > this.jerk.next) {
+        const p = this.parts[2 + Math.floor(Math.random() * (this.parts.length - 2))], k = 3 + Math.random() * 4;
+        p.body.wakeUp(); p.body.angularVelocity.x += (Math.random() - 0.5) * k; p.body.angularVelocity.y += (Math.random() - 0.5) * k; p.body.angularVelocity.z += (Math.random() - 0.5) * k;
+        this.jerk.next = simTime + 0.12 + Math.random() * 0.5;
+      }
     }
     V.loc = this.dis.out ? 'Unconscious' : V.o2 < 0.6 ? 'Drowsy' : this.dazed || V.o2 < 0.78 || bf > 0.3 ? 'Confused' : bf > 0.15 || this.fear > 0.7 ? 'Anxious' : 'Alert';
     V.gcs = this.dis.out ? 3 : V.loc === 'Drowsy' ? 10 : V.loc === 'Confused' ? 14 : 15;
@@ -6500,7 +6514,21 @@ class Dummy {
     const off = part.seg.zone === 'arm' || part.seg.zone === 'leg' ? 0.05 : 0.07;
     return new THREE.Vector3(P.x + nx / nl * off, P.y + ny / nl * off, P.z + nz / nl * off);
   }
-  startClutch(part, point, armSide, dur) { this.clutch = { part, local: part.body.pointToLocalFrame(toC(point)), side: armSide, t: 0, dur }; }
+  startClutch(part, point, armSide, dur, delay = 0) { this.clutch = { part, local: part.body.pointToLocalFrame(toC(point)), side: armSide, t: -delay, dur }; }   // (delay: until it knows where it hurts)
+  // How long news of a wound takes to reach the brain: along its nerve to the spinal cord, then up the cord. The sharp
+  // "first pain" rides A-delta fibres (~20 m/s); the dull, burning "second pain" rides C fibres (~1 m/s) to the cord.
+  nerveDelay(part, point) {
+    const seg = part.seg, L = part.body.pointToLocalFrame(toC(point)), at = seg.c.clone().add(_gv1.set(L.x, L.y, L.z));   // (on the rest body)
+    const S = seg.side > 0 ? 'L' : 'R', neck = SEGS[J.chest].c.y + SEGS[J.chest].size[1];
+    const root = seg.zone === 'arm' ? SEGS[J['uarm' + S]].p : seg.zone === 'leg' ? SEGS[J['thigh' + S]].p : null;
+    const nerve = seg.zone === 'head' ? 0.08 : root ? at.distanceTo(root) + 0.1 : 0.12, cord = seg.zone === 'head' ? 0 : Math.max(0, neck - (root ? root.y : at.y)) + 0.1;
+    return { fast: (nerve + cord) / 20, slow: nerve / 1 + cord / 20 };
+  }
+  // pain arriving on those clocks, turned down by adrenaline (stress-induced analgesia: the frightened feel less, for now)
+  painTick() {
+    for (const q of this.painQ) { const add = q.amt * clamp((simTime - q.at) / q.dur, 0, 1) - q.got; if (add > 0) { q.got += add; this.pain = Math.min(1, this.pain + add * (1 - 0.5 * this.fear)); } }
+    if (this.painQ.length) this.painQ = this.painQ.filter(q => q.got < q.amt - 1e-4);
+  }
   startStagger(dir, dist) { const d = dir.clone(); d.y = 0; d.normalize(); this.stagger = { dx: d.x * dist, dz: d.z * dist, t: 0, dur: 0.5 }; }
   // lost its footing (edge, crate, grab, sagging): goes over the way it's already moving
   knockDown(stun = 0) {
@@ -6595,6 +6623,7 @@ class Dummy {
   // just shot: faces you, hand up, scrambles backwards; then turns and runs (or trips over its own feet)
   shockStep(dt) {
     const s = this.shock, P = player.pos; s.t += dt;
+    if (s.t < 0) { this.moveSpeed = 0; return; }                               // (frozen in the startle until it takes in what happened)
     this.turnTo(P.x, P.z, 5, dt);
     this.moveSpeed = Math.min(1.7, this.maxSpeed()) * Math.min(1, s.t / 0.15); this.moveDir = -1;
     this.root.x -= Math.sin(this.root.yaw) * this.moveSpeed * dt; this.root.z -= Math.cos(this.root.yaw) * this.moveSpeed * dt;
@@ -6718,7 +6747,7 @@ class Dummy {
     return base + (this.legHurt ? ' · limping' : this.pain > 0.35 ? ' · in pain' : '') + (this.inj.bleed > 0.25 ? ' · bleeding' : '');
   }
   die(cause, part, point, zone) {
-    this.cause = cause; Object.assign(this.v, { hr: 0, sys: 0, dia: 0, rr: 0, o2: 0, loc: 'Dead', gcs: 3 });
+    this.cause = cause; Object.assign(this.v, { hr: 0, sys: 0, dia: 0, rr: 0, o2: 0, loc: 'Dead', gcs: 3 }); this.fence = this.jerk = this.realize = null;
     if (this.cop) copDropGun(this);
     this.alive = false; this.handsUpW = this.coverW = 0; this.ikLocal = null;
     logEvent(this.name, 'fatal: ' + cause, 'fatal');
@@ -6855,6 +6884,21 @@ class Dummy {
           if (Math.random() < this.downChance(u.zone, u.seg)) this.goDown(); else this.freezeT = 0.4 + Math.random() * 0.6;
         }
       }
+      // it takes in that it's been hit: some drop now (mostly fear and expectation; the wound itself rarely forces it)
+      if (this.realize && simTime >= this.realize.at) {
+        const r = this.realize; this.realize = null;
+        if (this.state === 'stand' && !this.localMode && Math.random() < this.downChance(r.zone, r.seg)) {
+          this.shock = null; this.startClutch(r.part, r.point, r.armSide, 2.9 + this.pain * 3);
+          if (r.zone === 'leg') this.legHurt = r.seg.side;
+          this.goDown(); logEvent(this.name, 'goes down holding its ' + r.label, 'hit');
+        }
+      }
+      this.painTick();
+      // the fencing response: a blow to the brainstem locks the arms, one thrust out, one drawn in, for a few seconds
+      if (this.fence) {
+        const f = this.fence; if (f.t === 0) for (const p of this.parts) if (p.seg.zone === 'arm') p.base = p.str = 0.85;
+        f.t += dt; if (f.t > f.dur) { this.fence = null; for (const p of this.parts) if (p.seg.zone === 'arm') p.base = 0.03; }
+      }
       this.pain = Math.max(0, this.pain - dt * 0.04);
       this.moodT += dt;
       // bleeding, slowly clotting
@@ -6947,7 +6991,7 @@ class Dummy {
         if (fb.roll > 0) this.rollAssist(fb, dt);
         // how hard the muscles work: reaching out on the way down, giving at the landing, the dying barely at all
         const conscious = this.alive && this.stunT <= 0;
-        const want = this.stunT > 0 ? 0 : fb.mode === 'limp' ? 0.1 : fb.dying ? (fb.mode === 'knees' ? 0.45 : 0.24) : air ? 0.32 : fb.mode === 'tumble' ? 0.42 : 0.6;
+        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : fb.mode === 'limp' ? 0.1 : fb.dying ? (fb.mode === 'knees' ? 0.45 : 0.24) : air ? 0.32 : fb.mode === 'tumble' ? 0.42 : 0.6;
         const landed = fb.hit ? smooth((fb.t - fb.hitT) / 0.35) : 0;
         this.str += (want * (1 - 0.45 * landed * (conscious ? 1 : 1.5)) - this.str) * Math.min(1, dt * 8);
         let maxV = 0; for (const p of this.parts) maxV = Math.max(maxV, p.body.velocity.length());
@@ -6963,7 +7007,7 @@ class Dummy {
         this.stunT -= dt; this.groundRoll(dt);
         const grabbed = grab && grab.dummy === this, held = grabbed || simTime < (this.holdDown || 0);   // (or sat down / hit the deck: it stays put a while)
         const weakK = 0.45 + 0.55 * clamp(this.hp / 70, 0, 1);
-        const want = this.stunT > 0 ? 0 : grabbed ? 0.42 : (0.1 + 0.2 * Math.min(1, this.pain + 0.2) + (this.gw && this.gw.ev ? 0.15 : 0)) * weakK;
+        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : grabbed ? 0.42 : (0.1 + 0.2 * Math.min(1, this.pain + 0.2) + (this.gw && this.gw.ev ? 0.15 : 0)) * weakK;
         this.str += (want - this.str) * Math.min(1, dt * 3);
         if (this.dis.quad || this.dis.out) { this.str = Math.min(this.str, this.dis.out ? 0.03 : 0.06); break; }       // can't move anything below the neck
         if (this.sitHold && !grabbed && simTime < (this.holdDown || 0) && this.stateT > 0.8 && this.stunT <= 0 && !this.dis.para && !this.dis.hemi) {
@@ -7935,6 +7979,12 @@ class Dummy {
       if (gs === 'rock' && st === 'down' && !held && pro < 0.5) { const w = Math.sin(t * 2.3 + ph) * (1 - pro);   // (on its back or side: face down it would grind its arms under itself)
         E.abdomen[2] += 0.22 * w * fade; E.chest[1] += 0.18 * w * fade; E.head[1] += 0.2 * w * fade; for (const s of ['L', 'R']) { A('thigh' + s, 0, -0.35 * fade); A('shin' + s, 0, 0.4 * fade); } }
     }
+    if (this.fence) {                                                                    // stiff, one arm out with the elbow locked, the other drawn up, the head turned to the straight one
+      const f = this.fence, k = smooth(f.t / 0.15), sd = f.side, ex = sd > 0 ? 'L' : 'R', fl = sd > 0 ? 'R' : 'L';
+      E['uarm' + ex] = [-1.55 * k, 0, 0.2 * sd * k]; E['farm' + ex] = [-0.08 * k];
+      E['uarm' + fl] = [-0.55 * k, 0, -0.15 * sd * k]; E['farm' + fl] = [-1.95 * k];
+      E.head = [(E.head ? E.head[0] : 0) * (1 - k), 0.7 * sd * k, 0];
+    }
     for (let i = 0; i < NJ; i++) { const e = E[SEGS[i].n] || []; this.q[i].setFromEuler(_e.set(e[0] || 0, e[1] || 0, e[2] || 0)); }
     this.off.set(0, 0, 0);
     this.ikLocal = null;
@@ -8074,7 +8124,7 @@ class Dummy {
     const upright = this.alive && (this.state === 'stand');
     const k = Math.min(1, dt * 5);
     if (this.doubleOver) { this.doubleOver.t += dt; if (this.doubleOver.t > this.doubleOver.dur) this.doubleOver = null; }
-    const dbl = this.doubleOver ? Math.sin(Math.PI * Math.min(1, this.doubleOver.t / this.doubleOver.dur)) : 0;
+    const dbl = this.doubleOver ? Math.sin(Math.PI * clamp(this.doubleOver.t / this.doubleOver.dur, 0, 1)) : 0;
     const fadeW = this.fadeK();
     const crouchT = !upright ? 0 : Math.max(0.1 + 0.3 * fadeW * fadeW, this.mood === 'cower' ? 0.85 : this.mood === 'hide' ? 0.5 : this.mood === 'surrender' && this.sty.surrender === 'low' ? 0.6 : this.mood === 'alert' ? 0.12 : 0) * (fadeW > 0 || this.mood === 'cower' || this.mood === 'hide' || this.mood === 'alert' ? 1 : 0);
     this.crouchW += (Math.max(crouchT, dbl * 0.4) - this.crouchW) * k;
@@ -8114,8 +8164,9 @@ class Dummy {
       }
     }
     // fear: a hand thrown up toward you, a flinch and duck at gunfire
-    if (this.startle) { this.startle.t += dt; if (this.startle.t > 0.55) this.startle = null; }
-    const stEnv = this.startle ? Math.sin(Math.PI * clamp(this.startle.t / 0.55, 0, 1)) * (this.startle.amp ?? 1) : 0;
+    if (this.startle) { this.startle.t += dt; if (this.startle.t > 0.65) this.startle = null; }
+    // the arms come up last of the upper body: 125–195 ms after the bang or the hit
+    const stEnv = this.startle ? (this.startle.t < 0.125 ? 0 : this.startle.t < 0.22 ? (this.startle.t - 0.125) / 0.095 : Math.max(0, 1 - (this.startle.t - 0.22) / 0.43)) * (this.startle.amp ?? 1) : 0;
     const pdG = this.playerDist();
     const guardT = !this.alive ? 0 : this.shock ? 1 : (this.state === 'crawl' && this.crawl && this.crawl.mode === 'scoot' && pdG < 9) ? 0.85
       : (this.state === 'stand' && simTime < this.fixT && pdG < 6 && this.fear > 0.6 && this.mood !== 'surrender') ? 0.7 : 0;
@@ -8199,13 +8250,15 @@ class Dummy {
     const Yax = new THREE.Vector3(0, 1, 0), Zax = new THREE.Vector3(0, 0, 1);
     if (!this.localMode) this.styleOverlay(pre, X, Yax, Zax, mv, runK, SEGS[J.head].c.y);
     if (!this.localMode) {
-    const dbl = this.doubleOver ? Math.sin(Math.PI * Math.min(1, this.doubleOver.t / this.doubleOver.dur)) : 0;
+    const dbl = this.doubleOver ? Math.sin(Math.PI * clamp(this.doubleOver.t / this.doubleOver.dur, 0, 1)) : 0;
     const fade = this.fadeK();
     hunch = Math.max(hunch, this.pain * 0.35, dbl, this.shockK * 0.5, fade > 0 ? 0.45 + 0.75 * fade : 0);   // (hunched and drawn as the blood runs low; folded over as it fades)
     if (fade > 0) { pre('head', X, 0.25 * fade); this.off.y -= 0.06 * fade; }
     const sa = this.startle ? (this.startle.amp ?? 1) : 0, sT = this.startle ? this.startle.t : 9;
     const env = (t0, t1, t2) => sT < t0 ? 0 : sT < t1 ? (sT - t0) / (t1 - t0) : Math.max(0, 1 - (sT - t1) / (t2 - t1));
-    const stH = sa * env(0.03, 0.1, 0.45), stT = sa * env(0.08, 0.2, 0.55), stK = sa * env(0.14, 0.3, 0.6);
+    // the reticular formation fires down the cord, so the reflex runs head first and legs last (Wikipedia: startle response;
+    // EMG: head 60–120 ms, neck 75–121, shoulders 100–121, arms 125–195, legs 145–395)
+    const stH = sa * env(0.06, 0.13, 0.45), stT = sa * env(0.09, 0.2, 0.55), stK = sa * env(0.15, 0.32, 0.62);
     pre('abdomen', X, 0.22 * hunch + 0.12 * runK + 0.25 * this.coverW + 0.25 * stT); pre('chest', X, 0.1 * hunch + 0.08 * runK + 0.1 * stT); pre('head', X, 0.18 * hunch + 0.45 * this.coverW + 0.35 * stH);
     this.off.y -= 0.06 * stK;                                                              // the knees dip last
     // breathing: calm and slow, faster with fear, fast and shallow as blood runs low
@@ -8281,7 +8334,7 @@ class Dummy {
   resetAnatomy() {
     this.dis = { legL: false, legR: false, pelvis: false, para: false, quad: false, out: false, hemi: 0 };
     this.fatal = null; this.lungs = 0; this.coughT = 0; this.blind = false; this.dazed = false; this.ataxia = false;
-    this.organs = new Set(); this.heartHit = false; this.airway = false; this.armOut = {}; this.bruises = []; this.bloodLost = 0; this.shockK = 0; this.condK = 1;
+    this.organs = new Set(); this.heartHit = false; this.airway = false; this.armOut = {}; this.bruises = []; this.painQ = []; this.realize = null; this.fence = null; this.jerk = null; this.bloodLost = 0; this.shockK = 0; this.condK = 1;
     this.hr0 ??= 60 + Math.random() * 20;
     this.v = { hr: this.hr0, sys: 118, dia: 76, rr: 14, spo2: 98, o2: 1, drift: 0, loc: 'Alert', gcs: 15, cls: 1 };
     if (this.anatMesh) for (const id in this.anatMesh) this.anatMesh[id].material = anatMat(this.anatMesh[id].userData.st);
@@ -8362,6 +8415,7 @@ class Dummy {
     else if (brain === 1 && !fx.kill) {
       this.dis.out = true; this.blind = this.dazed = false; for (const kk of ['L', 'R']) this.limb(kk, ['uarm', 'farm', 'thigh', 'shin', 'foot'], 0.03);
       fx.drop = true; fx.bleed += 1.4; fx.dmg += 11; this.setFatal(R(3, 8), 'never woke up — brain injury'); fx.note = 'knocked unconscious';
+      if (Math.random() < 0.66) this.fence = { t: 0, dur: R(1.5, 4.5), side: Math.random() < 0.5 ? 1 : -1 };   // (in 66% of filmed knock-outs: Hosseini & Lifshitz 2009)
     }
     return fx;
   }
@@ -14343,7 +14397,7 @@ function hud(now) {
       ? '<li class="tip">The motorcycle is at the kerb in front of you. People jump out of its way if they see it coming.</li><li class="tip">Gunfire makes people run and hide — and five seconds later a patrol car is on its way.</li>'
       : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li>'
       : MAP.id === 'warehouse' ? '<li class="tip">The office doors open with E; the stairs beside them go up to the mezzanine walkway.</li><li class="tip">Office windows are real glass: see through them, or shoot them out.</li><li class="tip">The motorcycle is by the loading dock.</li>'
-      : '<li class="tip">The motorcycle is parked behind you. Dummies on the tower take the stairs when they run.</li><li class="tip">Shots push the exact spot they hit; the shotgun can knock one off its feet.</li>';
+      : '<li class="tip">The motorcycle is parked behind you. Dummies on the tower take the stairs when they run.</li><li class="tip">A bullet can’t knock anyone down: they flinch, then decide (or their body decides) whether to fall.</li>';
     return;
   }
   logEl.innerHTML = events.slice(0, 3).map(e => `<li class="${e.kind}"><span class="tag">${e.kind === 'fatal' ? 'FATAL' : e.kind === 'mood' ? 'MOOD' : e.kind === 'ride' ? 'BIKE' : e.kind === 'police' ? 'POLICE' : 'HIT'}</span>${e.who} · ${e.text}</li>`).join('');
