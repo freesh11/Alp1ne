@@ -4736,6 +4736,7 @@ function buildOffices() {
   for (const R of WH_ROOMS) {
     const za = R.z0 + (R.z0 === WH.mezz.z0 ? 0.06 : 0.06), zb = R.z1 - 0.06, xm = (OF.back + OF.fx0) / 2, zm = (za + zb) / 2, w = OF.fx0 - OF.back, d = zb - za;
     (R.kind === 'break' ? floorsV : floorsC).push([w, 0.006, d, xm, 0.007, zm]);
+    if (R.kind !== 'break') POROUS.push({ x0: xm - w / 2, x1: xm + w / 2, z0: za, z1: zb });
     ceil.push([w, d, xm, zm]);
     for (const lz of [za + d * 0.3, za + d * 0.7]) lights.push([0.6, 0.03, 1.2, xm, H - 0.03, lz]);
     // door: frame, and the leaf on its hinge
@@ -4979,6 +4980,7 @@ function buildOffice() {
   plane(O.x0, O.x1, O.z0, O.z1, 0.002, WMT.carpet, 1);
   plane(O.x0, -12, O.z0, O.z1, 0.004, OMT.tile, 1.8);
   plane(12.06, O.x1, 7.4, O.z1, 0.004, WMT.vinyl, 1.2);
+  POROUS.push({ x0: O.x0, x1: O.x1, z0: O.z0, z1: O.z1 }, { x0: O.x0 - 1, x1: -12, z0: O.z0, z1: O.z1, out: true }, { x0: 12.06, x1: O.x1 + 1, z0: 7.4, z1: O.z1 + 1, out: true });
   // ---- the street 45 m down, and the towers round about ----
   plane(-700, 700, -700, 700, O.street, MT.asphalt, 10);
   { const facade = [], facade2 = [];
@@ -5431,8 +5433,11 @@ function clearMap() {
   for (const st of STORES) { st.rows = null; st.register = null; st.clerkAt = null; st.clerk = null; }
   STATICS.length = 0; SGRID.clear(); SIDEWALK_NODES.length = 0; CROSSINGS.length = 0; lampPoles.length = 0; treeSpots.length = 0;
 }
+// carpet: blood soaks in and wicks out through the pile instead of standing in a glossy pool
+const POROUS = [];
+function carpetAt(x, z) { let r = false; for (const q of POROUS) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) { if (q.out) return false; r = true; } return r; }
 function buildMap(id) {
-  clearMap();
+  clearMap(); POROUS.length = 0;
   if (MAP.id === 'world' && id !== 'world') tkLeave();
   MAP.id = id; MAP.group = new THREE.Group(); scene.add(MAP.group); rngS = 20261016; MAP.canal = null;
   setGrid(id); setupStores(id); MAP.chunked = id === 'world';
@@ -9247,8 +9252,21 @@ function spawnBlast(p, R) {
 // lobes as the volume grows; drips under a wounded body collect into a puddle. Bloody parts dragged over the ground or
 // slid down a wall leave smears that thin out as the blood is used up; bloody shoes print, bloody hands leave palm prints.
 // Everything starts wet and glossy bright red, then over minutes goes dark, matte and brown, drying darkest at the rim.
+// The numbers are blood's own: ~1060 kg/m³, ~3–4 mPa·s (3–4× water, thinner the faster it's sheared), surface tension
+// ~0.055 N/m. A gunshot atomises it: forward spatter out of an exit wound reaches ~47 m/s and holds most of the drops;
+// back spatter toward the gun is fewer, finer, ~24 m/s (Comiskey, Yarin & Attinger 2017). Air drag sorts them by size:
+// the mist (< ~0.3 mm) stops within tens of cm and drifts, millimetre drops carry metres, and big fast ones are torn
+// apart in flight (secondary atomisation, past an air Weber number of ~12). Out of the body it clots in minutes
+// (gelling, so a pool stops spreading), squeezes out a straw-coloured rim of serum, and dries from the edge in: a thin
+// film in minutes, a drop in about an hour, a pool in hours (here aged 6× faster, so you can watch it happen).
 const BQ = TOUCH ? 0.5 : 1;
 const BLOOD_T = { value: 0 };
+const BLOOD_CLOCK = 6;                                                     // blood ages this much faster than real time
+const CLOT0 = 180 / BLOOD_CLOCK, CLOT1 = 600 / BLOOD_CLOCK;               // clotting starts ~3 min, gelled by ~10 (Lee-White 5–15 min)
+const RHO_B = 1060, MU_B = 0.004, SIG_B = 0.055, RHO_A = 1.2, MU_A = 1.8e-5;
+// air drag on a sphere of blood d across at speed sp (per second, as a fraction of its velocity): form drag (Cd ~0.47) plus
+// Stokes' viscous drag, which wins for the finest (a 0.1 mm droplet sinks at ~0.3 m/s)
+const dragK = (d, sp) => 0.375 * 0.47 * (RHO_A / RHO_B) * 2 / d * sp + 18 * MU_A / (RHO_B * d * d);
 // ---- textures. Channels: alpha = coverage, red = how thick it lies there, green = the rim (where it dries darkest) ----
 function bloodBlur(a, w, h, r) {                              // box blur ×3 ≈ gaussian, on a float alpha map
   const t = new Float32Array(a.length);
@@ -9390,6 +9408,66 @@ function spawnDrop(p, v, size) {
   if (B.drops.length >= B.dropMax) B.drops.shift();
   B.drops.push({ p: p.clone(), v: v.clone(), s: size, t: 0 });
 }
+// ---- the finest of it: mist, droplets under ~0.5 mm, too many and too small to draw one by one ----
+const MIST = { max: Math.round(1600 * BQ), n: 0, par: 0 };
+MIST.p = new Float32Array(MIST.max * 3); MIST.v = new Float32Array(MIST.max * 3); MIST.q = new Float32Array(MIST.max * 3); MIST.d = new Float32Array(MIST.max); MIST.t = new Float32Array(MIST.max);
+{
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(MIST.p, 3).setUsage(THREE.DynamicDrawUsage)); g.setDrawRange(0, 0);
+  const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+  MIST.pts = new THREE.Points(g, new THREE.PointsMaterial({ color: '#5e0404', size: 0.006, map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.7, depthWrite: false }));
+  MIST.pts.frustumCulled = false; scene.add(MIST.pts);
+}
+function spawnMist(p, v, d) {
+  let i = MIST.n; if (i >= MIST.max) i = Math.random() * MIST.max | 0; else MIST.n++;
+  const k = i * 3; MIST.p[k] = MIST.q[k] = p.x; MIST.p[k + 1] = MIST.q[k + 1] = p.y; MIST.p[k + 2] = MIST.q[k + 2] = p.z;
+  MIST.v[k] = v.x; MIST.v[k + 1] = v.y; MIST.v[k + 2] = v.z; MIST.d[i] = d; MIST.t[i] = 0;
+}
+function killMist(i) {
+  const j = --MIST.n; if (i === j) return;
+  const a = i * 3, b = j * 3; for (let c = 0; c < 3; c++) { MIST.p[a + c] = MIST.p[b + c]; MIST.v[a + c] = MIST.v[b + c]; MIST.q[a + c] = MIST.q[b + c]; }
+  MIST.d[i] = MIST.d[j]; MIST.t[i] = MIST.t[j];
+}
+const _mA = new THREE.Vector3(), _mB = new THREE.Vector3(), _mV = new THREE.Vector3();
+function updateMist(dt) {
+  const P = MIST.p, V = MIST.v, Q = MIST.q, D = MIST.d, T = MIST.t; MIST.par ^= 1;
+  for (let i = MIST.n - 1; i >= 0; i--) {
+    const k = i * 3; T[i] += dt;
+    let vx = V[k], vy = V[k + 1] - 9.8 * dt, vz = V[k + 2];
+    const c = 1 / (1 + dragK(D[i], Math.hypot(vx, vy, vz)) * dt); vx *= c; vy *= c; vz *= c;
+    V[k] = vx; V[k + 1] = vy; V[k + 2] = vz; P[k] += vx * dt; P[k + 1] += vy * dt; P[k + 2] += vz * dt;
+    if ((i & 1) === MIST.par) {                                          // (every other frame, along the whole way since the last look: nothing slips through)
+      _mA.set(Q[k], Q[k + 1], Q[k + 2]); _mB.set(P[k], P[k + 1], P[k + 2]);
+      const h = bloodSegHit(_mA, _mB);
+      if (h) {
+        if (Math.random() < 0.22) { const q = _mA.lerp(_mB, h.t).addScaledVector(h.n, h.lift); _mV.set(vx, vy, vz); stain(q, h.n, _mV, 0.004, 0.004, BC.roundB, 0.5); }   // (the speckle; most are too fine to see one by one)
+        killMist(i); continue;
+      }
+      Q[k] = P[k]; Q[k + 1] = P[k + 1]; Q[k + 2] = P[k + 2];
+    }
+    if (T[i] > 5 || P[k + 1] < -1) killMist(i);
+  }
+  MIST.pts.geometry.attributes.position.needsUpdate = true; MIST.pts.geometry.setDrawRange(0, MIST.n);
+}
+// a spray of n droplets out of p within a cone round dir (half-angle cone), at v0..v1 m/s, diameters dMin..dMax (mostly
+// small: a few big ones and a great many fine). The finest go to the mist. gas: the muzzle blast at close range, which
+// catches the smallest and turns them round (the smaller, the more)
+const _sE1 = new THREE.Vector3(), _sE2 = new THREE.Vector3(), _sV = new THREE.Vector3();
+function spray(p, dir, n, cone, v0, v1, dMin, dMax, gas) {
+  _sE1.set(dir.y, dir.z, dir.x).cross(dir); if (_sE1.lengthSq() < 1e-6) _sE1.set(1, 0, 0).cross(dir); _sE1.normalize(); _sE2.crossVectors(dir, _sE1);
+  for (let i = 0; i < n; i++) {
+    const u = Math.random(), d = dMin + (dMax - dMin) * u * u * u;
+    const th = cone * Math.sqrt(Math.random()), ph = Math.random() * 6.283, sp = v0 + (v1 - v0) * Math.pow(Math.random(), 1.6);
+    _sV.copy(dir).multiplyScalar(Math.cos(th) * sp).addScaledVector(_sE1, Math.sin(th) * Math.cos(ph) * sp).addScaledVector(_sE2, Math.sin(th) * Math.sin(ph) * sp);
+    if (gas) _sV.addScaledVector(gas.dir, 35 * gas.k * Math.min(1, 0.0003 / d));
+    if (d < 0.0005) spawnMist(p, _sV, d); else spawnDrop(p, _sV, d);
+  }
+}
+// a stain of one of the atlas's shapes, sx along `along` by sy across, in the surface's blood layer (or a decal where it has none)
+function stain(p, n, along, sx, sy, cell, alpha = 0.94) {
+  if (flStamp(p, n, along, sx, sy, cell, alpha)) return;
+  const [cu, cv] = cellUV(cell); B.splats.add(decalMatrix(p, n, along, sx, sy), alpha, cu, cv);
+}
 // a stain where a drop (or a spray) hit: its shape from how it hit; returns the instance
 // (stamped into the surface's own blood layer where it has one, so it joins the pools and runs; a decal only where not)
 function addSplat(p, n, size, along, stretch = 1, shade = 0, cell, alpha = 0.94 - shade * 0.1) {
@@ -9439,16 +9517,30 @@ function bloodCollect(p, n, vol, b) {
   else if (n.y > -0.6) { if (big || wallWet(p, n, b)) wallFeed(p, n, b, vol * 1.6, vol < 0.5); }
   else spawnDrop(_dP.copy(p).addScaledVector(n, 0.01), _bv.set(0, -0.05, 0), Math.min(0.012, 0.01 * Math.cbrt(vol)));   // under something: it hangs, then falls
 }
-// what a drop does when it lands
+// what a drop does when it lands. Its stain follows from the drop: the spread grows with the Reynolds number (≈ Re^¼
+// across), an oblique hit stretches it so that width / length = sin(impact angle), and whether the rim breaks up into
+// spines and satellites goes by the splash number √We·Re^¼ (smooth below ~57; Mundo et al.)
 function dropLands(dr, q, n, b) {
-  const vol = Math.pow(dr.s / 0.01, 3), sp = dr.v.length(), vn = Math.abs(dr.v.dot(n)), vt = Math.sqrt(Math.max(0, sp * sp - vn * vn));
-  const stretch = 1 + Math.min(3, vt / Math.max(0.6, vn) * 0.8);
-  // a slow drip lands as a smooth round drop; harder, it splashes into lobes; really fast, it throws spines and satellites
-  const cell = stretch > 1.7 ? BC.oblique : vn < 2.2 ? BC.pool : vn < 7.5 ? BC.roundB : BC.roundA;
-  addSplat(q, n, dr.s * (cell === BC.pool ? 6.5 : 6 + Math.min(5, sp * 0.8)) * (0.85 + Math.random() * 0.3), dr.v, stretch, 0, cell);
-  const qq = q.clone();
-  if (sp > 3 && Math.random() < 0.5) addSplat(_bv.copy(qq).addScaledVector(dr.v, 0.025), n, dr.s * 1.4, dr.v, 2.2);   // a satellite thrown ahead
-  bloodCollect(qq, n, vol, b);
+  q = q.clone(); const d = dr.s, vol = Math.pow(d / 0.01, 3), sp = Math.max(0.01, dr.v.length()), vn = Math.abs(dr.v.dot(n));
+  // into standing blood: swallowed, no stain of its own; a fast one throws up a ring of droplets round it (a drip pattern)
+  if (n.y > 0.6 && vn > 1.5 && inPool(q.x, q.z, q.y, 0.8)) {
+    const m = Math.min(6, 1 + Math.round(vn * d * 350));
+    for (let i = 0; i < m && d > 0.0015; i++) { const a = Math.random() * 6.283, w = (0.25 + Math.random() * 0.35) * Math.sqrt(vn);
+      spawnDrop(_dP.copy(q).addScaledVector(n, 0.004), _bv.set(Math.cos(a) * w, (0.7 + Math.random() * 0.8) * w, Math.sin(a) * w), d * (0.15 + Math.random() * 0.15)); }
+    bloodCollect(q.clone(), n, vol, b); return;
+  }
+  const sinA = clamp(vn / sp, 0.08, 1), Re = RHO_B * sp * d / MU_B, We = RHO_B * sp * sp * d / SIG_B, K = Math.sqrt(We) * Math.pow(Re, 0.25);
+  const D = d * Math.max(1.2, 0.5 * Math.pow(Re, 0.25)), L = D / sinA;
+  const cell = L / D > 1.6 ? BC.oblique : K < 57 ? BC.pool : K < 160 ? BC.roundB : BC.roundA;
+  const fr = cell === BC.oblique ? 0.23 : cell === BC.pool ? 0.8 : cell === BC.roundB ? 0.5 : 0.36;      // (how much of each atlas picture is the stain itself)
+  stain(q, n, dr.v, cell === BC.oblique ? L / 0.45 : D / fr, D / fr, cell);
+  // a hard splash throws satellites outward and ahead
+  if (K > 160 && sp > 2 && d > 0.001) for (let i = 0, m = 2 + (Math.random() * 3 | 0); i < m; i++) {
+    const a = Math.random() * 6.283, w = sp * (0.12 + Math.random() * 0.15);
+    _bv.copy(dr.v).addScaledVector(n, -dr.v.dot(n)).multiplyScalar(0.35).add(_dP.set(Math.cos(a) * w, 0, Math.sin(a) * w).addScaledVector(n, -_dP.dot(n))).addScaledVector(n, w * 0.5);
+    spawnDrop(_dQ.copy(q).addScaledVector(n, 0.003), _bv, d * (0.12 + Math.random() * 0.12));
+  }
+  bloodCollect(q.clone(), n, vol, b);
 }
 // ---- blood as a liquid: pools on floors, runs on walls ----
 // Every surface blood reaches gets a grid of 2.5 cm cells (in 2 m tiles), each holding a depth of blood. Once it's thick
@@ -9500,8 +9592,18 @@ function flMaterial(T, U, V) {
         float thick = clamp(max(hh / 3.5, sm.g * 0.7), 0.0, 1.0), rim = clamp(length(vec2(gx, gz)) * 0.6, 0.0, 1.0);
         vec3 fresh = vec3(0.24, 0.005, 0.004) * (1.0 - 0.55 * thick), dried = vec3(0.06, 0.01, 0.006) * (1.0 - 0.3 * thick);
         diffuseColor.rgb = mix(fresh, dried, dryK) * (1.0 - 0.5 * rim * dryK);    // (dries darkest at its edge)
-        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the surface shows through)`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.3, 0.04, pool), 0.6, dryK);')
+        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the surface shows through)
+        // soaked into carpet: no standing pool, a dark maroon stain wicking out through the pile, matte
+        float soak = smoothstep(0.03, 0.35, fl.a) * (1.0 - pool);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.06, 0.004, 0.004), vec3(0.03, 0.009, 0.006), dryK), soak);
+        diffuseColor.a = max(diffuseColor.a, soak * 0.92);
+        // serum: once a pool has clotted it squeezes out a clear straw-coloured fluid that creeps a few cm past its edge
+        float s2 = 2.5 * e, nb = 0.0, nc = 0.0;
+        for (int q = 0; q < 4; q++) { vec2 o = q == 0 ? vec2(s2, 0.0) : q == 1 ? vec2(-s2, 0.0) : q == 2 ? vec2(0.0, s2) : vec2(0.0, -s2); vec4 t2 = texture2D(map, vMapUv + o); float p2 = smoothstep(0.35, 0.6, t2.r); nb = max(nb, p2); nc = max(nc, p2 * t2.b); }
+        float serum = nc * (1.0 - smoothstep(0.2, 0.5, hh)) * (1.0 - smoothstep(0.02, 0.2, fl.a)) * (1.0 - 0.7 * dryK);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.3, 0.12), serum * (1.0 - pool));
+        diffuseColor.a = max(diffuseColor.a, serum * 0.35);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(0.3, 0.04, pool), 0.6, dryK), 0.9, soak);')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal - (viewMatrix * vec4(uU * gx * 0.2 + uV * gz * 0.2, 0.0)).xyz);');   // (a wet meniscus catches the light)
   };
   m.customProgramCacheKey = () => 'bloodflow';
@@ -9514,7 +9616,7 @@ function flNewTile(k, props, init, place) {
     if (old) flRemove(old);
   }
   const n = FL.n, N = n * n;
-  const T = Object.assign({ k, h: new Float32Array(N), dh: new Float32Array(N), bed: new Float32Array(N), sink: new Float32Array(N).fill(NaN), wet: new Float32Array(N).fill(-1),
+  const T = Object.assign({ k, h: new Float32Array(N), dh: new Float32Array(N), bed: new Float32Array(N), sink: new Float32Array(N).fill(NaN), wet: new Float32Array(N).fill(-1), por: null, soak: null,
     nb: null, still: 0, fed: simTime, moved: 0, sinkMl: 0, sinkAt: -1, paintT: -9, data: new Uint8Array(N * 4) }, props);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) init(T, i, j, j * n + i);
   T.tex = new THREE.DataTexture(T.data, n, n); T.tex.magFilter = T.tex.minFilter = THREE.LinearFilter; T.tex.needsUpdate = true;
@@ -9531,7 +9633,7 @@ function flTile(tx, tz, gy, make) {
     const x = x0 + (i + 0.5) * c, z = z0 + (j + 0.5) * c, g = groundY(x, z, gy + 0.3);
     if (solidAt(x, z, 0, gy + 0.3) || g > gy + 0.03) T.bed[a] = FL_BLOCK;            // a wall, or a step up
     else if (g < gy - 0.03) { T.bed[a] = -6; T.sink[a] = g; }                         // an edge: it pours off here
-    else T.bed[a] = flBed(x, z, gy);
+    else { T.bed[a] = flBed(x, z, gy); if (carpetAt(x, z)) { if (!T.por) { T.por = new Uint8Array(FL.n * FL.n); T.soak = new Float32Array(FL.n * FL.n); } T.por[a] = 1; } }
   }, T => {
     const geo = new THREE.PlaneGeometry(FL.size, FL.size); geo.rotateX(-Math.PI / 2);
     { const P = geo.attributes.position, U = geo.attributes.uv; for (let v = 0; v < P.count; v++) U.setXY(v, P.getX(v) / FL.size + 0.5, P.getZ(v) / FL.size + 0.5); }   // (u along x, v along z)
@@ -9685,7 +9787,9 @@ function flStep(dt) {
     let moved = 0;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = j * n + i, ha = h[a]; if (ha < h0) continue;
-      const m = ha >= h1 ? (wall ? Math.min(3, ha / h1) : 1) : smooth((ha - h0) / (h1 - h0));   // thin blood clings (a pool's edge stands 2–3 mm proud; a run leaves a film); on a wall the thick bits run fastest
+      let m = ha >= h1 ? (wall ? Math.min(3, ha / h1) : 1) : smooth((ha - h0) / (h1 - h0));   // thin blood clings (a pool's edge stands 2–3 mm proud; a run leaves a film); on a wall the thick bits run fastest
+      if (T.wet[a] >= 0) m *= 1 - 0.95 * smooth((simTime - T.wet[a] - CLOT0) / (CLOT1 - CLOT0));   // clotting: it gels and stops (fresh blood on top runs again)
+      if (T.por && T.por[a]) m *= 0.35;                                  // (the pile holds it back)
       const Ha = ha + bed[a]; let F = 0;
       for (let s = 0; s < 4; s++) {
         let U = T, b;
@@ -9724,11 +9828,33 @@ function flStep(dt) {
       spawnDrop(_dP.set(T.x0 + (ci + 0.5) * c, T.gy - 0.01, T.z0 + (cj + 0.5) * c), _bv.set((Math.random() - 0.5) * 0.2, -0.3, (Math.random() - 0.5) * 0.2), 0.0095);
     }
   }
+  // carpet: what lies on it soaks in (fast at first, until the pile is full), and the soaked blood wicks outward slowly
+  for (const T of FL.act) {
+    if (!T.por) continue;
+    const h = T.h, S = T.soak, por = T.por, n = FL.n;
+    for (let a = 0; a < h.length; a++) {
+      if (!por[a]) continue;
+      if (h[a] > 0) { const take = Math.min(h[a], 2.5 * dt * (1 - S[a] / 4)); if (take > 0) { S[a] += take; h[a] -= take; T.wet[a] = Math.max(T.wet[a], simTime - 0.5); if (take > T.moved) T.moved = take; } }
+      if (S[a] > 0.6) { const i = a % n, j = a / n | 0;
+        for (const b of [i > 0 ? a - 1 : -1, i < n - 1 ? a + 1 : -1, j > 0 ? a - n : -1, j < n - 1 ? a + n : -1]) {
+          if (b < 0 || !por[b] || S[b] >= S[a]) continue;
+          const f = (S[a] - S[b]) * 0.05 * dt; S[a] -= f; S[b] += f; if (S[b] > 0.05 && T.wet[b] < 0) T.wet[b] = simTime; if (f * 20 > T.moved) T.moved = f * 20; } }
+    }
+  }
   for (const T of FL.act) { T.still = T.moved < 0.003 ? T.still + dt : 0; if (T.still > 1.5) FL.act.delete(T); }
 }
 function flPaint(T) {
   const d = T.data, h = T.h, w = T.wet, N = h.length, t = simTime;
-  for (let a = 0; a < N; a++) { const hh = h[a]; d[a * 4] = hh <= 0 ? 0 : Math.min(255, Math.sqrt(hh / 6) * 255); d[a * 4 + 1] = w[a] < 0 ? 0 : 255 * smooth((t - w[a]) / 300); }
+  // drying, from the rim in: a thin film in a few minutes, a millimetre in about an hour (Ramsthaler et al. 2012), a pool in
+  // hours, all BLOOD_CLOCK× faster here; the clot sets first. Blue: how far it has clotted; alpha: soaked into carpet
+  const S = T.soak;
+  for (let a = 0; a < N; a++) {
+    const hh = h[a] + (S ? S[a] * 0.3 : 0), age = t - w[a];
+    d[a * 4] = h[a] <= 0 ? 0 : Math.min(255, Math.sqrt(h[a] / 6) * 255);
+    d[a * 4 + 1] = w[a] < 0 ? 0 : 255 * smooth(age / ((240 + 3600 * hh) / BLOOD_CLOCK));
+    d[a * 4 + 2] = w[a] < 0 ? 0 : 255 * smooth((age - CLOT0) / (CLOT1 - CLOT0));
+    d[a * 4 + 3] = S ? Math.min(255, S[a] / 4 * 255) : 0;
+  }
   T.tex.needsUpdate = true; T.paintT = t;
 }
 function updateFlow(dt) {
@@ -9746,31 +9872,32 @@ function wallSpatter(from, dir, k) {
   if (!h) return;
   const p = from.clone().addScaledVector(dir, 3.5 * h.t).addScaledVector(h.n, h.lift), n = h.n.clone(), dist = from.distanceTo(p), b = h.b;
   B.lastWall = p; B.lastWallN = n;
-  const f = (1 - dist / 3.5) * k, slant = Math.min(2.2, 1 / Math.max(0.35, Math.abs(dir.dot(n))));
-  addSplat(p, n, 0.5 + 0.7 * f, dir, slant, 0, BC.mist);
-  addSplat(p, n, 0.07 + 0.12 * f, dir, slant);
-  if (Math.abs(n.y) < 0.6 && f > 0.2) bloodCollect(p, n, 0.5 + 1.4 * f, b);   // (the soaked centre sags and runs)
+  const f = Math.pow(Math.max(0, 1 - dist / 1.3), 1.5) * k, slant = Math.min(2.2, 1 / Math.max(0.35, Math.abs(dir.dot(n))));
+  if (f <= 0.02) return;                                                      // (too far for the mist: drag has stopped it; the drops land on their own)
+  addSplat(p, n, 0.25 + 0.5 * f, dir, slant, 0, BC.mist, 0.5 + 0.44 * f);
+  if (dist < 0.6) addSplat(p, n, 0.06 + 0.1 * f, dir, slant);
+  if (Math.abs(n.y) < 0.6 && f > 0.35) bloodCollect(p, n, 0.5 + 1.4 * f, b);   // (the soaked centre sags and runs)
 }
-// a bullet goes in: a puff of red mist, a little back-spatter toward you, and (if it goes through) a spray out the far side
+// a bullet goes in: back spatter toward the gun, and (if it goes through) the forward spatter out the far side
+const _hb = new THREE.Vector3();
 function bloodHit(part, pt, dir, nrm, W, exitPt, exitN) {
   const head = part.seg.zone === 'head', k = W.pellet ? 0.45 : W.dmg >= 1 ? 1 : 0.8;
-  spawnPuff(pt.x, pt.y, pt.z, '#8c0a0a', (head ? 0.75 : 0.45) * k + 0.1, 0.3, 0.02);
-  const nb = Math.round((head ? 14 : 8) * k * BQ) + 2;
-  for (let i = 0; i < nb; i++) {
-    const v = nrm.clone().multiplyScalar(0.6 + Math.random() * 1.4).add(new THREE.Vector3((Math.random() - 0.5) * 1.2, Math.random() * 1.0, (Math.random() - 0.5) * 1.2));
-    spawnDrop(pt, v, 0.003 + Math.random() * 0.005);
-  }
+  spawnPuff(pt.x, pt.y, pt.z, '#8c0a0a', (head ? 0.45 : 0.25) * k + 0.06, 0.25, 0.02, 0.3);   // (the aerosol, as a haze)
+  // back spatter: fewer and finer than the forward spray, up to ~24 m/s, out of the entry wound back along the shot
+  const back = _hb.copy(dir).negate().lerp(nrm, 0.35).normalize();
+  // at close range the muzzle blast catches the finest of it and turns it back toward the body (Yarin et al. 2021)
+  const md = camera.position.distanceTo(pt), gas = md < 1.2 ? { dir, k: 1 - md / 1.2 } : null;
+  spray(pt, back, Math.round((head ? 70 : 45) * k * BQ), 0.55, 1.5, 24, 0.00005, 0.0012, gas);
+  spray(pt, back, Math.round(4 * k * BQ) + 1, 0.7, 0.8, 5, 0.001, 0.003, null);
   if (exitPt === null) return;                                                // it stayed in the body: nothing comes out the far side
   if (exitPt === undefined && W.pellet && Math.random() > 0.3) return;
   let ex;
   if (exitPt) ex = exitPt.clone().addScaledVector(dir, 0.01);
   else { const c = fromC(part.body.position), t = c.sub(pt).dot(dir); ex = pt.clone().addScaledVector(dir, Math.max(0.05, 2 * t)); }
-  spawnPuff(ex.x, ex.y, ex.z, '#7d0909', (head ? 1.1 : 0.7) * k, 0.45, 0.02);
-  const ne = Math.round((head ? 50 : 28) * k * BQ) + 3;
-  for (let i = 0; i < ne; i++) {
-    const v = dir.clone().multiplyScalar(2 + Math.random() * 5).add(new THREE.Vector3((Math.random() - 0.5) * 1.6, (Math.random() - 0.3) * 1.4, (Math.random() - 0.5) * 1.6));
-    spawnDrop(ex, v, 0.0025 + Math.pow(Math.random(), 1.6) * 0.008);
-  }
+  spawnPuff(ex.x, ex.y, ex.z, '#7d0909', (head ? 0.8 : 0.45) * k, 0.4, 0.02, 0.35);
+  // forward spatter: most of the drops, fastest (up to ~47 m/s), sizes from mist to a few millimetres
+  spray(ex, dir, Math.round((head ? 170 : 100) * k * BQ), 0.42, 3, 47, 0.00005, 0.0015, null);
+  spray(ex, dir, Math.round((head ? 30 : 18) * k * BQ) + 2, 0.5, 2, 20, 0.001, 0.005, null);
   // heavier gouts that fall close to the body
   for (let i = 0; i < Math.round(8 * k * BQ) + 2; i++) spawnDrop(ex, dir.clone().multiplyScalar(0.8 + Math.random() * 1.6).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 0.4, (Math.random() - 0.5) * 0.6)), 0.008 + Math.random() * 0.006);
   wallSpatter(ex, dir, head ? 1 : 0.75 * k);
@@ -9789,30 +9916,54 @@ function updateBlood(dt) {
     if (!d.wounds.length) continue;
     let total = 0, worst = null, spawned = 0;
     const pel = d.parts[J.pelvis].body;
+    // the heart's own rhythm and pressure drive it: systole is ~a third of each beat; Bernoulli turns pressure into the
+    // speed of the jet (with losses at the hole: ×0.8), so as the blood pressure falls the spurts sag
+    d.cph = ((d.cph || 0) + dt * (d.alive ? Math.max(20, d.v.hr) : 0) / 60) % 1;
+    const sysP = d.cph < 0.35, jet = d.alive ? 0.8 * Math.sqrt(2 * Math.max(0, (sysP ? d.v.sys : d.v.dia)) * 133.3 / RHO_B) : 0;
     for (const w of d.wounds) {
       if (!d.alive) w.bleed *= Math.exp(-dt / 30);
       if (w.bleed < 0.015) continue;
       total += w.bleed; if (!worst || w.bleed > worst.bleed) worst = w;
-      const beat = d.alive && (w.artery ? Math.sin(simTime * 8 + w.t) > 0.55 : w.bleed > 0.6 && Math.sin(simTime * 7.5 + w.t) > 0.85);
-      if (beat && spawned < (w.artery ? 7 : 4)) {                         // (the rest runs over the body: see bodyFlow)
+      // an artery pumps: a jet on every beat (and a weaker flow between); a vein wells up and runs (see bodyFlow)
+      const n = w.artery && d.alive ? (sysP ? Math.min(3, 1 + Math.round(w.bleed * 0.6)) : Math.random() < 0.25 ? 1 : 0) : 0;
+      for (let q = 0; q < n && spawned < 7; q++) {
         const p = fromC(w.part.body.pointToWorldFrame(w.local)), bv = w.part.body.velocity;
         spawned++;
         const out = p.clone().sub(fromC(w.part.body.position)).normalize();
-        const v = new THREE.Vector3(bv.x, bv.y, bv.z).multiplyScalar(0.9).addScaledVector(out, beat ? (w.artery ? 1.4 + Math.random() * 1.6 : 0.6 + Math.random() * 0.8) : 0.08);
-        spawnDrop(p, v, (beat ? 0.0045 : 0.0038) + Math.min(0.004, w.bleed * 0.003) + Math.random() * 0.002);
+        const v = new THREE.Vector3(bv.x, bv.y, bv.z).multiplyScalar(0.9).addScaledVector(out, jet * (sysP ? 0.9 + Math.random() * 0.2 : 0.4));
+        spawnDrop(p, v, 0.0035 + Math.min(0.003, w.bleed * 0.0015) + Math.random() * 0.0015);
       }
     }
+  }
+  // a hole in a lung or the airway: it coughs blood, a fine spray out of the mouth (expirated spatter)
+  for (const d of dummies) {
+    if (!d.alive || !(d.airway || d.lungs > 0) || d.dis.out) continue;
+    if (!d.coughAt) d.coughAt = simTime + 1 + Math.random() * 3;
+    if (simTime < d.coughAt) continue;
+    d.coughAt = simTime + (d.airway ? 2 : 4) + Math.random() * 4;
+    const hb = d.parts[J.head].body, fw = fromC(hb.quaternion.vmult(new CANNON.Vec3(0, -0.25, 1))).normalize(), m = fromC(hb.pointToWorldFrame(new CANNON.Vec3(0, -0.06, 0.1)));
+    spray(m, fw, Math.round(35 * BQ), 0.5, 1.5, 9, 0.00005, 0.0012, null);
+    spray(m, fw, 3, 0.6, 0.5, 3, 0.001, 0.0025, null);
   }
   // droplets in flight: anything solid in the way stops them
   for (let i = B.drops.length - 1; i >= 0; i--) {
     const dr = B.drops[i]; dr.t += dt;
     const p0 = _dQ.copy(dr.p);                                   // (its own scratch: decalMatrix uses _dX)
-    dr.v.y -= 9.8 * dt; dr.v.multiplyScalar(1 - dt * (0.25 + 0.004 / Math.max(0.002, dr.s)));
+    dr.v.y -= 9.8 * dt;
+    let sp = dr.v.length(); dr.v.multiplyScalar(1 / (1 + dragK(dr.s, sp) * dt));
+    // torn apart by the air: past an air Weber number of ~12 a drop breaks into a few smaller ones and sheds a mist
+    if (dr.s > 0.0009 && RHO_A * sp * sp * dr.s / SIG_B > 12 && B.drops.length < B.dropMax - 4) {
+      const m = 2 + (Math.random() * 2 | 0), ds = dr.s / Math.cbrt(m);
+      for (let j = 1; j < m; j++) spawnDrop(dr.p, _bv.copy(dr.v).multiplyScalar(0.85 + Math.random() * 0.2).add(_dP.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.12 * sp)), ds);
+      for (let j = 0; j < 3; j++) spawnMist(dr.p, _bv.copy(dr.v).multiplyScalar(0.6 + Math.random() * 0.3), 0.00006 + Math.random() * 0.0002);
+      dr.s = ds;
+    }
     dr.p.addScaledVector(dr.v, dt);
     const h = bloodSegHit(p0, dr.p);
     if (h) { const q = p0.lerp(dr.p, h.t).addScaledVector(h.n, h.lift); dropLands(dr, q, h.n, h.b); B.drops.splice(i, 1); continue; }
-    if (dr.t > 3 || dr.p.y < -1) B.drops.splice(i, 1);
+    if (dr.t > 6 || dr.p.y < -1) B.drops.splice(i, 1);
   }
+  updateMist(dt);
   const m = B.dropMesh; let n = 0;
   for (const dr of B.drops) {
     const sp = dr.v.length();
@@ -10078,7 +10229,7 @@ function onPanel(rec, p, n) {
 // which box a point on a wall belongs to
 function staticAtWall(p, n) { for (const b of cellOf(p.x - n.x * 0.02, p.z - n.z * 0.02)) { const x = p.x - n.x * 0.02, z = p.z - n.z * 0.02; if (x >= b.x0 - 0.01 && x <= b.x1 + 0.01 && z >= b.z0 - 0.01 && z <= b.z1 + 0.01 && p.y >= b.y0 - 0.01 && p.y <= b.y1 + 0.01) return b; } return null; }
 function clearBlood() {
-  B.drops.length = 0; B.dropMesh.count = 0; B.splats.clear(); flClear();
+  B.drops.length = 0; B.dropMesh.count = 0; B.splats.clear(); flClear(); MIST.n = 0; MIST.pts.geometry.setDrawRange(0, 0);
 }
 function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
