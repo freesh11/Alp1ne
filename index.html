@@ -8529,7 +8529,7 @@ class Dummy {
     const dbl = this.doubleOver ? Math.sin(Math.PI * clamp(this.doubleOver.t / this.doubleOver.dur, 0, 1)) : 0;
     const fadeW = this.fadeK();
     const crouchT = !upright ? 0 : Math.max(0.1 + 0.3 * fadeW * fadeW, this.mood === 'cower' ? 0.85 : this.mood === 'hide' ? 0.5 : this.mood === 'surrender' && this.sty.surrender === 'low' ? 0.6 : this.mood === 'alert' ? 0.12 : 0) * (fadeW > 0 || this.mood === 'cower' || this.mood === 'hide' || this.mood === 'alert' ? 1 : 0);
-    this.crouchW += (Math.max(crouchT, dbl * 0.4) - this.crouchW) * k;
+    this.crouchW += (Math.max(crouchT, dbl * 0.4, upright && this.cop ? this.cop.crouch || 0 : 0) - this.crouchW) * k;
     this.handsUpW += ((upright && this.mood === 'surrender' ? 1 : 0) - this.handsUpW) * k;
     this.coverW += ((upright && this.mood === 'cower' ? 1 : 0) - this.coverW) * k;
     if (this.crouchW > 0.01) layer(POSE_CROUCH, this.crouchW * (1 - mv * (fadeW > 0 ? 0.35 : 0.85)));        // (fading, the knees stay bent as it shuffles)
@@ -8552,8 +8552,19 @@ class Dummy {
     }
     if (this.cop && this.alive) {
       const c = this.cop, rdy = upright && !c.kit.dropped;
-      c.aimW += ((rdy && c.aiming ? 1 : 0) - c.aimW) * Math.min(1, dt * 5);
-      if (rdy) {
+      c.aimW += ((rdy && c.aiming ? 1 : 0) - c.aimW) * Math.min(1, dt * (c.swat ? 7 : 5));
+      if (rdy && c.swat) {
+        // the carbine: low ready on the move (muzzle down in front, off everyone), high ready when it expects trouble,
+        // shouldered to shoot: grip under the right collarbone, support hand well out along the handguard, elbows down
+        this.ikLocal = this.ikLocal || {};
+        const sy = SEGS[J.uarmR].p.y, tg = playerTargets(), hd = Math.hypot(tg.chest.x - this.root.x, tg.chest.z - this.root.z) || 1;
+        const po = clamp(0.5 * Math.tan(clamp(Math.atan2(tg.chest.y - (this.root.y + sy), hd), -0.6, 0.6)), -0.3, 0.3), rd = clamp(c.ready ?? 0.3, 0, 1);
+        const V = (x, y, z) => new THREE.Vector3(x, y, z);
+        const R = V(-0.12, sy - 0.33, 0.19).lerp(V(-0.11, sy - 0.17, 0.23), rd).lerp(V(-0.1, sy - 0.1 + po * 0.5, 0.24), c.aimW);
+        const L = V(-0.05, sy - 0.47, 0.39).lerp(V(-0.04, sy - 0.21, 0.47), rd).lerp(V(-0.035, sy - 0.085 + po, 0.5), c.aimW);
+        if (this.parts[J.uarmR].base >= 0.5) this.ikLocal.R = { p: R, w: 0.97, pole: V(-1, -0.7, -0.2) };
+        if (this.parts[J.uarmL].base >= 0.5) this.ikLocal.L = { p: L, w: 0.95, pole: V(0.3, -1, 0) };
+      } else if (rdy) {
         this.ikLocal = this.ikLocal || {};
         const sy = SEGS[J.uarmR].p.y, tg = playerTargets(), hd = Math.hypot(tg.chest.x - this.root.x, tg.chest.z - this.root.z) || 1;
         const po = clamp(0.48 * Math.tan(clamp(Math.atan2(tg.chest.y - (this.root.y + sy), hd), -0.6, 0.6)), -0.3, 0.3);
@@ -13300,6 +13311,7 @@ function shootBullet0(from, dir, W, opt = {}) {
     const d = g.d, part = d.parts[g.p0], pt = from.clone().addScaledVector(dir, g.t0), nrm = g.n0.clone();
     const len = g.t1 !== null ? g.t1 - g.t0 : Infinity, through = len <= budget;
     const exitPt = through ? from.clone().addScaledVector(dir, g.t1) : null, exitN = through ? g.n1.clone() : null;
+    if (d.cop && d.cop.swat && d.alive && swatArmour(d, part, nrm, W)) { swatPlateHit(d, part, pt, dir, W); if (!opt.npc) { crossEl.classList.add('hit'); crossT = 0.12; } return pt; }
     d.addHole(part, pt, nrm, false, holeR(W));
     if (through) d.addHole(d.parts[g.p1], exitPt, exitN, true, holeR(W, true));
     bloodHit(part, pt, dir, nrm, W, exitPt, exitN);
@@ -14300,6 +14312,7 @@ function spawnOfficer(unit, side) {
   return d;
 }
 function copKitSync(d) {
+  if (d.cop.swat) return swatKitSync(d);
   const k = d.cop.kit, show = !d.gone;
   const frameOf = (i, out) => { _pm.multiplyMatrices(d.parts[i].bone.matrixWorld, T.invO[i]).decompose(_pp, _pq, _ps); return out; };
   frameOf(J.head); k.cap.position.copy(k.capOff).applyQuaternion(_pq).add(_pp); k.cap.quaternion.copy(_pq);
@@ -14406,6 +14419,7 @@ function followPath(d, speed, dt) {
 }
 // what an officer does when it's on its feet
 function copBrain(d, dt) {
+  if (d.cop.swat) { if (d.cop.team === SWAT.team && SWAT.team.ops.some(swatAble)) swatOp(d, d.cop.team, dt); else d.glide(0, 0, dt, 6); return; }
   const c = d.cop, u = c.unit, P = player.pos, tg = playerTargets();
   c.t += dt; c.fireT -= dt;
   d.fear = Math.min(d.fear, 0.2);
@@ -14469,6 +14483,7 @@ function copBrain(d, dt) {
 }
 function copLabel(d) {
   const c = d.cop;
+  if (c.swat) { const T = c.team; return c.reloadT > 0 ? 'Reloading' : T.phase === 'stack' ? 'Stacked on the door' : T.phase === 'entry' ? 'Clearing the room' : T.phase === 'move' || T.phase === 'approach' ? 'Moving in the stack' : T.phase === 'enter' ? 'Out of the lift' : c.los ? (T.rules === 'engage' ? 'Engaging you' : T.rules === 'arrest' ? 'Moving in to cuff you' : 'Gun on you: "Drop it!"') : 'Flowing toward you'; }
   return ({ exit: 'Getting out of the car', cover: 'Running to cover', engage: c.aimW > 0.6 ? (c.los ? 'Aiming at you' : 'Covering the street') : 'Drawing', advance: 'Moving up on you', return: 'Going back to the car' })[c.phase] || 'Police';
 }
 function doorPoint(d) { const car = d.cop.unit.car, s = Math.sin(car.yaw), c = Math.cos(car.yaw), lx = d.cop.side * 1.3, lz = -0.3; return { x: car.pos.x + lx * c + lz * s, z: car.pos.z - lx * s + lz * c }; }
@@ -14509,7 +14524,7 @@ function playerDown(who, zone) {
   if (DRIVE.car) exitCar();
   player.dead = true; player.deadT = 0; player.killer = who ? who.name : 'the police';
   firing = false; aiming = false; endGrab();
-  document.body.classList.add('dead'); document.getElementById('downWho').textContent = 'Shot by ' + player.killer;
+  document.body.classList.add('dead'); document.getElementById('downWho').textContent = 'Shot by ' + player.killer; downEl.firstElementChild.textContent = 'Down';
   logEvent('You', 'shot down by ' + player.killer + (zone === 'head' ? ' · head' : ''), 'fatal');
 }
 // the camera drops to the ground and rolls; the picture fades; you're back on your feet at the start with the police gone
@@ -14546,6 +14561,7 @@ function healthHud(rdt) {
 
 // ---- the dispatcher ----
 function policeReport() {
+  if (MAP.id === 'office') return swatReport();
   if (!isCity() || player.dead) return;
   POLICE.lastShot = simTime;
   if (POLICE.dispatchT >= 0) return;
@@ -14634,6 +14650,449 @@ function clearPolice() {
   for (const u of [...POLICE.units]) removeUnit(u);
   POLICE.units.length = 0; POLICE.dispatchT = -1; POLICE.lastShot = -99;
   for (const f of POLICE.flashes) scene.remove(f.s); POLICE.flashes.length = 0;
+  clearSwat();
+}
+
+// ================= SWAT (the office) =================
+// Up in the tower nobody sends a patrol car: a shot on the floor brings a four-man SWAT team up in the lifts 15 seconds
+// later. They work the way tactical teams are trained to:
+//   · they move as a stack, single file a metre apart, the point man's muzzle on what's ahead, the others splitting the
+//     sides between them, the last man walking the rear; rifles at the low ready on the move (muzzle down and in front,
+//     never across a teammate), brought up into the shoulder only when there's someone to aim at
+//   · a room is cleared from the door: they stack up two each side of it, then go in hard on "Go!" — the first man across
+//     to the far corner, the second to the near one, the third to the middle, the fourth holding the doorway behind them;
+//     "Clear!" and on to the next
+//   · on contact they challenge first ("Police! Drop the weapon!"); you get shot if you're shooting (an active shooter is
+//     engaged on sight) or if you point a gun at one of them; put the gun away (fists) and they'll close in and cuff you
+//   · each shot is an aimed pair from a planted stance (kneeling for a long shot), and none is fired if a teammate or a
+//     bystander is anywhere near the line; a man reloading or hurt drops into cover behind something waist-high
+//   · their plates stop a bullet to the chest, and pistol rounds and pellets to the belly: aim for the head, arms and legs
+const SWAT = { team: null, dispatchT: -1, lastShot: -99, waves: 0, flashes: [] };
+const SWAT_DELAY = 15;
+const SWAT_KIT = (() => {
+  const olive = new THREE.MeshStandardMaterial({ color: '#2b2f2a', roughness: 0.75 }), black = new THREE.MeshStandardMaterial({ color: '#141516', roughness: 0.5, metalness: 0.25 });
+  const vestM = new THREE.MeshStandardMaterial({ color: '#23262a', roughness: 0.85 });
+  const helmet = new THREE.SphereGeometry(0.128, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55); helmet.scale(1, 0.92, 1.08); helmet.translate(0, 0.0, -0.005);
+  const rim = new THREE.TorusGeometry(0.122, 0.008, 6, 24); rim.rotateX(Math.PI / 2); rim.scale(1, 1, 1.08); rim.translate(0, 0.012, -0.005);
+  const plate = new THREE.BoxGeometry(0.33, 0.34, 0.05), side = new THREE.BoxGeometry(0.05, 0.2, 0.22), pouch = new THREE.BoxGeometry(0.075, 0.1, 0.04);
+  const word = (() => {
+    const [c, x] = mkCanvas(256, 64); x.font = '800 46px "Barlow Semi Condensed", "Arial Narrow", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#e9e7df'; x.fillText('POLICE', 128, 34);
+    return new THREE.MeshBasicMaterial({ map: toTex(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  })();
+  // the carbine, in its own frame: grip at the origin, barrel along +z, top up +y
+  const B = (w, h, d, x, y, z, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); return g; };
+  const barrel = new THREE.CylinderGeometry(0.009, 0.009, 0.3, 10); barrel.rotateX(Math.PI / 2); barrel.translate(0, 0.045, 0.46);
+  const parts = [B(0.048, 0.065, 0.27, 0, 0.045, 0.07), B(0.054, 0.056, 0.24, 0, 0.042, 0.32), B(0.042, 0.075, 0.2, 0, 0.03, -0.17), B(0.044, 0.04, 0.07, 0, 0.0, -0.27),
+    B(0.026, 0.13, 0.055, 0, -0.035, 0.12, 0.2), B(0.024, 0.085, 0.034, 0, -0.03, -0.01, -0.35), B(0.03, 0.045, 0.085, 0, 0.1, 0.07), B(0.024, 0.03, 0.05, 0, 0.068, 0.07), barrel];
+  return { olive, black, vestM, helmet, rim, plate, side, pouch, word, rifle: mergeGeometries(parts.map(g => g.index ? g.toNonIndexed() : g)), muzzle: new THREE.Vector3(0, 0.045, 0.62) };
+})();
+function swatColours(mesh) {
+  mesh.geometry.userData.copPal = 'swat';                                      // (always painted: a clone carries the last owner's mark)
+  const hood = new THREE.Color('#1d1f20'), cloth = new THREE.Color('#2c302c'), glove = new THREE.Color('#111214'), boot = new THREE.Color('#0b0b0c');   // (a balaclava under the helmet)
+  paintByBone(mesh, name => /Hand|Thumb|Index|Middle|Ring|Pinky/.test(name) ? glove : /Head|Neck/.test(name) ? hood : /Foot|Toe/.test(name) ? boot : cloth);
+}
+// the office's rooms with a door: each with its door, which way the hall is from it, and its corners inside
+function swatRooms() {
+  const O = OFC, fzm = (O.fz0 + O.fz1) / 2, bzm = (O.bz0 + O.bz1) / 2;
+  return [...OF_ROOMS.map((R, i) => ({ id: 'r' + i, x0: R.x0, x1: R.x1, z0: O.z0, z1: O.fz0, dx: R.door, dz: fzm, hall: 1, name: R.kind === 'meeting' ? 'the meeting room' : R.kind === 'store' ? 'the store room' : 'an office' })),
+    { id: 'board', x0: -12, x1: -3, z0: O.bz1, z1: O.z1, dx: -4.2, dz: bzm, hall: -1, name: 'the boardroom' }];
+}
+const inRoom = (R, x, z) => x > R.x0 && x < R.x1 && z > R.z0 && z < R.z1;
+function swatReport() {
+  if (player.dead) return;
+  SWAT.lastShot = simTime;
+  const T = SWAT.team;
+  if (T) { if (!T.lkp || simTime - T.lkp.t > 2) T.heard = { x: player.pos.x + (Math.random() - 0.5) * 3, z: player.pos.z + (Math.random() - 0.5) * 3, t: simTime }; }
+  if (SWAT.dispatchT >= 0 || (T && T.ops.some(o => swatAble(o)))) return;
+  SWAT.dispatchT = SWAT_DELAY; SWAT.called = simTime;
+  logEvent('Dispatch', (SWAT.waves ? 'shots still being fired: a second SWAT team' : 'shots fired on the floor: SWAT') + ' is ' + SWAT_DELAY + ' seconds out', 'police');
+}
+const swatAble = o => !o.gone && o.alive && o.state === 'stand' && o.hp > 20;
+function dispatchSwat() {
+  // out of the lift furthest from you
+  const lifts = [-5, -1.5, 2, 5.5].sort((a, b) => Math.abs(b - player.pos.z) - Math.abs(a - player.pos.z));
+  const z = lifts[0], T = { ops: [], phase: 'enter', t: 0, lkp: null, heard: { x: player.pos.x, z: player.pos.z, t: simTime }, cleared: new Set(), rooms: swatRooms(), trail: [], said: {},
+    rules: 'search', warnT: 0, aimedAt: 0, arrestT: 0, lift: z, wave: ++SWAT.waves };
+  if (SWAT.team) for (const o of SWAT.team.ops.concat(SWAT.team.old || [])) if (!o.gone) T.old = (T.old || []).concat(o);    // (the last team's casualties stay where they fell)
+  SWAT.team = T;
+  for (let k = 0; k < 4; k++) spawnOperator(T, k, OFC.x0 + 0.45 + (k >> 1) * 0.55, z + (k & 1 ? 0.32 : -0.32));
+  logEvent('SWAT', 'the lift doors open: a four-man team steps out', 'police');
+  swatSay(T, T.ops[0], '"Police! Search warrant!"', 'in', 0);
+}
+function spawnOperator(T, k, x, z) {
+  const d = new Dummy(x, z, Math.PI / 2, 'police');
+  if (d.look.body) d.dressUp(randomLook());
+  skinSetup(d); dummies.push(d);
+  d.name = (T.wave > 1 ? 'SWAT ' + T.wave + '-' : 'SWAT ') + (k + 1);
+  d.pers = { N: 0.08, E: 0.2, A: 0.65, C: 0.96 }; d.speed = 1.5; d.mood = 'police';
+  for (const m of d.meshes) { swatColours(m); m.material = COP_MAT; }
+  const K = SWAT_KIT, cap = new THREE.Group(), badge = new THREE.Group(), gun = new THREE.Mesh(K.rifle, K.black);
+  for (const [g, m] of [[K.helmet, K.olive], [K.rim, K.olive]]) { const h = new THREE.Mesh(g, m); h.castShadow = true; cap.add(h); }
+  const cz = SEGS[J.chest].size[2];
+  for (const s of [1, -1]) {
+    const pz = s > 0 ? cz * 0.85 : -cz * 0.9;                                  // (snug on the chest and back: the body's box is deeper than the body)
+    const p = new THREE.Mesh(K.plate, K.vestM); p.position.set(0, 0.0, pz); p.castShadow = true; badge.add(p);
+    const sd = new THREE.Mesh(K.side, K.vestM); sd.position.set(s * 0.15, -0.06, 0); badge.add(sd);
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.055), K.word); w.position.set(0, s > 0 ? -0.1 : 0.06, pz + s * 0.027); if (s < 0) w.rotation.y = Math.PI; badge.add(w);
+  }
+  for (const x2 of [-0.09, 0, 0.09]) { const p = new THREE.Mesh(K.pouch, K.vestM); p.position.set(x2, -0.08, cz * 0.85 + 0.045); badge.add(p); }
+  gun.castShadow = true;
+  scene.add(cap, badge, gun);
+  const hr = SEGS[J.head].size[0];
+  d.cop = { swat: true, unit: T, team: T, role: k, side: k & 1 ? -1 : 1, phase: 'enter', t: 0, path: null, fireT: 0, pair: 0, shots: 0, mag: 30, reloadT: 0,
+    aimW: 0, aiming: false, ready: 0.3, crouch: 0.2, los: false, losT: 0, acqT: 0, lastSeen: -99, checkT: Math.random() * 0.2, hurtT: -99, cover: null, coverT: 0, said: false,
+    kit: { cap, badge, gun, capOff: new THREE.Vector3(0, hr * 0.58, -0.004), gunOff: new THREE.Vector3() } };
+  d.look = { x: x + 6, z };                                                      // (where its head turns: out of the lift)
+  T.ops.push(d);
+  return d;
+}
+// helmet on the head, plates on the chest; the carbine sits in the right hand and points at the left
+const _sw1 = new THREE.Vector3(), _sw2 = new THREE.Vector3(), _sw3 = new THREE.Vector3(), _swM = new THREE.Matrix4(), _swUp = new THREE.Vector3(0, 1, 0);
+function swatKitSync(d) {
+  const k = d.cop.kit, show = !d.gone;
+  const frameOf = i => { _pm.multiplyMatrices(d.parts[i].bone.matrixWorld, T.invO[i]).decompose(_pp, _pq, _ps); };
+  frameOf(J.head); k.cap.position.copy(k.capOff).applyQuaternion(_pq).add(_pp); k.cap.quaternion.copy(_pq);
+  frameOf(J.chest); k.badge.position.copy(_pp); k.badge.quaternion.copy(_pq);
+  k.cap.visible = k.badge.visible = show;
+  if (k.dropped) return;
+  k.gun.visible = show;
+  const hand = (i, out) => { frameOf(i); return out.set(0, -(SEGS[i].size[1] / 2 + 0.075), 0.01).applyQuaternion(_pq).add(_pp); };
+  const g = hand(J.farmR, _sw1), s = hand(J.farmL, _sw2);
+  const f = _sw3.subVectors(s, g); let L = f.length();
+  if (d.parts[J.uarmL].base < 0.5 || L < 0.12 || L > 0.7) {                     // (no support hand: it hangs off the right one along the forearm)
+    frameOf(J.farmR); f.set(0, -1, 0.35).applyQuaternion(_pq); L = 1;
+  }
+  f.divideScalar(L || 1);
+  const x = new THREE.Vector3().crossVectors(_swUp, f); if (x.lengthSq() < 1e-4) x.set(1, 0, 0); x.normalize();
+  const y = new THREE.Vector3().crossVectors(f, x);
+  _swM.makeBasis(x, y, f); k.gun.quaternion.setFromRotationMatrix(_swM);
+  k.gun.position.copy(g).addScaledVector(y, -0.02);
+}
+function swatMuzzle(d) { const g = d.cop.kit.gun; g.updateMatrixWorld(true); return g.localToWorld(SWAT_KIT.muzzle.clone()); }
+function swatSay(T, d, text, key, cd = 6) {
+  if (!d || simTime - (T.said[key] ?? -99) < cd) return;
+  T.said[key] = simTime; logEvent(d.name, text, 'police');
+}
+// the gun you're holding, and whether it's on one of them
+const playerArmed = () => !player.dead && [1, 2, 3, 5].includes(vm.w);
+const _cf = new THREE.Vector3();
+function gunOnOp(d) {
+  if (!playerArmed() || vm.w === 5) return false;
+  camera.getWorldDirection(_cf);
+  const c = d.parts[J.chest].body.position, dx = c.x - camera.position.x, dy = c.y - camera.position.y, dz = c.z - camera.position.z, L = Math.hypot(dx, dy, dz);
+  return L < 50 && (dx * _cf.x + dy * _cf.y + dz * _cf.z) / L > Math.cos(0.07 + 0.35 / Math.max(1, L));
+}
+// is anybody (a teammate, a bystander) near the line from m to the target?
+function laneBlocked(d, m, to) {
+  const dir = _sw1.subVectors(to, m), dist = dir.length(); dir.divideScalar(dist);
+  for (const o of dummies) {
+    if (o === d || o.gone || !o.alive) continue;
+    for (const pn of ['chest', 'pelvis', 'head']) {
+      const q = o.parts[J[pn]].body.position, rx = q.x - m.x, ry = q.y - m.y, rz = q.z - m.z, al = rx * dir.x + ry * dir.y + rz * dir.z;
+      // (and what's behind you: a miss carries on, so nobody standing in the backstop either)
+      if (al > 0.2 && al < dist + (o.cop ? 0.3 : 4) && Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) < (o.cop ? 0.55 : 0.45)) return o;
+    }
+  }
+  return null;
+}
+function swatShoot(d, tgt) {
+  const c = d.cop, m = swatMuzzle(d), tg = playerTargets();
+  const to = tgt.clone().sub(m), dist = to.length(), dir = to.normalize();
+  const sp = Math.hypot(player.vel.x, player.vel.z);
+  const sig = 0.015 + dist * 0.0006 + Math.min(6, sp) * 0.006 + (d.hp < 60 ? 0.012 : 0) + (c.pairShot ? 0.006 : 0) + (d.moveSpeed > 0.4 ? 0.02 : 0) + (c.crouch > 0.5 ? -0.003 : 0);   // (the second of a pair rides the recoil of the first)
+  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.15;
+  const ux = new THREE.Vector3(-dir.z, 0, dir.x).normalize(), uy = new THREE.Vector3().crossVectors(ux, dir);
+  dir.addScaledVector(ux, gauss() * sig).addScaledVector(uy, gauss() * sig * 0.8).normalize();
+  c.shots++; c.mag--;
+  const tP = player.dead ? null : rayCyl(m, dir, tg.cyl);
+  const end = shootBullet(m, dir, WEAPONS[1], { maxT: tP ?? 150, npc: true, skip: d });
+  const reached = tP !== null && end.distanceTo(m) >= tP - 0.03;
+  spawnTracer(m, end);
+  const fl = new THREE.Sprite(COP_FLASH); fl.position.copy(m).addScaledVector(dir, 0.05); fl.scale.setScalar(0.3); scene.add(fl); SWAT.flashes.push({ s: fl, t: 0 });
+  const e = earOf(m, 16); playShot('rifle', e.vol, e.pan) || sound('rifle', e.vol);
+  hearShot(m, end, m);
+  if (reached) {
+    const hitY = m.y + dir.y * tP, C = tg.cyl, rel = (hitY - C.y0) / (C.y1 - C.y0), zone = rel > 0.86 ? 'head' : rel < 0.5 ? 'legs' : 'body';
+    hurtPlayer(zone === 'head' ? 34 + Math.random() * 10 : zone === 'legs' ? 8 + Math.random() * 4 : 13 + Math.random() * 6, d, dir, zone);
+  } else {
+    const cx = camera.position.x - m.x, cy = camera.position.y - m.y, cz = camera.position.z - m.z, al = cx * dir.x + cy * dir.y + cz * dir.z;
+    if (al > 0 && al < end.distanceTo(m) + 1) { const miss = Math.hypot(cx - dir.x * al, cy - dir.y * al, cz - dir.z * al); if (miss < 2.2) sound('snap', 0.5 * (1 - miss / 2.2) + 0.15); }
+  }
+}
+// somewhere within a few metres it can crouch behind: the line to you blocked at a crouch, open standing (so it can come
+// up and shoot over it)
+function swatCover(d) {
+  const tg = playerTargets(), P = tg.chest; let best = null, bd = 1e9;
+  for (let r = 0.8; r <= 3.6; r += 0.7) for (let a = 0; a < 12; a++) {
+    const x = d.root.x + Math.cos(a * 0.5236) * r, z = d.root.z + Math.sin(a * 0.5236) * r;
+    if (!navFree(x, z) || !navLine(d.root.x, d.root.z, x, z)) continue;
+    if (d.cop.team.ops.some(o => o !== d && !o.gone && o.cop.cover && Math.hypot(o.cop.cover.x - x, o.cop.cover.z - z) < 0.9)) continue;
+    const low = new THREE.Vector3(x, 0.85, z), high = new THREE.Vector3(x, 1.5, z);
+    if (clearLine(low, P) || !clearLine(high, P)) continue;
+    const sc = r + Math.hypot(x - P.x, z - P.z) * 0.05;
+    if (sc < bd) { bd = sc; best = { x, z }; }
+  }
+  return best;
+}
+function swatGo(d, goal, speed, dt, face) {
+  // along the floor's grid, steering for the next corner; facing where it's going, or (face) sidestepping while it watches
+  const n = navToward(d, goal.x, goal.z), dist = Math.hypot(goal.x - d.root.x, goal.z - d.root.z);
+  if (dist < 0.3) { if (d.moveSpeed > 0.02 || Math.hypot(d.wv.x, d.wv.z) > 0.02) d.glide(0, 0, dt, 6); return true; }
+  const v = Math.min(speed, d.maxSpeed()) * clamp(dist / 0.8, 0.35, 1);
+  // elbow room: no closer than ~0.9 m to a teammate (bunched up they trip over each other's feet, and one burst gets two)
+  let rx = 0, rz = 0;
+  for (const o of d.cop.team.ops) if (o !== d && !o.gone && o.alive) { const ox = d.root.x - o.root.x, oz = d.root.z - o.root.z, L = Math.hypot(ox, oz); if (L < 0.9 && L > 1e-4) { rx += ox / L * (0.9 - L) * 3; rz += oz / L * (0.9 - L) * 3; } }
+  if (rx || rz || face) {
+    const dx = n.x - d.root.x, dz = n.z - d.root.z, L = Math.hypot(dx, dz) || 1, f = face || n;
+    d.turnTo(f.x, f.z, 3.4, dt); d.glide(dx / L * v + rx, dz / L * v + rz, dt, 5);
+  } else d.steer(n, v, dt);
+  return false;
+}
+function swatHold(d, dt) {
+  // standing its ground, but stepping off a teammate that's too close
+  let rx = 0, rz = 0;
+  for (const o of d.cop.team.ops) if (o !== d && !o.gone && o.alive) { const ox = d.root.x - o.root.x, oz = d.root.z - o.root.z, L = Math.hypot(ox, oz); if (L < 0.8 && L > 1e-4) { rx += ox / L * (0.8 - L) * 2.5; rz += oz / L * (0.8 - L) * 2.5; } }
+  d.glide(rx, rz, dt, 6);
+}
+// where each man stands round a door, and goes inside it
+function stackPoints(R) {
+  const hz = R.dz + R.hall * 0.5, side = [1, -1, 1, -1], off = [0.85, 0.85, 1.6, 1.6];
+  return [0, 1, 2, 3].map(k => { const c = navNearFree(R.dx + side[k] * off[k], hz); return c >= 0 ? navXY(c) : { x: R.dx + side[k] * off[k], z: hz }; });
+}
+function entryPoints(R) {
+  const z1 = R.dz - R.hall * 1.25, z2 = R.dz - R.hall * 2.2, cl = x => clamp(x, R.x0 + 0.55, R.x1 - 0.55);
+  const fix = p => { const c = navNearFree(p.x, p.z); return c >= 0 ? navXY(c) : p; };
+  return [fix({ x: cl(R.dx - 1.9), z: z1 }), fix({ x: cl(R.dx + 1.9), z: z1 }), fix({ x: cl(R.dx), z: z2 }), { x: R.dx, z: R.dz + R.hall * 0.9 }];
+}
+function updateSwat(dt) {
+  if (MAP.id !== 'office') return;
+  for (let i = SWAT.flashes.length - 1; i >= 0; i--) { const f = SWAT.flashes[i]; f.t += dt; if (f.t > 0.05) { scene.remove(f.s); SWAT.flashes.splice(i, 1); } }
+  if (SWAT.dispatchT >= 0) {
+    const was = SWAT.dispatchT; SWAT.dispatchT -= dt;
+    for (const s of [10, 5]) if (was > s && SWAT.dispatchT <= s) logEvent('Dispatch', 'SWAT ' + s + ' seconds out', 'police');
+    if (SWAT.dispatchT < 0) { SWAT.dispatchT = -1; dispatchSwat(); }
+  }
+  const T = SWAT.team; if (!T) return;
+  T.t += dt;
+  const able = T.ops.filter(swatAble), P = player.pos, tg = playerTargets();
+  if (!able.length) return;
+  // what they know: anyone who can see you tells the rest
+  let seen = false;
+  for (const d of able) {
+    const c = d.cop; c.checkT -= dt;
+    if (c.checkT <= 0) {
+      c.checkT = 0.18 + Math.random() * 0.08;
+      const eye = fromC(d.parts[J.head].body.position), dx = P.x - d.root.x, dz = P.z - d.root.z, dist = Math.hypot(dx, dz);
+      // (a field of view: it won't see you behind it, unless you're close enough to hear)
+      const fwd = (dx * Math.sin(d.root.yaw) + dz * Math.cos(d.root.yaw)) / (dist || 1);
+      c.los = !player.dead && dist < 45 && (fwd > -0.35 || dist < 2.5 || (d.look && Math.hypot(d.look.x - P.x, d.look.z - P.z) < 2)) && (clearLine(eye, tg.head) || clearLine(eye, tg.chest));
+    }
+    if (c.los) { seen = true; c.lastSeen = simTime; }
+  }
+  if (seen) { if (!T.lkp || simTime - T.lkp.t > 1.5) swatSay(T, able.find(o => o.cop.los), '"Contact!"', 'contact', 8); T.lkp = { x: P.x, z: P.z, t: simTime }; T.heard = null; }
+  // the rules of engagement: shooting (or just shot), or a gun on one of them, gets you shot; no gun, they arrest you
+  const shooting = simTime - SWAT.lastShot < 6, aimedOn = able.find(o => o.cop.los && gunOnOp(o));
+  T.aimedAt = aimedOn ? T.aimedAt + dt : 0;
+  const prev = T.rules;
+  if (player.dead) T.rules = 'done';
+  else if (seen) T.rules = shooting || T.aimedAt > 0.35 || (T.rules === 'engage' && simTime - T.engT < 4) ? 'engage' : playerArmed() ? 'warn' : 'arrest';
+  else if (T.rules !== 'search' && simTime - (T.lkp ? T.lkp.t : -99) > 5) T.rules = 'search';
+  if (T.rules === 'engage') T.engT = simTime;
+  if (T.rules !== prev) {
+    const sp = able.find(o => o.cop.los) || able[0];
+    if (T.rules === 'warn') swatSay(T, sp, '"Police! Drop the weapon! Drop it now!"', 'warn', 5);
+    else if (T.rules === 'engage') swatSay(T, sp, aimedOn && !shooting ? '"Gun! Gun!"' : '"Shooter! Engage!"', 'engage', 5);
+    else if (T.rules === 'arrest') swatSay(T, sp, '"Hands! Show me your hands! Get on the ground!"', 'arrest', 5);
+    else if (T.rules === 'done') swatSay(T, sp, T.cuffed ? '"Cuffed! One in custody."' : '"Suspect down! Cease fire!"', 'down', 30);
+    else if (T.rules === 'search' && prev !== 'enter') swatSay(T, sp, '"Lost him. Moving."', 'lost', 10);
+  }
+  if (T.rules === 'warn' && seen) swatSay(T, able.find(o => o.cop.los), ['"Drop the gun!"', '"Put it down! Now!"', '"Do not move!"'][Math.floor(simTime / 3) % 3], 'warn2', 3);
+  // the team: in, then a search of where you were (clearing a room from its door), then contact
+  if (T.phase === 'enter' && T.t > 1.6) T.phase = 'move';
+  if (seen || (T.rules !== 'search' && T.rules !== 'done')) { if (T.phase !== 'contact') { T.phase = 'contact'; T.pt = 0; } }
+  else if (T.phase === 'contact') { T.phase = 'move'; T.route = null; }
+  if (player.dead) T.phase = 'hold';
+  else if (T.phase === 'hold') T.phase = 'move';
+  if (T.phase === 'move' || T.phase === 'approach' || T.phase === 'stack' || T.phase === 'entry') swatSearch(T, able, dt);
+  // the man in front of a cuffed suspect
+  if (T.rules === 'arrest' && !player.dead) {
+    const near = able.some(o => Math.hypot(o.root.x - P.x, o.root.z - P.z) < 1.5 && o.cop.los), still = Math.hypot(player.vel.x, player.vel.z) < 1.2;
+    T.arrestT = near && still ? T.arrestT + dt : Math.max(0, T.arrestT - dt);
+    if (T.arrestT > 1.3) { T.cuffed = true; playerArrested(able.find(o => o.cop.los) || able[0]); }
+  } else T.arrestT = 0;
+}
+// the search: to the room you were in (stack, go in, clear it), or along to where you were last seen or heard
+function swatSearch(T, able, dt) {
+  const lead = able[0], goal = T.lkp && simTime - T.lkp.t < 60 ? T.lkp : T.heard;
+  if (T.phase === 'move') {
+    const R = goal && T.rooms.find(R => inRoom(R, goal.x, goal.z) && !T.cleared.has(R.id) && !inRoom(R, lead.root.x, lead.root.z))
+      || (!goal && T.rooms.filter(R => !T.cleared.has(R.id)).sort((a, b) => Math.hypot(a.dx - lead.root.x, a.dz - lead.root.z) - Math.hypot(b.dx - lead.root.x, b.dz - lead.root.z))[0]);
+    // (single file to the door first; the stack forms when the point man gets there)
+    if (R) { T.phase = 'approach'; T.room = R; T.goal = { x: R.dx, z: R.dz + R.hall * 2.2 }; return; }
+    if (!goal) { T.cleared.clear(); return; }                                     // (every room done: start again)
+    T.goal = goal;
+    if (Math.hypot(goal.x - lead.root.x, goal.z - lead.root.z) < 1.2) { if (T.lkp === goal) T.lkp = null; else T.heard = null; swatSay(T, lead, '"Nothing here."', 'empty', 8); }
+  } else if (T.phase === 'approach') {
+    if (Math.hypot(T.goal.x - lead.root.x, T.goal.z - lead.root.z) < 1.3) { T.phase = 'stack'; T.pt = 0; T.spots = stackPoints(T.room); swatSay(T, lead, '"Door. Stack up."', 'stack', 6); }
+  } else if (T.phase === 'stack') {
+    T.pt += dt;
+    const set = able.every(o => Math.hypot(o.root.x - T.spots[o.cop.role].x, o.root.z - T.spots[o.cop.role].z) < 0.6);
+    if ((set && T.pt > 1.0) || T.pt > 9) {
+      if (!T.ready) { T.ready = simTime; swatSay(T, able[able.length - 1], '"Ready."', 'ready', 3); }
+      if (simTime - T.ready > 0.8) {
+        T.phase = 'entry'; T.pt = 0; T.ready = 0; T.spots = entryPoints(T.room); T.sweep = null; swatSay(T, lead, '"Go! Go!"', 'go', 3);
+        // every part of the room has to be seen before it's called clear (behind the shelving, under the desk's far side)
+        const R = T.room; T.pts = []; navFlood(R.dx, R.dz + R.hall * 0.6);
+        for (let x = R.x0 + 0.6; x < R.x1 - 0.3; x += 1.0) for (let z = R.z0 + 0.6; z < R.z1 - 0.3; z += 1.0) { const c = navCell(x, z); if (c >= 0 && NAV.free[c] && isFinite(NAV.dist[c])) T.pts.push({ x, z, seen: false }); }   // (only where a man can get to)
+      }
+    }
+  } else if (T.phase === 'entry') {
+    T.pt += dt;
+    const inside = able.filter(o => o.cop.role < 3).every(o => Math.hypot(o.root.x - (T.sweep && o.cop.role === 2 ? T.sweep : T.spots[o.cop.role]).x, o.root.z - (T.sweep && o.cop.role === 2 ? T.sweep : T.spots[o.cop.role]).z) < 0.55);
+    // what the men inside can see of it (a few points a frame)
+    const un = T.pts.filter(p => !p.seen);
+    for (const p of un.slice(0, 6)) for (const o of able) if (inRoom(T.room, o.root.x, o.root.z) || o.cop.role === 3) { if (clearLine(fromC(o.parts[J.head].body.position), new THREE.Vector3(p.x, 0.9, p.z))) { p.seen = true; break; } }
+    if (un.length) T.pts.push(T.pts.splice(T.pts.indexOf(un[0]), 1)[0]);       // (round robin)
+    const left = T.pts.filter(p => !p.seen);
+    if (inside && T.pt > 1.2 && left.length && T.pt < 16) {
+      // somewhere still unseen: the third man goes to look
+      const o2 = able.find(o => o.cop.role === 2) || able[able.length - 1];
+      if (!T.sweep || T.sweep.seen) { T.sweep = left.sort((a, b) => Math.hypot(a.x - o2.root.x, a.z - o2.root.z) - Math.hypot(b.x - o2.root.x, b.z - o2.root.z))[0]; swatSay(T, o2, '"Checking the back."', 'back', 5); }
+    } else if ((inside && T.pt > 1.2) || T.pt > 16) {
+      T.cleared.add(T.room.id); swatSay(T, able[1] || lead, '"Clear!"', 'clear' + T.room.id, 1);
+      if (T.lkp && inRoom(T.room, T.lkp.x, T.lkp.z)) T.lkp = null;
+      if (T.heard && inRoom(T.room, T.heard.x, T.heard.z)) T.heard = null;
+      T.phase = 'move'; T.room = null;
+    }
+  }
+}
+// one man: where it goes, where its muzzle is, when it fires
+function swatOp(d, T, dt) {
+  const c = d.cop, P = player.pos, tg = playerTargets(), able = T.ops.filter(swatAble), lead = able[0], idx = able.indexOf(d);
+  c.t += dt; c.fireT -= dt;
+  d.fear = Math.min(d.fear, 0.15);
+  if (c.reloadT > 0) { c.reloadT -= dt; if (c.reloadT <= 0) { c.mag = 30; swatSay(T, d, '"Up!"', 'up' + c.role, 3); } }
+  if (c.los) c.losT += dt; else c.losT = 0;
+  c.aiming = false; c.ready = 0.25; c.crouch = 0.22;
+  const pd = Math.hypot(P.x - d.root.x, P.z - d.root.z);
+  const sector = (dx, dz) => { const L = Math.hypot(dx, dz) || 1, a = [0, 0.7, -0.7, Math.PI][c.role] + Math.atan2(dx / L, dz / L) + Math.sin(simTime * 0.6 + c.role) * 0.25; d.look = { x: d.root.x + Math.sin(a) * 6, z: d.root.z + Math.cos(a) * 6 }; };
+  if (T.phase === 'hold') { swatHold(d, dt); c.ready = 0.1; return; }
+  if (T.phase === 'enter') { d.look = { x: d.root.x + 6, z: d.root.z }; swatGo(d, { x: OFC.x0 + 1.6 + (c.role >> 1) * 0.6, z: T.lift + (c.role & 1 ? 0.5 : -0.5) }, 1.4, dt); return; }
+  if (T.phase === 'stack' || T.phase === 'entry') {
+    const sp = T.phase === 'entry' && c.role === 2 && T.sweep ? T.sweep : T.spots[c.role], fast = T.phase === 'entry' && c.role < 3;
+    // (the third man goes in a beat after the first two)
+    if (T.phase === 'entry' && c.role === 2 && T.pt < 0.55) { d.glide(0, 0, dt, 6); return; }
+    const R = T.room, faceIn = { x: R.dx, z: R.dz - R.hall * 3 };
+    swatGo(d, sp, fast ? 2.4 : 1.6, dt, T.phase === 'stack' && Math.hypot(sp.x - d.root.x, sp.z - d.root.z) < 1.2 ? { x: R.dx, z: R.dz } : null);
+    if (T.phase === 'entry') { d.look = c.role === 3 ? { x: d.root.x, z: d.root.z + R.hall * 6 } : c.role === 2 && T.sweep ? { x: T.sweep.x, z: T.sweep.z } : faceIn; c.ready = 0.7; c.crouch = 0.3; }
+    else { d.look = { x: R.dx, z: R.dz }; c.crouch = 0.35; }
+    return;
+  }
+  if (T.phase === 'move' || T.phase === 'approach') {
+    // single file down the leader's track, a metre between men
+    if (d === lead) {
+      const g = T.goal || T.lkp || T.heard;
+      if (g) swatGo(d, g, 1.7, dt); else d.glide(0, 0, dt, 6);
+      const tr = T.trail, last = tr[tr.length - 1];
+      if (!last || Math.hypot(last.x - d.root.x, last.z - d.root.z) > 0.25) { tr.push({ x: d.root.x, z: d.root.z }); if (tr.length > 80) tr.shift(); }
+      sector(Math.sin(d.root.yaw), Math.cos(d.root.yaw));
+    } else {
+      const tr = T.trail; let want = idx * 1.05, at = null;
+      for (let i = tr.length - 1, acc = Math.hypot(tr[tr.length - 1]?.x - lead.root.x, tr[tr.length - 1]?.z - lead.root.z) || 0; i >= 0; i--) {
+        if (acc >= want) { at = tr[i]; break; }
+        if (i > 0) acc += Math.hypot(tr[i].x - tr[i - 1].x, tr[i].z - tr[i - 1].z);
+      }
+      at = at || tr[0] || { x: lead.root.x, z: lead.root.z };
+      swatGo(d, at, 2.0, dt);
+      sector(lead.root.x - d.root.x || Math.sin(d.root.yaw), lead.root.z - d.root.z || Math.cos(d.root.yaw));
+    }
+    return;
+  }
+  // ---- contact ----
+  const R = T.rules, threat = R === 'engage';
+  if (c.los) {
+    d.look = { x: tg.chest.x, z: tg.chest.z };
+    // stop, square up, shoulder the rifle; kneel for a long shot, crouch behind cover if it has some
+    const toCover = c.cover && Math.hypot(c.cover.x - d.root.x, c.cover.z - d.root.z) > 0.3;
+    c.blkFor = c.blkFor || 0;
+    if (toCover) swatGo(d, c.cover, 2.6, dt, P);
+    else if (c.blkFor > 0.8 && c.reloadT <= 0) {
+      // a teammate in its line for too long: it swings out to one side for a lane of its own
+      const sg = c.role & 1 ? 1 : -1, a = Math.atan2(d.root.x - P.x, d.root.z - P.z) + sg * 0.6, r = Math.max(4.5, pd * 0.8);
+      let fx = P.x + Math.sin(a) * r, fz = P.z + Math.cos(a) * r; const cl = navNearFree(fx, fz); if (cl >= 0) ({ x: fx, z: fz } = navXY(cl));
+      if (swatGo(d, { x: fx, z: fz }, 2.0, dt, P)) c.blkFor = 0;
+    } else if (R === 'arrest' && c.role < 2 && pd > 1.25) swatGo(d, { x: P.x, z: P.z }, 1.2, dt, P);
+    else if (R === 'warn' && c.role < 2 && pd > 7) swatGo(d, { x: P.x, z: P.z }, 1.1, dt, P);
+    else { swatHold(d, dt); d.turnTo(P.x, P.z, 3.6, dt); }
+    c.aiming = c.reloadT <= 0; c.crouch = c.cover && !toCover ? (c.fireT > 0.25 && !c.pair ? 0.85 : 0.2) : pd > 12 ? 0.55 : 0.25;
+    // muzzle discipline: whoever's in the way, it comes down off them
+    const m = swatMuzzle(d), blk = laneBlocked(d, m, tg.chest);
+    c.blkFor = blk ? c.blkFor + dt : Math.max(0, c.blkFor - dt * 0.5);
+    if (blk) { c.aiming = false; c.ready = 0.6; if (simTime - (c.blkT || -9) > 2.5) { c.blkT = simTime; swatSay(T, d, blk.cop ? '"Moving! Clear my line!"' : '"Civilian in the line!"', 'blk' + c.role, 4); }
+      // step aside to get a clear lane
+      const sx = -(tg.chest.z - d.root.z), sz = tg.chest.x - d.root.x, sl = Math.hypot(sx, sz) || 1, sg = c.role & 1 ? 1 : -1;
+      const tx = d.root.x + sx / sl * sg * 0.6, tz = d.root.z + sz / sl * sg * 0.6;
+      if (!c.cover && navFree(tx, tz) && !T.ops.some(o => o !== d && o.alive && Math.hypot(o.root.x - tx, o.root.z - tz) < 0.8)) d.glide(sx / sl * sg * 0.9, sz / sl * sg * 0.9, dt, 5); }
+    let err = Math.atan2(P.x - d.root.x, P.z - d.root.z) - d.root.yaw; err = Math.abs(Math.atan2(Math.sin(err), Math.cos(err)));
+    if (threat && !blk && c.reloadT <= 0 && !d.fatal && !c.kit.dropped && c.aimW > 0.85 && err < 0.2 && c.losT > 0.65 + (c.role % 2) * 0.15 && c.fireT <= 0) {
+      // an aimed pair, then a look: still up? again
+      const aimPt = clearLine(fromC(d.parts[J.head].body.position), tg.chest) ? tg.chest : tg.head;
+      c.pairShot = c.pair ? 1 : 0;
+      swatShoot(d, aimPt); c.pair = c.pair ? 0 : 1;
+      c.fireT = c.pair ? 0.2 + Math.random() * 0.06 : 0.75 + Math.random() * 0.5;
+      if (c.mag <= 0) { c.reloadT = 2.6; c.pair = 0; swatSay(T, d, '"Reloading!"', 'rl' + c.role, 3); const cv = swatCover(d); if (cv) c.cover = cv;
+        const buddy = able.find(o => o !== d && o.cop.los); if (buddy) swatSay(T, buddy, '"Covering!"', 'cv' + buddy.cop.role, 3); }
+    }
+    // being shot at from a distance (or hit): find something to get behind
+    if (threat && !c.cover && (simTime - c.hurtT < 3 || (swatUnderFire() && pd > 7)) && simTime - (c.coverT || -9) > 3) { c.coverT = simTime; c.cover = swatCover(d); }
+  } else {
+    // can't see you: flow toward you, high ready, spread out so they don't bunch in one doorway
+    c.cover = null;
+    const g = T.lkp || T.heard; c.ready = 0.6; c.crouch = 0.28;
+    if (g) {
+      const sideK = [0, 1, -1, 0][c.role], dx = g.x - d.root.x, dz = g.z - d.root.z, L = Math.hypot(dx, dz) || 1;
+      const gg = { x: g.x - dx / L * (1.2 + idx * 0.9) + (-dz / L) * sideK * 0.9, z: g.z - dz / L * (1.2 + idx * 0.9) + (dx / L) * sideK * 0.9 };
+      const buddyAhead = able.some(o => o !== d && o.cop.los);
+      swatGo(d, gg, buddyAhead ? 2.2 : 1.5, dt);
+      d.look = { x: g.x, z: g.z };
+    } else d.glide(0, 0, dt, 6);
+  }
+}
+const swatUnderFire = () => simTime - SWAT.lastShot < 2;
+function playerArrested(by) {
+  if (player.dead) return;
+  playerDown(by, null);
+  player.killer = by ? by.name : 'SWAT';
+  document.getElementById('downWho').textContent = 'Arrested by ' + player.killer;
+  downEl.firstElementChild.textContent = 'Arrested';
+  events.shift(); logEvent('You', 'cuffed and arrested by ' + player.killer, 'police');
+}
+function syncSwat() {
+  const T = SWAT.team; if (!T) return;
+  for (const d of T.ops.concat(T.old || [])) if (!d.gone && d.cop) {
+    swatKitSync(d);
+    const k = d.cop.kit; if (k.gunBody) { k.gun.position.copy(k.gunBody.position); k.gun.quaternion.copy(k.gunBody.quaternion); }
+  }
+}
+function clearSwat() {
+  const T = SWAT.team;
+  if (T) for (const d of T.ops.concat(T.old || [])) if (!d.gone) removeOfficer(d);
+  SWAT.team = null; SWAT.dispatchT = -1; SWAT.lastShot = -99; SWAT.waves = 0;
+  for (const f of SWAT.flashes) scene.remove(f.s); SWAT.flashes.length = 0;
+}
+// a round on the plates: it doesn't go in (a hard shove, a bruise, a wince), and the man gets behind something
+function swatArmour(d, part, nrm, W) {
+  const n = part.seg.n; if (n !== 'chest' && !(n === 'abdomen' && W.key !== 'rifle')) return false;
+  const b = d.parts[J.chest].body, f = new THREE.Vector3(0, 0, 1).applyQuaternion(_pq.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w));
+  return n === 'abdomen' || Math.abs(nrm.dot(f)) > 0.45;                         // (the plates are front and back, not the sides)
+}
+function swatPlateHit(d, part, pt, dir, W) {
+  part.body.applyImpulse(toC(dir.clone().multiplyScalar(9 * (W.push || 1))), toC(pt).vsub(part.body.position)); part.body.wakeUp();
+  spawnPuff(pt.x, pt.y, pt.z, '#8a8a82', 0.2, 0.3, 0.2);
+  d.bruise('a round stopped by the ' + (part.seg.n === 'chest' ? 'plate' : 'vest'), 3, part.seg.n); d.hp -= 3;
+  d.cop.hurtT = simTime;
+  if (simTime - (d.plateLog || -99) > 4) { d.plateLog = simTime; logEvent(d.name, 'hit in the ' + (part.seg.n === 'chest' ? 'plate: it holds' : 'vest: it holds'), 'hit'); }
 }
 
 // ================= cars you can drive (the open world) =================
@@ -14982,6 +15441,7 @@ const pending = [];
 function simStep(dt, rdt) {
   { const t = performance.now(); for (const d of dummies) d.update(dt); PERF.ai += performance.now() - t; }
   updatePolice(dt);
+  updateSwat(dt);
   streamTick();
   worldCarsTick(dt);
   warehouseTick(dt);
@@ -14995,6 +15455,7 @@ function simStep(dt, rdt) {
   while (pending.length) pending.shift()();
   for (const d of dummies) d.syncMeshes();
   syncPolice();
+  syncSwat();
   for (const c of crates) { c.mesh.position.copy(c.body.position); c.mesh.quaternion.copy(c.body.quaternion); }
   for (let i = grenades.length - 1; i >= 0; i--) {
     const g = grenades[i]; g.fuse -= dt;
@@ -15274,7 +15735,7 @@ function hud(now) {
       ? '<li class="tip">You have $300 and your fists. AMMO &amp; ARMS is across the street: look at a gun on the wall and press E to buy it.</li><li class="tip">QUIK MART and CORNER STORE each have $1,000 in the till — hold still at the register. The alarm calls the police.</li>'
       : MAP.id === 'city'
       ? '<li class="tip">The motorcycle is at the kerb in front of you. People jump out of its way if they see it coming.</li><li class="tip">Gunfire makes people run and hide — and five seconds later a patrol car is on its way.</li>'
-      : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li>'
+      : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li><li class="tip">A shot fired up here brings a SWAT team up in the lifts 15 seconds later. They clear the floor room by room. Keep shooting, or point a gun at one of them, and they shoot back. Switch to your fists (6) and they cuff you instead. Their plates stop chest shots, so aim for the head and limbs.</li>'
       : MAP.id === 'warehouse' ? '<li class="tip">The office doors open with E; the stairs beside them go up to the mezzanine walkway.</li><li class="tip">Office windows are real glass: see through them, or shoot them out.</li><li class="tip">The motorcycle is by the loading dock.</li>'
       : '<li class="tip">The motorcycle is parked behind you. Dummies on the tower take the stairs when they run.</li><li class="tip">A bullet can’t knock anyone down: they flinch, then decide (or their body decides) whether to fall.</li>';
     return;
