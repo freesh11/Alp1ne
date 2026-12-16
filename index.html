@@ -9288,7 +9288,11 @@ world.addEventListener('preStep', () => {
     if (S <= 0.001) continue;
     const local = d.localMode, hold = d.hold;
     const muscle = !local && d.state === 'stand' && d.alive && !(grab && grab.dummy === d);
-    if (muscle) muscleStand(d, S);
+    // (walking and running, the trunk is held to the planned stride again, blended in with speed: the steps are planned, not
+    // placed where the body's balance needs them, and with only the floor holding it the trunk flopped about mid-stride)
+    // (and handed back slowly once it stops, over ~1.2 s, as it comes to rest: at once, it lurched with the stride's momentum)
+    const mvW = d.mvS = muscle ? Math.max(d.pg && d.pgW > 0.5 ? clamp((d.pg.speed - 0.05) / 0.25, 0, 1) : 0, (d.mvS || 0) - 1 / (PHYS_HZ * 1.2)) : 0;
+    if (muscle && mvW < 1) muscleStand(d, S, 1 - mvW);
     for (let i = 0; i < d.parts.length; i++) {
       const part = d.parts[i], b = part.body;
       let s = S * part.str;
@@ -9301,7 +9305,7 @@ world.addEventListener('preStep', () => {
       if (d.state === 'throes' && (part.seg.zone === 'torso' || part.seg.zone === 'pelvis')) s *= 0.35;   // and the back goes slack: no holding itself curled up
       if (s <= 0.001) continue;
       const pelvis = i === 0;
-      if (muscle && (pelvis || part.seg.zone === 'torso')) continue;          // (standing: the hips and trunk are the floor's and their own muscles')
+      if (muscle && (pelvis || part.seg.zone === 'torso')) { if (mvW <= 0) continue; s *= mvW; }   // (standing: the hips and trunk are the floor's and their own muscles')
       if (local && d.fallSup > 0 && d.state === 'fall') b.force.y += b.mass * G * d.fallSup;
       if (local && pelvis) continue;
       if (!local) {
@@ -9377,7 +9381,7 @@ function hullMargin(pts, x, z) {
   _hm.m = m; return m;
 }
 console.assert(hullMargin([[0, 0], [1, 0], [1, 1], [0, 1]], 0.5, 0.5) > 0.49 && hullMargin([[0, 1], [1, 1], [1, 0], [0, 0]], 2, 0.5) < -0.9 && Math.abs(_hm.x - 1) < 1e-9, 'hullMargin');
-function muscleStand(d, S) {
+function muscleStand(d, S, W = 1) {
   chainLoads(d);
   const c = d.cl, P = d.parts, N = P.length, M = c.M[0], pel = P[0], pb = pel.body;
   c.felt = 1;
@@ -9386,7 +9390,7 @@ function muscleStand(d, S) {
   for (let i = 1; i < N; i++) {
     const part = P[i], b = part.body; if (part.seg.zone !== 'torso') continue;
     up += b.mass;
-    const s = S * part.str; if (s <= 0.001) continue;
+    const s = S * part.str * W; if (s <= 0.001) continue;
     P[part.seg.pi].tq.conjugate(_qh); _qh.mult(part.tq, _qh2); P[part.seg.pi].body.quaternion.mult(_qh2, _qh);
     b.quaternion.conjugate(_qc); _qh.mult(_qc, _qe);
     if (_qe.w < 0) { _qe.x = -_qe.x; _qe.y = -_qe.y; _qe.z = -_qe.z; _qe.w = -_qe.w; }
@@ -9403,7 +9407,12 @@ function muscleStand(d, S) {
     const ax = fb.position.x - _jp.x, az = fb.position.z - _jp.z, al = Math.hypot(ax, az) || 1, ux = ax / al, uz = az / al;
     for (const [x, z] of [[_jp.x - ux * 0.05, _jp.z - uz * 0.05], [fb.position.x + ux * 0.1, fb.position.z + uz * 0.1]]) for (const sd of [1, -1]) pts.push([x - uz * 0.045 * sd, z + ux * 0.045 * sd]);
   }
-  if (!pts.length) return;                                                   // (nothing under it: it falls)
+  // on the move, the stride carries it: the planned steps put a foot under it in time, and a running stride's push sends the
+  // hips up over the flight (shortcut: support and uprightness come from the plan while walking or running, not from where
+  // the feet really land; upgrade if steps are ever placed from the body's real capture point)
+  const mv = d.mvS || 0;
+  if (mv > 0) capSum = Math.max(capSum, mv * (d.legCap('L') + d.legCap('R')) * 0.5);
+  if (!pts.length && !mv) return;                                            // (nothing under it: it falls)
   // the push up through the legs into the hips: the weight they carry (all but the legs themselves), and a spring and damper
   // toward where the plan has the hips; never a pull, no more than the legs have, no more sideways than the soles grip
   const wl = 9, m7 = M * 0.7, kp = wl * wl * m7 * S, kd = 2 * wl * m7 * S, tp = pel.tp, tv = pel.tv, F = _ms.f;
@@ -9414,23 +9423,23 @@ function muscleStand(d, S) {
   // centre of mass: an inverted pendulum. It can shift its weight anywhere on its feet to brake or move itself, but no further:
   // pushed out past the edge of its feet, that same push drives it on over (it has to step)
   const cx = c.S[0] / M, cy = c.S[1] / M, cz = c.S[2] / M, h = Math.max(0.3, cy - groundY(cx, cz, pb.position.y + 0.3));
-  if (F.y > 1 && !(d.pg && d.pg.speed > 0.5)) {    // shortcut: only standing still or shuffling; on the move the planned steps carry it (their placement isn't worked out from this yet)
+  if (F.y > 1 && mv < 1) {                                                  // (standing or shuffling; fades out as the stride takes over)
     const wx = cx - F.x * h / F.y, wz = cz - F.z * h / F.y;
-    if (pts.length >= 3 && hullMargin(pts, wx, wz) < 0) { F.x = F.y * (cx - _hm.x) / h; F.z = F.y * (cz - _hm.z) / h; }
+    if (pts.length >= 3 && hullMargin(pts, wx, wz) < 0) { F.x += (F.y * (cx - _hm.x) / h - F.x) * (1 - mv); F.z += (F.y * (cz - _hm.z) / h - F.z) * (1 - mv); }
   }
   const fh = Math.hypot(F.x, F.z), fmax = 0.8 * F.y;
   if (fh > fmax) { F.x *= fmax / fh; F.z *= fmax / fh; }                    // (and the soles slip past what they grip)
-  pb.force.x += F.x; pb.force.y += F.y; pb.force.z += F.z;
+  pb.force.x += F.x * W; pb.force.y += F.y * W; pb.force.z += F.z * W;
   // holding the trunk upright, by leaning against its feet: all it wants while its centre of mass is over them, fading to
   // nothing a few centimetres past their edge (then only a turn on the spot is left: the soles still grip)
-  const mg = pts.length >= 3 ? hullMargin(pts, cx, cz) : -1, keep = pts.length < 3 ? 0.35 : clamp(1 + mg / 0.04, 0, 1);
+  const mg = pts.length >= 3 ? hullMargin(pts, cx, cz) : -1, keep = Math.max(mv, pts.length < 3 ? 0.35 : clamp(1 + mg / 0.04, 0, 1));
   d.balKeep = keep;
   pel.tq.mult(pb.quaternion.conjugate(_qc), _qe);
   if (_qe.w < 0) { _qe.x = -_qe.x; _qe.y = -_qe.y; _qe.z = -_qe.z; _qe.w = -_qe.w; }
   const sh = Math.hypot(_qe.x, _qe.y, _qe.z), k = sh > 1e-6 ? 2 * Math.atan2(sh, _qe.w) / sh : 2, wa = 24, av = pb.angularVelocity;
   _va.set(wa * wa * _qe.x * k - 2 * wa * av.x, wa * wa * _qe.y * k - 2 * wa * av.y, wa * wa * _qe.z * k - 2 * wa * av.z);
   pb.quaternion.conjugate(_qc); _qc.vmult(_va, _vb);
-  _vb.set(_vb.x * pb.inertia.x * S, _vb.y * pb.inertia.y * S, _vb.z * pb.inertia.z * S);
+  _vb.set(_vb.x * pb.inertia.x * S * W, _vb.y * pb.inertia.y * S * W, _vb.z * pb.inertia.z * S * W);
   pb.quaternion.vmult(_vb, _va);
   const grip = Math.min(1, capSum);
   pb.torque.x += _va.x * keep * grip; pb.torque.y += _va.y * grip; pb.torque.z += _va.z * keep * grip;
