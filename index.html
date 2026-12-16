@@ -798,7 +798,7 @@ world.defaultContactMaterial.contactEquationStiffness = 5e7;
 world.defaultContactMaterial.contactEquationRelaxation = 4;
 // soles slide a little on concrete so walking feet don't drag and stretch the ankles
 const groundMat = new CANNON.Material('ground'), footMat = new CANNON.Material('foot');
-world.addContactMaterial(new CANNON.ContactMaterial(groundMat, footMat, { friction: 0.12, restitution: 0.02, contactEquationStiffness: 5e7, contactEquationRelaxation: 4 }));
+world.addContactMaterial(new CANNON.ContactMaterial(groundMat, footMat, { friction: 0.9, restitution: 0.02, contactEquationStiffness: 5e7, contactEquationRelaxation: 4 }));
 
 // ================= the map: everything static, rebuilt when you pick a map =================
 const MAP = { id: null, group: null, bodies: [], fog: 0.006, name: '' };
@@ -6572,17 +6572,17 @@ class Dummy {
     if (!P0.hasT) { this.balW = 0; return false; }
     // against where its muscles are steering the hips (and how fast), not where the plan is
     const px = pb.position.x - P0.tp.x, pz = pb.position.z - P0.tp.z;                    // pushed off where its muscles hold it…
-    const dvx = clamp(pb.velocity.x - P0.tv.x, -0.8, 0.8), dvz = clamp(pb.velocity.z - P0.tv.z, -0.8, 0.8);   // …and still going that way
+    const dvx = clamp(pb.velocity.x - P0.tv.x, -2.5, 2.5), dvz = clamp(pb.velocity.z - P0.tv.z, -2.5, 2.5);   // …and still going that way (its real capture point: a hard shove carries it past what a step can catch)
     const ex = px + dvx * 0.31, ez = pz + dvz * 0.31;
     const e = Math.hypot(ex, ez); this.balE = e;
     this.balW += (smooth((e - 0.07) / 0.3) - this.balW) * Math.min(1, dt * 10);
     if (e > 1e-4) { this.balDir.x = ex / e; this.balDir.z = ez / e; }
     const ep = Math.hypot(px, pz);
-    if (ep > 0.08) { const k = (ep - 0.08) / ep * Math.min(1, dt * 8); R.x += px * k; R.z += pz * k; }   // a catch step: the feet go where the body has been pushed
-    const cap = Math.min(this.legCap('L'), this.legCap('R')), lim = 0.3 + 0.4 * cap;
+    if (ep > 0.08) { const k = Math.min((ep - 0.08) / ep * Math.min(1, dt * 8), 1.6 * dt / ep); R.x += px * k; R.z += pz * k; }   // a catch step: the feet go where the body has been pushed, no faster than stumbling feet can (~1.6 m/s)
+    const cap = Math.min(this.legCap('L'), this.legCap('R')), lim = 0.22 + 0.33 * cap;   // (about what one quick step can catch)
     if (e > lim) {
       this.balOver += dt;
-      if (this.balOver > 0.12) { this.balOver = 0; logEvent(this.name, 'loses its balance', 'hit'); this.fall(ex / e, ez / e, Math.min(2.5, Math.hypot(pb.velocity.x, pb.velocity.z)), 0); return true; }
+      if (this.balOver > 0.12) { this.balOver = 0; logEvent(this.name, 'loses its balance', 'hit'); this.fall(ex / e, ez / e, 0, 0, 0.6 + Math.min(1.2, Math.hypot(pb.velocity.x, pb.velocity.z) * 0.4)); return true; }   // (it already has all the speed the shove gave it)
     } else this.balOver = Math.max(0, this.balOver - dt);
     return false;
   }
@@ -9269,7 +9269,7 @@ function jointMuscle(d, i, part, b, s, ex, ey, ez) {
   const wa = 9, ka = Math.min(s * I * wa * wa, 0.1 * Ib * PHYS_HZ * PHYS_HZ), kd = Math.min(s * I * 2 * wa, 0.35 * Ib * PHYS_HZ);
   const wx = b.angularVelocity.x - par.angularVelocity.x, wy = b.angularVelocity.y - par.angularVelocity.y, wz = b.angularVelocity.z - par.angularVelocity.z;
   // its weight, at its centre of mass; a chain already lying on the ground isn't held up (or it would lift itself off it)
-  const cy = c.S[i * 3 + 1] / M - c.gy, F = c.on[i] ? 0 : M * G * c.felt * s * smooth((cy - 0.14) / 0.22) * (d.state === 'fall' ? 1 : 0.35), rx = c.S[i * 3] / M - _jp.x, rz = c.S[i * 3 + 2] / M - _jp.z;
+  const cy = c.S[i * 3 + 1] / M - c.gy, F = c.on[i] ? 0 : M * G * c.felt * s * smooth((cy - 0.14) / 0.22) * (d.state === 'fall' || !d.localMode ? 1 : 0.35), rx = c.S[i * 3] / M - _jp.x, rz = c.S[i * 3 + 2] / M - _jp.z;
   let tx = ka * ex - kd * wx - rz * F, ty = ka * ey - kd * wy, tz = ka * ez - kd * wz + rx * F;
   const z = part.seg.zone, tm = Math.hypot(tx, ty, tz), cap = (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6);   // (what a person's muscles can do at that joint, N·m)
   if (tm > cap) { const k = cap / tm; tx *= k; ty *= k; tz *= k; }
@@ -9287,6 +9287,8 @@ world.addEventListener('preStep', () => {
     const S = d.effStr;
     if (S <= 0.001) continue;
     const local = d.localMode, hold = d.hold;
+    const muscle = !local && d.state === 'stand' && d.alive && !(grab && grab.dummy === d);
+    if (muscle) muscleStand(d, S);
     for (let i = 0; i < d.parts.length; i++) {
       const part = d.parts[i], b = part.body;
       let s = S * part.str;
@@ -9299,6 +9301,7 @@ world.addEventListener('preStep', () => {
       if (d.state === 'throes' && (part.seg.zone === 'torso' || part.seg.zone === 'pelvis')) s *= 0.35;   // and the back goes slack: no holding itself curled up
       if (s <= 0.001) continue;
       const pelvis = i === 0;
+      if (muscle && (pelvis || part.seg.zone === 'torso')) continue;          // (standing: the hips and trunk are the floor's and their own muscles')
       if (local && d.fallSup > 0 && d.state === 'fall') b.force.y += b.mass * G * d.fallSup;
       if (local && pelvis) continue;
       if (!local) {
@@ -9340,6 +9343,98 @@ world.addEventListener('preStep', () => {
     }
   }
 });
+
+// ---- standing on its own two feet ----
+// No invisible strings on the trunk, arms or head: every joint's muscles turn it toward the planned pose and hold up the
+// weight of whatever hangs beyond it, as they do in a fall, so an arm swings and a trunk sways with its real weight and
+// momentum. What holds the body up is the floor, through whichever feet are on it, and only the way a floor can: it pushes and
+// never pulls; sideways only as far as the soles grip; no harder than the legs on it can push (a hurt leg gives). And a body
+// keeps itself upright only while its centre of mass is over its feet: pushed past the edge of them it has nothing to right
+// itself against, and it tips. It must step, or it goes over.
+// shortcut: the legs still place the feet where the gait plans them, and carry the floor's push to the hips as stiff struts;
+// hip, knee and ankle each holding the body up bucked and buzzed at 60 Hz. Upgrade with a smaller physics step.
+const _ms = { f: new CANNON.Vec3() };
+const LEGS = [['footL', 'L'], ['footR', 'R']];
+// how far (x, z) is inside the convex hull of pts ([x, z] pairs) (negative: outside by that much), and the nearest point of it
+const _hm = { m: 0, x: 0, z: 0 };
+function hullMargin(pts, x, z) {
+  const H = []; let p = pts.reduce((a, b) => b[0] < a[0] ? b : a);                // (gift wrap: a handful of points)
+  do { H.push(p); let q = pts[0] === p ? pts[1] : pts[0]; for (const r of pts) { const cr = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); if (cr < 0) q = r; } p = q; } while (p !== H[0] && H.length <= pts.length);
+  let m = Infinity, ar = 0, bd = Infinity;
+  for (let i = 0; i < H.length; i++) { const a = H[i], b = H[(i + 1) % H.length]; ar += a[0] * b[1] - b[0] * a[1]; }
+  const sg = ar > 0 ? 1 : -1;                                                // (whichever way round the wrap went)
+  _hm.x = x; _hm.z = z;
+  for (let i = 0; i < H.length; i++) {
+    const a = H[i], b = H[(i + 1) % H.length], dx = b[0] - a[0], dz = b[1] - a[1], L2 = Math.max(1e-12, dx * dx + dz * dz);
+    m = Math.min(m, sg * (dx * (z - a[1]) - dz * (x - a[0])) / Math.sqrt(L2));
+    const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L2, 0, 1), px = a[0] + dx * t, pz = a[1] + dz * t, dd = (px - x) ** 2 + (pz - z) ** 2;
+    if (dd < bd) { bd = dd; if (m < 0) { _hm.x = px; _hm.z = pz; } }
+  }
+  if (m < 0) { // (the nearest edge point, found again now that we know it's outside)
+    bd = Infinity;
+    for (let i = 0; i < H.length; i++) { const a = H[i], b = H[(i + 1) % H.length], dx = b[0] - a[0], dz = b[1] - a[1], L2 = Math.max(1e-12, dx * dx + dz * dz), t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L2, 0, 1), px = a[0] + dx * t, pz = a[1] + dz * t, dd = (px - x) ** 2 + (pz - z) ** 2; if (dd < bd) { bd = dd; _hm.x = px; _hm.z = pz; } }
+  }
+  _hm.m = m; return m;
+}
+console.assert(hullMargin([[0, 0], [1, 0], [1, 1], [0, 1]], 0.5, 0.5) > 0.49 && hullMargin([[0, 1], [1, 1], [1, 0], [0, 0]], 2, 0.5) < -0.9 && Math.abs(_hm.x - 1) < 1e-9, 'hullMargin');
+function muscleStand(d, S) {
+  chainLoads(d);
+  const c = d.cl, P = d.parts, N = P.length, M = c.M[0], pel = P[0], pb = pel.body;
+  c.felt = 1;
+  // the trunk, arms and head: their joints, toward the planned pose as the parent bone really is
+  let up = pb.mass;
+  for (let i = 1; i < N; i++) {
+    const part = P[i], b = part.body; if (part.seg.zone !== 'torso') continue;
+    up += b.mass;
+    const s = S * part.str; if (s <= 0.001) continue;
+    P[part.seg.pi].tq.conjugate(_qh); _qh.mult(part.tq, _qh2); P[part.seg.pi].body.quaternion.mult(_qh2, _qh);
+    b.quaternion.conjugate(_qc); _qh.mult(_qc, _qe);
+    if (_qe.w < 0) { _qe.x = -_qe.x; _qe.y = -_qe.y; _qe.z = -_qe.z; _qe.w = -_qe.w; }
+    const sh = Math.hypot(_qe.x, _qe.y, _qe.z), k = sh > 1e-6 ? 2 * Math.atan2(sh, _qe.w) / sh : 2;
+    jointMuscle(d, i, part, b, s, _qe.x * k, _qe.y * k, _qe.z * k);
+  }
+  // the feet down (on the floor, or within a few centimetres: it reaches for it) that the gait isn't swinging: heel to toe, a foot wide
+  const pts = []; let capSum = 0;
+  for (const [ft, L] of LEGS) {
+    const fp = P[J[ft]], fb = fp.body, sw = d.pg && d.pgW > 0.5 && d.pg.feet[L === 'L' ? 0 : 1].sw;
+    if (sw || !(TOUCHING.has(fb.id) || fb.position.y - groundY(fb.position.x, fb.position.z, fb.position.y + 0.3) < 0.11)) continue;
+    capSum += d.legCap(L);
+    fb.quaternion.vmult(fp.pivB, _jp); _jp.vadd(fb.position, _jp);               // the ankle
+    const ax = fb.position.x - _jp.x, az = fb.position.z - _jp.z, al = Math.hypot(ax, az) || 1, ux = ax / al, uz = az / al;
+    for (const [x, z] of [[_jp.x - ux * 0.05, _jp.z - uz * 0.05], [fb.position.x + ux * 0.1, fb.position.z + uz * 0.1]]) for (const sd of [1, -1]) pts.push([x - uz * 0.045 * sd, z + ux * 0.045 * sd]);
+  }
+  if (!pts.length) return;                                                   // (nothing under it: it falls)
+  // the push up through the legs into the hips: the weight they carry (all but the legs themselves), and a spring and damper
+  // toward where the plan has the hips; never a pull, no more than the legs have, no more sideways than the soles grip
+  const wl = 9, m7 = M * 0.7, kp = wl * wl * m7 * S, kd = 2 * wl * m7 * S, tp = pel.tp, tv = pel.tv, F = _ms.f;
+  const ty = Math.max(tp.y, groundY(tp.x, tp.z, pb.position.y + 0.3) + 0.03);
+  F.set(kp * (tp.x - pb.position.x) - kd * (pb.velocity.x - tv.x), up * G + kp * (ty - pb.position.y) - kd * (pb.velocity.y - tv.y), kp * (tp.z - pb.position.z) - kd * (pb.velocity.z - tv.z));
+  F.y = clamp(F.y, 0, Math.min(2.4, capSum * 1.3) * M * G);
+  // sideways, the floor pushes along the line from where the weight is on the soles (the centre of pressure) up through the
+  // centre of mass: an inverted pendulum. It can shift its weight anywhere on its feet to brake or move itself, but no further:
+  // pushed out past the edge of its feet, that same push drives it on over (it has to step)
+  const cx = c.S[0] / M, cy = c.S[1] / M, cz = c.S[2] / M, h = Math.max(0.3, cy - groundY(cx, cz, pb.position.y + 0.3));
+  if (F.y > 1 && !(d.pg && d.pg.speed > 0.5)) {    // shortcut: only standing still or shuffling; on the move the planned steps carry it (their placement isn't worked out from this yet)
+    const wx = cx - F.x * h / F.y, wz = cz - F.z * h / F.y;
+    if (pts.length >= 3 && hullMargin(pts, wx, wz) < 0) { F.x = F.y * (cx - _hm.x) / h; F.z = F.y * (cz - _hm.z) / h; }
+  }
+  const fh = Math.hypot(F.x, F.z), fmax = 0.8 * F.y;
+  if (fh > fmax) { F.x *= fmax / fh; F.z *= fmax / fh; }                    // (and the soles slip past what they grip)
+  pb.force.x += F.x; pb.force.y += F.y; pb.force.z += F.z;
+  // holding the trunk upright, by leaning against its feet: all it wants while its centre of mass is over them, fading to
+  // nothing a few centimetres past their edge (then only a turn on the spot is left: the soles still grip)
+  const mg = pts.length >= 3 ? hullMargin(pts, cx, cz) : -1, keep = pts.length < 3 ? 0.35 : clamp(1 + mg / 0.04, 0, 1);
+  d.balKeep = keep;
+  pel.tq.mult(pb.quaternion.conjugate(_qc), _qe);
+  if (_qe.w < 0) { _qe.x = -_qe.x; _qe.y = -_qe.y; _qe.z = -_qe.z; _qe.w = -_qe.w; }
+  const sh = Math.hypot(_qe.x, _qe.y, _qe.z), k = sh > 1e-6 ? 2 * Math.atan2(sh, _qe.w) / sh : 2, wa = 24, av = pb.angularVelocity;
+  _va.set(wa * wa * _qe.x * k - 2 * wa * av.x, wa * wa * _qe.y * k - 2 * wa * av.y, wa * wa * _qe.z * k - 2 * wa * av.z);
+  pb.quaternion.conjugate(_qc); _qc.vmult(_va, _vb);
+  _vb.set(_vb.x * pb.inertia.x * S, _vb.y * pb.inertia.y * S, _vb.z * pb.inertia.z * S);
+  pb.quaternion.vmult(_vb, _va);
+  const grip = Math.min(1, capSum);
+  pb.torque.x += _va.x * keep * grip; pb.torque.y += _va.y * grip; pb.torque.z += _va.z * keep * grip;
+}
 
 // ---- after every physics sub-step: keep every joint connected, cap runaway speeds ----
 const _jA = new CANNON.Vec3(), _jB = new CANNON.Vec3(), _jE = new CANNON.Vec3(), _jR = new CANNON.Vec3(), _jV = new CANNON.Vec3(), _jW = new CANNON.Vec3();
