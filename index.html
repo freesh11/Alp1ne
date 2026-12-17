@@ -528,7 +528,7 @@ const LABEL = { pelvis: 'pelvis', abdomen: 'stomach', chest: 'chest', head: 'hea
 // A bullet carries ~3–6 N·s (9 mm ≈ 5, 5.56 ≈ 3.6): about 0.05 m/s for a whole body, so it can't knock anyone down
 // (Karger & Kneubuehl 1996). These are ~2× that, so the struck limb visibly jolts; what makes people fold, flinch and
 // fall is their own nervous system (below), not the hit.
-const IMPULSE = { pelvis: 7, torso: 7, head: 3.5, arm: 3.5, leg: 4.5 };
+const IMPULSE = { pelvis: 3.7, torso: 3.7, head: 3.7, arm: 3.7, leg: 3.7 };   // N·s: a bullet's own momentum (5.56: 4 g at 940 m/s), wherever it lands; a hit jolts, it doesn't throw
 // how hard a hit shoves the whole body (m/s), which the dummy then has to catch with its feet
 const PUSH = { pelvis: 0.12, torso: 0.12, head: 0.06, arm: 0.04, leg: 0.06 };      // (never enough to topple: legs, nerves and fear do that)
 let UPPER_L = 0.28, LOWER_L = 0.31;
@@ -6704,7 +6704,7 @@ class Dummy {
       const ch = this.parts[J.chest].body, sh = toC(seg.p.clone().sub(SEGS[J.chest].c)); ch.quaternion.vmult(sh, sh);
       ch.applyImpulse(toC(dir.clone().multiplyScalar(IMPULSE.arm * 0.9 * wpn.push * dim)), sh);
     }
-    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.15 : 0.5) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
+    if (zone === 'torso' || zone === 'pelvis') { const hv = this.parts[J.head].body.velocity, k = (wpn.pellet ? 0.05 : 0.15) * wpn.push * dim; hv.x += dir.x * k; hv.z += dir.z * k; }   // the head whips with a body hit
     { const k = wpn.pellet ? 0.8 : 1, i0 = J[seg.n]; part.kick = Math.max(part.kick, k);
       for (const q of this.parts) if (q.seg.pi === i0 || J[q.seg.n] === seg.pi) q.kick = Math.max(q.kick, k * 0.7);
       for (const q of this.parts) q.kick = Math.max(q.kick, 0.25 * k); }
@@ -6959,21 +6959,26 @@ class Dummy {
     this.downNeed = 2 + this.pain * 3 + (100 - this.hp) / 25 + this.attempts * 1.5 + Math.random() * 1.5;
     this.gu = null; this.crawl = null; this.shock = null; this.startle = null;
     this.fear = Math.min(1, this.fear + 0.25);
-    const pv = this.parts[0].body.velocity, hs = Math.hypot(pv.x, pv.z) + speed * 0.4;       // (how fast it was already going: running, it tumbles)
-    if (speed) for (const p of this.parts) { const k = p.seg.zone === 'leg' ? 0.35 : 1; p.body.velocity.x += dx * speed * k; p.body.velocity.z += dz * speed * k; }
+    // Only a real blow (a car, a blast) adds speed to the body. Anything else (shot, tripped, off balance, dying) goes down
+    // with just the speed it already had: the legs stop holding it and gravity takes it over, slowly at first, as a person does
+    const impact = !!opts.impact;
+    const pv = this.parts[0].body.velocity, hs = Math.hypot(pv.x, pv.z) + (impact ? speed * 0.4 : 0);   // (how fast it was already going: running, it tumbles)
+    if (speed && impact) for (const p of this.parts) { const k = p.seg.zone === 'leg' ? 0.35 : 1; p.body.velocity.x += dx * speed * k; p.body.velocity.z += dz * speed * k; }
     const pf = this.parts[J.pelvis].body.quaternion.vmult(_fwZ), back = pf.x * dx + pf.z * dz < -0.3;
     const mode = opts.mode || (hs > 2.5 ? 'tumble' : back ? 'back' : 'catch');
     this.fb = { mode, t: 0, hit: false, hitT: 0, dir: { x: dx, z: dz }, dying: !!opts.dying, roll: 0, side: Math.random() < 0.5 ? 1 : -1 };
     if (mode === 'knees') {                                                                // sinks onto its knees first; over it goes from there
       this.fallSup = 0.3; for (const p of this.parts) { p.body.velocity.x *= 0.3; p.body.velocity.z *= 0.3; } return; }
-    this.tipOver(dx, dz, om ?? 0.6 + Math.random() * 0.4 + Math.min(1.2, speed * 0.4) + (mode === 'tumble' ? 0.6 : 0));   // (the knees fold as it goes, so it needs less of a push over)
+    if (impact) this.tipOver(dx, dz, om ?? 0.6 + Math.random() * 0.4 + Math.min(1.2, speed * 0.4) + (mode === 'tumble' ? 0.6 : 0));
+    else this.tipOver(dx, dz, Math.min(om ?? 0.2, 0.25) * (0.8 + Math.random() * 0.4));   // (a lean, to pick which way: the rest is gravity)
   }
   // tripped while running (a foot caught on something, or a leg shot out from under it): over it goes with all its speed;
   // then, like the sprinter who fell off the start, it scrambles straight back up and runs on the way it was going
   trip(dx, dz, speed, why) {
     if (!this.alive) return;
     const run = { speed: Math.max(this.moveSpeed, this.pg ? this.pg.speed : 0), target: this.target, mood: this.mood, yaw: this.root.yaw };
-    this.fall(dx, dz, speed, 0, 0.9 + Math.min(1.2, run.speed * 0.25));
+    this.fall(dx, dz, 0, 0, 0);
+    for (const p of this.parts) if (/^foot|^shin/.test(p.seg.n)) { const v = p.body.velocity, k = p.seg.n[0] === 'f' ? 0 : 0.4; v.x *= k; v.z *= k; }   // (caught: the foot stops dead, and the running body pivots over it)
     this.runOn = run; this.downNeed = 0.25 + this.pain * 1.5 + Math.random() * 0.4;
     logEvent(this.name, why === 'shot' ? 'goes down mid-stride' : 'trips and goes sprawling', why === 'shot' ? 'hit' : 'mood');
   }
@@ -6991,7 +6996,8 @@ class Dummy {
     const tilt = 0.6 * fb.side, c0 = Math.cos(tilt), s0 = Math.sin(tilt);
     const px = fb.dir.z, pz = -fb.dir.x, ax = px * c0 + fb.dir.x * s0, az = pz * c0 + fb.dir.z * s0;   // up × the way it's going, turned toward a shoulder
     this.com(_gv1, _gv2);
-    const v = Math.max(1.2, _gv2.x * fb.dir.x + _gv2.z * fb.dir.z), w = Math.min(7, v / 0.45) * smooth(fb.roll / 0.25);
+    const v = _gv2.x * fb.dir.x + _gv2.z * fb.dir.z; if (v < 0.5) return;   // (rolls only with speed it really has)
+    const w = Math.min(7, v / 0.45) * smooth(fb.roll / 0.25);
     let cur = 0; for (const p of this.parts) cur += (p.body.angularVelocity.x * ax + p.body.angularVelocity.z * az) * p.body.mass;
     const k = Math.min(1, dt * 8) * (w - cur / this.totalMass); if (k <= 0) return;
     for (const p of this.parts) {
@@ -7389,7 +7395,7 @@ class Dummy {
         }
         // on its knees: a moment there, swaying, then over it goes
         if (fb.mode === 'knees' && (kneeY < 0.14 || fb.t > 1.1) && !fb.over) { fb.over = fb.t; }
-        if (fb.over && fb.t > fb.over + 0.35 + (fb.dying ? 0.2 : 0) && fb.mode === 'knees') { fb.mode = 'limp'; this.fallSup = 0; this.tipOver(fb.dir.x, fb.dir.z, 0.85, 'shin'); }
+        if (fb.over && fb.t > fb.over + 0.35 + (fb.dying ? 0.2 : 0) && fb.mode === 'knees') { fb.mode = 'limp'; this.fallSup = 0; this.tipOver(fb.dir.x, fb.dir.z, 0.25, 'shin'); }
         if (fb.roll > 0) this.rollAssist(fb, dt);
         // how hard the muscles work: reaching out on the way down, giving at the landing, the dying barely at all
         const conscious = this.alive && this.stunT <= 0;
@@ -13141,7 +13147,7 @@ class Motorbike {
       const kmh = Math.round(sp * 3.6);
       d.scare(1, this.pos, true);
       d.hp -= Math.max(0, sp - 2) * 5.5; d.bruise('hit by the motorcycle at ' + kmh + ' km/h', Math.max(0, sp - 2) * 5.5); d.bluntBreak(Math.random() < 0.5 ? 'shinL' : 'shinR', sp, 'bike');
-      d.fall(dx, dz, sp * 0.55, 1 + sp * 0.1);
+      d.fall(dx, dz, sp * 0.55, 1 + sp * 0.1, undefined, { impact: true });
       for (const p of d.parts) {
         const leg = p.seg.zone === 'leg';
         p.body.velocity.x += dx * sp * (leg ? 0.75 : 0.4); p.body.velocity.z += dz * sp * (leg ? 0.75 : 0.4);
@@ -14347,7 +14353,7 @@ function driveCar(unit, dt) {
   for (const d of dummies) {
     if (!d.alive || d.state !== 'stand' || d.gone) continue;
     const n = carPushOut(car, d.root, 0.32);
-    if (n && car.speed > 2.5) { d.fall(n.x * 0.7 + Math.sin(car.yaw) * 0.7, n.z * 0.7 + Math.cos(car.yaw) * 0.7, car.speed * 0.8, 0.4); logEvent(d.name, 'is knocked down by the patrol car', 'hit'); }
+    if (n && car.speed > 2.5) { d.fall(n.x * 0.7 + Math.sin(car.yaw) * 0.7, n.z * 0.7 + Math.cos(car.yaw) * 0.7, car.speed * 0.8, 0.4, undefined, { impact: true }); logEvent(d.name, 'is knocked down by the patrol car', 'hit'); }
   }
   return { distEnd, blocked };
 }
@@ -15347,7 +15353,7 @@ function carHitPeople(c) {
     d.scare(1, c.pos, true);
     d.hp -= Math.max(0, sp - 2) * 6.5; d.bruise('hit by a car at ' + kmh + ' km/h', Math.max(0, sp - 2) * 6.5);
     d.bluntBreak(Math.random() < 0.5 ? 'shinL' : 'shinR', sp * 1.1, 'car'); d.bluntBreak(['thighL', 'thighR', 'pelvis', 'chest', 'head'][Math.random() * 5 | 0], sp * 0.8, 'car');
-    d.fall(fx, fz, sp * 0.6, 1 + sp * 0.1);
+    d.fall(fx, fz, sp * 0.6, 1 + sp * 0.1, undefined, { impact: true });
     for (const p of d.parts) {
       const leg = p.seg.zone === 'leg';
       p.body.velocity.x += fx * sp * (leg ? 0.8 : 0.45); p.body.velocity.z += fz * sp * (leg ? 0.8 : 0.45);
