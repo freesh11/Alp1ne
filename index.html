@@ -6953,7 +6953,7 @@ class Dummy {
   fall(dx, dz, speed, stun = 0, om, opts = {}) {
     if (!this.alive && !opts.dying) return;
     this.setState('fall'); this.airborne = false; this.localMode = true; this.fallDir = { x: dx, z: dz }; this.stunT = stun; this.gripFeet(true); this.downAt = simTime;
-    this.kneel = null; this.push.x = this.push.z = 0; this.bal = 0; this.moveSpeed = 0; this.spin = null; this.ikLocal = null; this.doubleOver = null;
+    this.gw = null; this.kneel = null; this.push.x = this.push.z = 0; this.bal = 0; this.moveSpeed = 0; this.spin = null; this.ikLocal = null; this.doubleOver = null;
     this.str = Math.min(this.str, 0.45); this.settle = 0; this.topple = null; this.fallSup = 0.22;
     this.writheDur = 1.2 + this.pain * 2.5 + Math.random();
     this.downNeed = 2 + this.pain * 3 + (100 - this.hp) / 25 + this.attempts * 1.5 + Math.random() * 1.5;
@@ -8296,8 +8296,11 @@ class Dummy {
       const cw = this.parts[J.chest].body.angularVelocity.length(), P0 = this.parts[0].body, gy0 = groundY(P0.position.x, P0.position.z, P0.position.y);
       const tLand = (P0.velocity.y + Math.sqrt(Math.max(0, P0.velocity.y * P0.velocity.y + 2 * G * Math.max(0, P0.position.y - gy0 - 0.5)))) / G;
       if (this.alive && this.stunT <= 0 && this.airborne && cw > 3 && tLand > 0.3) {
-        // tumbling through the air: a tight tuck, like an acrobat (less spread, faster spin), until the ground is close
-        Object.assign(E, { thighL: [-1.6], thighR: [-1.6], shinL: [2.1], shinR: [2.1], abdomen: [0.7], chest: [0.4], head: [0.6], uarmL: [-1.2, 0, 0.2], uarmR: [-1.2, 0, -0.2], farmL: [-2.0], farmR: [-2.0] });
+        // tumbling through the air: nobody untrained tucks like an acrobat. Half curled, the arms flung out grabbing at nothing,
+        // the legs apart and flailing, the chin down (as thrown riders and failed vaults look)
+        const p1 = t * 5 + ph;
+        Object.assign(E, { thighL: [-0.95 + 0.3 * Math.sin(p1)], thighR: [-0.75 + 0.3 * Math.sin(p1 + 2)], shinL: [1.2], shinR: [0.9], abdomen: [0.45], chest: [0.25], head: [0.5],
+          uarmL: [-0.8 + 0.4 * Math.sin(p1 + 1), 0, 1.0], uarmR: [-0.6 + 0.4 * Math.sin(p1 + 3), 0, -1.0], farmL: [-0.6], farmR: [-0.8] });
       } else if (this.alive && this.stunT <= 0 && this.airborne) {
         // falling from a height: arms out and windmilling, legs running in the air, the back arched
         const w = 7.5, p1 = t * w + ph, p2 = t * 6 + ph * 1.7;
@@ -8307,7 +8310,7 @@ class Dummy {
           thighL: [-0.55 + 0.5 * Math.sin(p2)], thighR: [-0.55 + 0.5 * Math.sin(p2 + Math.PI)], shinL: [0.8 + 0.45 * Math.sin(p2 + 1.2)], shinR: [0.8 + 0.45 * Math.sin(p2 + Math.PI + 1.2)] });
       } else if (fb.mode === 'tumble') {
         // tucked tight, forearms over the head, until the roll runs out; then it opens up
-        const k = smooth(ft / 0.18) * (fb.hit && fb.roll <= 0 ? Math.max(0, 1 - (ft - fb.hitT - 0.75) / 0.5) : 1);
+        const k = 0.6 * smooth(ft / 0.18) * (fb.hit && fb.roll <= 0 ? Math.max(0, 1 - (ft - fb.hitT - 0.75) / 0.5) : 1);   // (half a tuck: it gets rolled, it doesn't roll)
         const sd = fb.side, lead = sd > 0 ? 'L' : 'R', tail = sd > 0 ? 'R' : 'L';
         Object.assign(E, { thighL: [-1.55 * k], thighR: [-1.45 * k], shinL: [2.0 * k], shinR: [1.9 * k], abdomen: [0.75 * k, 0, -0.15 * sd * k], chest: [0.45 * k, -0.25 * sd * k, 0], head: [0.75 * k, -0.5 * sd * k, 0.2 * sd * k] });
         E['uarm' + lead] = [-1.1 * k, 0, -0.2 * sd * k]; E['farm' + lead] = [-0.9 * k];                       // curved round in front: the roll goes along it
@@ -8320,13 +8323,20 @@ class Dummy {
         Object.assign(E, { thighL: [-0.15 * k], thighR: [-0.1 * k], shinL: [1.75 * k], shinR: [1.7 * k], footL: [0.4 * k], footR: [0.4 * k], abdomen: [0.4 + 0.45 * ov], chest: [0.15 + 0.25 * ov], head: [0.3 + 0.1 * Math.sin(ft * 5)],
           uarmL: [0.05, 0, 0.12], uarmR: [0.05, 0, -0.12], farmL: [-0.3], farmR: [-0.3] });
       } else if (back) {
-        // going over backwards: sits into it (knees buckle, hips fold), the back rounds and the chin tucks
-        Object.assign(E, { thighL: [-0.85 * kb], thighR: [-0.7 * kb], shinL: [1.15 * kb], shinR: [1.0 * kb], abdomen: [0.5], chest: [0.3], head: [0.75], farmL: [-1.0], farmR: [-1.0] });
+        // going over backwards: it tips back nearly whole (the knees give a little, the hips fold as it goes), the arms are
+        // thrown up and forward against it, then reach back for the floor; the back rounds and the chin tucks
+        const rb = fb.hit ? 1 : smooth((ft - 0.15) / 0.3), rl = fb.hit ? smooth((ft - fb.hitT) / 0.4) : 0;
+        const ux = (-1.6 + 2.2 * rb) * (1 - rl), uz = (0.7 - 0.35 * rb) * (1 - rl) + 0.15 * rl, fx = (-0.6 + 0.45 * rb) * (1 - rl) - 1.0 * rl;
+        Object.assign(E, { thighL: [-0.5 * kb], thighR: [-0.35 * kb], shinL: [0.55 * kb], shinR: [0.4 * kb], abdomen: [0.45], chest: [0.25], head: [0.75],
+          uarmL: [ux, 0, uz], uarmR: [ux, 0, -uz], farmL: [fx], farmR: [fx] });
       } else {
         // forwards: knees give, hips fold, the head comes up to keep the face off the ground, and the trunk turns toward
         // the way it's going so both hands can go out in front
-        Object.assign(E, { thighL: [-0.75 * kb], thighR: [-0.6 * kb], shinL: [1.25 * kb], shinR: [1.1 * kb], abdomen: [0.2, 0, 0], chest: [0.05, 0, 0], head: [-0.45],
+        // (tips over nearly whole, knees soft: a deep squat would sit it down behind its feet and over backwards)
+        Object.assign(E, { thighL: [-0.35 * kb], thighR: [-0.25 * kb], shinL: [0.5 * kb], shinR: [0.4 * kb], abdomen: [0.2, 0, 0], chest: [0.05, 0, 0], head: [-0.45],
           uarmL: [-0.9, 0, 0.3], uarmR: [-0.9, 0, -0.3], farmL: [-1.5], farmR: [-1.5] });                 // (where the arms go as the elbows give)
+        const fl = fb.hit ? 0 : 1 - smooth(ft / 0.22);                                     // (the first instant: arms fly out wide)
+        E.uarmL[2] += 0.9 * fl; E.uarmR[2] -= 0.9 * fl; E.uarmL[0] += 0.6 * fl; E.uarmR[0] += 0.6 * fl; E.farmL[0] += 1.1 * fl; E.farmR[0] += 1.1 * fl;
         const loc = pq.conjugate().vmult(_va.set(fb.dir.x, 0, fb.dir.z));
         const tw = clamp(Math.atan2(loc.x, loc.z), -0.8, 0.8) * (1 - (fb.hit ? smooth((ft - fb.hitT) / 0.3) : 0));
         E.abdomen[1] = tw * 0.45; E.chest[1] = tw * 0.55;
@@ -8341,7 +8351,7 @@ class Dummy {
       const sup = smooth((this.lie - 0.35) / 0.4), pro = smooth((-this.lie - 0.35) / 0.4), side = 1 - sup - pro;
       const mix = (a, b, c) => a * sup + b * pro + c * side;
       const dl = this.trem > 5 ? 1 : 0;                                                  // which leg it draws up when face down
-      const g = this.gw || (this.gw = { next: simTime + 0.5 + Math.random(), ev: null });
+      const g = this.gw || (this.gw = { next: simTime + 1.5 + Math.random() * 1.5, ev: null });   // (stunned: still a moment after it lands)
       if (held) g.ev = null;
       else if (!g.ev && simTime > g.next && fade > 0.2 && this.str > 0.05 && !this.dis.quad && !this.dis.out) {
         let pool = pro > 0.5 ? ['curl', 'roll', 'push'] : sup > 0.5 ? ['curl', 'roll', 'arch', 'curl'] : ['curl', 'roll', 'arch'];
@@ -8432,7 +8442,8 @@ class Dummy {
           // the elbow gives: a straight arm would hold it up like a prop, so it buckles as the weight comes onto it
           if (touch > 0.6 && !(fb.gave || (fb.gave = {}))[key]) { fb.gave[key] = true; a.str = 0.2; f.str = 0.1; const ax = f.body.quaternion.vmult(_vb.set(-1, 0, 0)); f.body.angularVelocity.x += ax.x * 5; f.body.angularVelocity.y += ax.y * 5; f.body.angularVelocity.z += ax.z * 5; } }
         const l = cq.vmult(_va.set(tx - cp.x, ty - cp.y, tz - cp.z));
-        this.ikLocal[key] = { p: new THREE.Vector3(l.x, l.y, l.z).add(SEGS[J.chest].c), w: (fb.dying ? 0.5 : 1) * (1 - 0.75 * touch),
+        const late = fb.hit ? 1 : smooth((fb.t - (back ? 0.2 : 0.1)) / (back ? 0.25 : 0.15));   // (first the arms are flung, then they reach)
+        this.ikLocal[key] = { p: new THREE.Vector3(l.x, l.y, l.z).add(SEGS[J.chest].c), w: (fb.dying ? 0.5 : 1) * (1 - 0.75 * touch) * late,
           pole: back ? new THREE.Vector3(side * 0.5, 0.2, 0.6) : new THREE.Vector3(side * 0.7, -0.1, -0.7) };
       }
     }
@@ -9299,6 +9310,21 @@ world.addEventListener('preStep', () => {
     // (and handed back slowly once it stops, over ~1.2 s, as it comes to rest: at once, it lurched with the stride's momentum)
     const mvW = d.mvS = muscle ? Math.max(d.pg && d.pgW > 0.5 ? clamp((d.pg.speed - 0.05) / 0.25, 0, 1) : 0, (d.mvS || 0) - 1 / (PHYS_HZ * 1.2)) : 0;
     if (muscle && mvW < 1) muscleStand(d, S, 1 - mvW);
+    // going over forwards from a standstill, the feet push back against the floor and the body leans out over them: the only
+    // way someone not already moving falls forwards (no push from nowhere: the floor takes it back through the soles)
+    const fbk = d.fb;
+    if (local && d.state === 'fall' && fbk && fbk.mode === 'catch' && !fbk.hit && fbk.t < 0.6 && d.alive && d.stunT <= 0) {
+      const pb = d.parts[0].body, pf = pb.quaternion.vmult(_fwZ, _vb);
+      const on = [d.parts[J.footL].body, d.parts[J.footR].body].filter(fb => TOUCHING.has(fb.id));
+      let cx = 0, cz = 0; for (const p of d.parts) { cx += p.body.position.x * p.body.mass; cz += p.body.position.z * p.body.mass; }
+      const fl = d.parts[J.footL].body.position, fr = d.parts[J.footR].body.position;
+      const lean = (cx / d.totalMass - (fl.x + fr.x) / 2) * fbk.dir.x + (cz / d.totalMass - (fl.z + fr.z) / 2) * fbk.dir.z;
+      if (on.length && lean < 0.2 && pf.x * fbk.dir.x + pf.z * fbk.dir.z > 0.35) {   // (facing the way it's going over; until it's past its toes)
+        const f = 0.3 * d.totalMass * G * S;
+        const cb = d.parts[J.chest].body; cb.force.x += fbk.dir.x * f; cb.force.z += fbk.dir.z * f;   // (high up: it tips out over its ankles, not slides its hips)
+        for (const fb of on) { fb.force.x -= fbk.dir.x * f / on.length; fb.force.z -= fbk.dir.z * f / on.length; }
+      }
+    }
     for (let i = 0; i < d.parts.length; i++) {
       const part = d.parts[i], b = part.body;
       let s = S * part.str;
