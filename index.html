@@ -11512,12 +11512,13 @@ function buildGrenadeHand() {
 // ---- soldier arms: the textured character's arms, posed by IK, everything else stripped ----
 let ARMS = null;
 // ================= your character =================
-// A WW2 panzergrenadier on a Mixamo skeleton (the same bone names the stock rig uses, so the arm, rider and
-// walking code drive it directly); the head and helmet stay hidden from your own eyes but still throw their shadow.
+// A private military contractor (camo shirt, plate carrier, helmet, goggles, mask, gloves) on a Mixamo skeleton (the same bone
+// names the stock rig uses, so the arm, rider and walking code drive it directly); stored standing in its A-pose bind pose.
+// The head, helmet, goggles and mask stay hidden from your own eyes but still throw their shadow.
 let CHAR = null;
-const CHAR_SCALE = 0.0191;                                   // model units to metres: eyes at the camera's 1.62 m
-const CHAR_LIFT = 2.4;                                       // the soles sit this far below the model's origin
-const HEAD_MATS = /^(Head|Body_Arkit:Eye|Eye|Brows_Leashes|Hair3|Mouth|helmetm42_low|scrimwire_low|scrimleaves_low)$/;
+const CHAR_SCALE = 1.62 / 170.2;                             // model centimetres to metres: its eyes (170.2) at the camera's 1.62 m
+const CHAR_LIFT = 0;                                         // (its soles are already on its origin)
+const HEAD_MATS = /^(face|facemask|helmet|googles|eyes)$/;
 const UE = { Hips: 'pelvis', Spine: 'spine_01', Spine1: 'spine_03', Spine2: 'spine_05', Neck: 'neck_01', Head: 'head' };
 for (const [S, u] of [['Left', 'l'], ['Right', 'r']]) {
   Object.assign(UE, { [S + 'Shoulder']: 'clavicle_' + u, [S + 'Arm']: 'upperarm_' + u, [S + 'ForeArm']: 'lowerarm_' + u, [S + 'Hand']: 'hand_' + u,
@@ -12367,8 +12368,67 @@ function buildArms(gltf) {
   root.updateMatrixWorld(true);
   for (const S of ['R', 'L']) { const sh = arms[S].arm.parent; arms[S].sh = sh; arms[S].shBind = sh.position.clone(); }
   arms.skin = [['R', 'Right'], ['L', 'Left']].map(([S, nm]) => buildSkinArm(B, nm, root, arms[S]));
+  if (useChar && realArms(root, arms)) for (const m of arms.skin) m.visible = false;      // your character's own sleeves and gloves instead of bare arms
   arms.pole = { R: new THREE.Vector3(0.75, -0.65, 0.15).normalize(), L: new THREE.Vector3(-0.7, -0.7, 0.05).normalize() };
   ARMS = arms;
+}
+// the first-person arms cut from your character: its gloves whole, and the parts of its shirt that move with the arm bones
+// (the sleeves), skinned to the same bones the arm IK poses, so they're exactly its size and follow the grips. The forearm's
+// share of each vertex goes to the three twist helpers along it (as on the bare arms), so turning the hand over rolls the
+// sleeve smoothly from elbow to wrist instead of wringing it at one place
+function realArms(root, arms) {
+  const ARM = /^(mixamorig:?)?(Left|Right)(Arm|ForeArm|Hand\w*)$/;
+  const H = []; for (const S of ['R', 'L']) for (const t of arms[S].tw || []) H.push({ S, t: t.t, bone: t.bone });
+  const W = b => b.getWorldPosition(new THREE.Vector3());
+  const pE = { R: W(arms.R.fore), L: W(arms.L.fore) }, pW = { R: W(arms.R.hand), L: W(arms.L.hand) };
+  const cut = [];
+  root.traverse(o => { if (o.isSkinnedMesh && !o.userData.armCut && (/glove/.test(o.material.name) || o.material.name === 'body')) cut.push(o); });
+  let n = 0;
+  for (const o of cut) {
+    const glove = /glove/.test(o.material.name);
+    const g = o.geometry, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, idx = g.index, P = g.attributes.position;
+    const armB = o.skeleton.bones.map(b => ARM.test(b.name));
+    const aw = new Float32Array(SI.count);
+    const GX = ['getX', 'getY', 'getZ', 'getW'];
+    for (let i = 0; i < SI.count; i++) for (let k = 0; k < 4; k++) if (armB[SI[GX[k]](i)]) aw[i] += SW[GX[k]](i);
+    const keep = [], T = idx ? idx.count : SI.count;
+    for (let t = 0; t < T; t += 3) {
+      const a = idx ? idx.getX(t) : t, b = idx ? idx.getX(t + 1) : t + 1, c = idx ? idx.getX(t + 2) : t + 2;
+      if (glove || Math.min(aw[a], aw[b], aw[c]) > 0.6) keep.push(a, b, c);
+    }
+    if (!keep.length) continue;
+    // its own skeleton: the character's bones plus the twist helpers (bound where they stand now, at rest)
+    o.updateMatrixWorld(true);
+    const bones = o.skeleton.bones.slice(), inv = o.skeleton.boneInverses.map(m => m.clone());
+    const foreI = { R: bones.indexOf(arms.R.fore), L: bones.indexOf(arms.L.fore) }, hi = {};
+    if (foreI.R < 0 || foreI.L < 0) continue;
+    // a helper sits on the forearm bone, moved along it and not turned (at rest), so its bind is the forearm's shifted back
+    for (const h of H) { hi[h.S + h.t] = bones.length; bones.push(h.bone); inv.push(new THREE.Matrix4().makeTranslation(-h.bone.position.x, -h.bone.position.y, -h.bone.position.z).multiply(inv[foreI[h.S]])); }
+    const si = new Uint16Array(SI.count * 4), sw = new Float32Array(SI.count * 4), v = new THREE.Vector3(), seen = new Uint8Array(SI.count);
+    for (let i = 0; i < SI.count; i++) { si.set([SI.getX(i), SI.getY(i), SI.getZ(i), SI.getW(i)], i * 4); sw.set([SW.getX(i), SW.getY(i), SW.getZ(i), SW.getW(i)], i * 4); }   // (getX..W undo the stored weights' quantizing)
+    for (const i of keep) {
+      if (seen[i]) continue; seen[i] = 1;
+      for (let k = 0; k < 4; k++) {
+        const b = si[i * 4 + k], w = sw[i * 4 + k], S = b === foreI.R ? 'R' : b === foreI.L ? 'L' : null;
+        if (!S || w <= 0 || !H.length) continue;
+        v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld);
+        const d = _rv1.copy(pW[S]).sub(pE[S]), t = clamp(v.sub(pE[S]).dot(d) / d.lengthSq(), 0, 1);
+        const [ta, tb, f] = t < 0.5 ? [0, 0.5, t * 2] : [0.5, 1, t * 2 - 1];
+        let e = -1; for (let q = 0; q < 4; q++) if (sw[i * 4 + q] <= 0) { e = q; break; }
+        if (e >= 0) { si[i * 4 + k] = hi[S + ta]; sw[i * 4 + k] = w * (1 - f); si[i * 4 + e] = hi[S + tb]; sw[i * 4 + e] = w * f; }
+        else si[i * 4 + k] = hi[S + (f < 0.5 ? ta : tb)];
+      }
+    }
+    const ng = new THREE.BufferGeometry();
+    for (const k in g.attributes) ng.setAttribute(k, g.attributes[k]);
+    ng.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); ng.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    ng.setIndex(keep); ng.boundingSphere = g.boundingSphere;
+    const m = new THREE.SkinnedMesh(ng, o.material); m.userData.armCut = true;
+    m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+    m.frustumCulled = false; m.castShadow = m.receiveShadow = false; m.visible = true;
+    o.parent.add(m); m.bind(new THREE.Skeleton(bones, inv), o.bindMatrix); n++;
+  }
+  return n > 0;
 }
 // ---- your body in the world: look down and it's there, walking where you walk ----
 // What you see has its head and arms folded away (the arms you see are the ones on the gun);
