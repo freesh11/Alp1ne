@@ -14865,6 +14865,33 @@ function dropPlayerRagdoll(zone, dir) {
   DEAD.hq0.set(hq.x, hq.y, hq.z, hq.w);
   DEAD.eye.set(0, 0.03, -0.11).applyQuaternion(camera.quaternion);              // (world, at the moment you're hit)
   DEAD.body = d; DEAD.q.copy(camera.quaternion); DEAD.p.copy(camera.position);
+  wearPlayerModel(d);
+}
+// your fallen body looks like you: your character's model rides the ragdoll's skeleton (the mannequin underneath is hidden).
+// Its head stays folded away while you're looking out through it, and comes back once you're up again
+const CORPSES = [];
+function wearPlayerModel(d) {
+  if (!CHAR || !d.vb) return;
+  const c = charClone(); c.rotation.y = d.root.yaw; c.position.copy(d.vis.getWorldPosition(v3()));
+  scene.add(c); c.updateMatrixWorld(true); d.vis.updateMatrixWorld(true);
+  const rv = new Retarget(d.vis, d.vb, c, charBones(c));
+  for (const m of d.meshes) m.visible = false;
+  setCharHead(c, false);
+  CORPSES.push({ d, c, rv, head: false });
+}
+function corpsesTick() {
+  for (let i = CORPSES.length - 1; i >= 0; i--) {
+    const K = CORPSES[i], d = K.d;
+    if (d.gone) { scene.remove(K.c); CORPSES.splice(i, 1); continue; }
+    for (const m of d.meshes) m.visible = false;                                   // (dressing or x-ray can turn the mannequin back on)
+    const own = DEAD.body === d && player.dead && !player.respawned;
+    if (K.head === own) { setCharHead(K.c, !own); K.head = !own; }
+    d.vis.updateMatrixWorld(true);
+    K.c.position.copy(d.vis.getWorldPosition(_dv)); K.c.updateMatrixWorld(true);
+    K.rv.apply();
+    K.rv.tgtHip.position.copy(K.rv.tgtHip.parent.worldToLocal(d.vb.Hips.getWorldPosition(_dv)));   // (the hips go exactly where the ragdoll's are)
+    K.c.updateMatrixWorld(true);
+  }
 }
 const _dq = new THREE.Quaternion(), _dq2 = new THREE.Quaternion(), _dv = new THREE.Vector3();
 function deadCam(dt) {
@@ -15892,7 +15919,7 @@ function frame(now) {
   if (MAP.id === 'world' || TKA.hum) tkAudioTick(rdt);
   minimapTick(rdt);
   if (!testPause) {
-    followSun();
+    followSun(); corpsesTick();
     { const t = performance.now(); renderWorld(); PERF.rend += performance.now() - t; }
     if (playing && !riding && !player.dead) { renderer.clearDepth(); renderer.render(vmScene, vmCam); }
     drawLens(now);
