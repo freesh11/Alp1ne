@@ -11007,7 +11007,7 @@ function updateFx(dt) {
 }
 
 // ================= sound (synthesised) =================
-let actx = null, master = null, noiseBuf = null, muted = false, earLP = null, earTone = null;
+let actx = null, master = null, noiseBuf = null, muted = false, earLP = null;
 function initAudio() {
   try {
     if (!actx) {
@@ -11016,8 +11016,6 @@ function initAudio() {
       // the shooter's ears: everything goes through a low-pass that closes down after loud shots, with a high whine over it
       earLP = actx.createBiquadFilter(); earLP.type = 'lowpass'; earLP.frequency.value = 20000; earLP.Q.value = 0.5;
       master.connect(earLP); earLP.connect(actx.destination);
-      earTone = actx.createGain(); earTone.gain.value = 0; earTone.connect(actx.destination);
-      const o = actx.createOscillator(); o.type = 'sine'; o.frequency.value = 3800 + Math.random() * 1600; o.connect(earTone); o.start();
       noiseBuf = actx.createBuffer(1, actx.sampleRate * 1.2, actx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
@@ -13568,7 +13566,7 @@ function fire() {
   vm.flashT = W.flash || 0.035; muzzleLight.intensity = W.light || 6;                 // a muzzle flash is over in a frame or two
   if (mdl.flash) mdl.flash.scale.setScalar(W.flashSize || 0.1);
   if (W.pellet) { vm.pump = 0.001; vm.hullOut = false; }
-  // the shooter's ears: 157-170 dB at the ear, a temporary hearing loss and ringing; indoors the walls throw it back
+  // the shooter's ears: 157-170 dB at the ear, a temporary hearing loss (dulled sound); indoors the walls throw it back
   vm.ear = Math.min(1.6, (vm.ear || 0) + (W.ear || 0) * (MAP.id === 'office' || MAP.id === 'warehouse' ? 1.8 : 1));
   if (mdl.slide) { mdl.slide.position.z = mdl.slideBack || 0.028; mdl.slideT = 0; }
   if (mdl.port) mdl.portOpen = true;                                                       // the bolt carrier knocks the dust cover open
@@ -13692,10 +13690,10 @@ function updateViewmodel(dt, mdx, mdy) {
       // the landing dip: the arms give and spring back
       vm.landV = (vm.landV || 0) + (-120 * (vm.land || 0) - 2 * 0.55 * 11 * (vm.landV || 0) - 160 * (vm.landP || 0)) * h; vm.land = (vm.land || 0) + vm.landV * h; vm.landP = (vm.landP || 0) * Math.exp(-h / 0.05);
     } }
-  // the ears come back: muffled and ringing after loud shots, clearing as they recover (shortcut: a real temporary hearing
+  // the ears come back: muffled after loud shots (no ringing tone), clearing as they recover (shortcut: a real temporary hearing
   // loss takes hours to fade; here it's about 20 s, or the game would stay muffled)
   vm.ear = (vm.ear || 0) * Math.exp(-dt / 20);
-  if (earLP) { const e = vm.ear, now = actx.currentTime; earLP.frequency.setTargetAtTime(Math.max(1500, 20000 * Math.exp(-e * 2.0)), now, 0.03); earTone.gain.setTargetAtTime(muted || !playing ? 0 : 0.016 * Math.min(1, e) ** 2, now, 0.08); }
+  if (earLP) { const e = vm.ear, now = actx.currentTime; earLP.frequency.setTargetAtTime(Math.max(1500, 20000 * Math.exp(-e * 2.0)), now, 0.03); }
   // how much it bobs eases in and out as you start and stop (it snapped on with your speed)
   vm.hsS = (vm.hsS || 0) + (Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 4) * (player.onGround ? 1 : 0.3) - (vm.hsS || 0)) * (1 - Math.exp(-dt * 7));
   const t = simTimeReal, hs = vm.hsS;
