@@ -12451,9 +12451,42 @@ function buildPlayerBody() {
   scene.add(vis);
   const rv = new Retarget(src, sB, vis, vB);
   const bonesOf = r => { const l = []; r.traverse(o => { if (o.isBone) l.push(o); }); return l; };
-  PB = { src, mixer, idle, walk, run, vis, shadow, vB, rv, vBones: bonesOf(vis), sBones: shadow ? bonesOf(shadow) : null, ph: 0, idleT: 0, legYaw: 0, dir: 1, back: 0.09, backK: [0.09, 0.25], leanK: 0.6, air: 0 };
+  PB = { src, mixer, idle, walk, run, vis, shadow, vB, rv, vBones: bonesOf(vis), sBones: shadow ? bonesOf(shadow) : null, sB: shadow ? charBones(shadow) : null, aB: null, ph: 0, idleT: 0, legYaw: 0, dir: 1, back: 0.09, backK: [0.09, 0.25], leanK: 0.6, air: 0 };
 }
 const _pbv = new THREE.Vector3(), _pbq = new THREE.Quaternion(), _pbq2 = new THREE.Quaternion(), _pbUp = new THREE.Vector3(0, 1, 0);
+// the shadow holds what you hold: its arms take the pose your first-person arms have (turned from view space, where those
+// are drawn, into the world), and a copy of the gun rides its right hand the way the real one rides yours. Drawn only into the shadow
+const SHADOW_GUN = {}, _sgq = new THREE.Quaternion(), _sgq2 = new THREE.Quaternion(), _sgm = new THREE.Matrix4();
+function shadowHolds() {
+  const S = PB.sB;
+  for (const k in SHADOW_GUN) SHADOW_GUN[k].visible = false;
+  if (!ARMS || !ARMS.root || !S || !playing) return;
+  const A = PB.aB || (PB.aB = charBones(ARMS.root));
+  ARMS.root.updateMatrixWorld(true); camera.updateMatrixWorld();
+  for (const side of ['Left', 'Right']) for (const n of ['Shoulder', 'Arm', 'ForeArm', 'Hand']) {
+    const a = A[side + n], b = S[side + n]; if (!a || !b) continue;
+    a.getWorldQuaternion(_sgq).premultiply(camera.quaternion);
+    b.parent.getWorldQuaternion(_sgq2); b.quaternion.copy(_sgq2.invert().multiply(_sgq)); b.updateMatrixWorld(true);
+  }
+  for (const n in A) if (/^(Left|Right)Hand./.test(n) && S[n]) S[n].quaternion.copy(A[n].quaternion);   // (fingers round the grip)
+  PB.shadow.updateMatrixWorld(true);
+  const m = models[vm.w];
+  if (!m || !m.muzzle || !A.RightHand) return;                                   // (fists, grenade, grab: nothing in hand)
+  let g = SHADOW_GUN[vm.w];
+  if (!g) {
+    g = SHADOW_GUN[vm.w] = new THREE.Group(); g.matrixAutoUpdate = false;
+    m.group.traverse(o => { if (o.isMesh) { const c = new THREE.Mesh(o.geometry, o.material.clone()); c.material.colorWrite = false; c.material.depthWrite = false;
+      c.castShadow = true; c.frustumCulled = false; c.matrixAutoUpdate = false; c.userData.src = o; g.add(c); } });
+    scene.add(g);
+  }
+  // gun = shadow's hand × (your hand → your gun), both of yours in view space
+  m.group.updateMatrixWorld(true);
+  _sgm.copy(A.RightHand.matrixWorld).invert().multiply(m.group.matrixWorld);
+  g.matrix.copy(S.RightHand.matrixWorld).multiply(_sgm); g.matrixWorldNeedsUpdate = true;
+  _sgm.copy(m.group.matrixWorld).invert();
+  for (const c of g.children) { c.visible = c.userData.src.visible; c.matrix.copy(_sgm).multiply(c.userData.src.matrixWorld); }   // (each part where it sits on the gun now)
+  g.visible = PB.shadow.visible; g.updateMatrixWorld(true);
+}
 function turnBoneWorld(bone, axis, ang) {
   bone.getWorldQuaternion(_pbq); _pbq.premultiply(_pbq2.setFromAxisAngle(axis, ang));
   bone.parent.getWorldQuaternion(_pbq2); bone.quaternion.copy(_pbq2.invert().multiply(_pbq)); bone.updateMatrixWorld(true);
@@ -12462,6 +12495,7 @@ function updatePlayerBody(dt) {
   if (!PB) return;
   const show = !(bike && bike.rider) && !DRIVE.car && !player.dead;
   PB.vis.visible = show; if (PB.shadow) PB.shadow.visible = show;
+  if (!show) for (const k in SHADOW_GUN) SHADOW_GUN[k].visible = false;
   if (!show || dt <= 0) return;
   const P = player, sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
   const fx = -sy, fz = -cy, rx = cy, rz = -sy;                                  // where you face, and your right
@@ -12492,8 +12526,15 @@ function updatePlayerBody(dt) {
   V.rotation.y = P.yaw + Math.PI + PB.legYaw;
   V.updateWorldMatrix(true, false);
   PB.rv.apply();
-  // the chest turns back to face where you look
   const B = PB.vB;
+  // a cleaner run: the stock run clip hunches the chest well forward; a runner carrying a rifle stays nearly upright
+  // (filmed: ~8-12° of forward lean from the hips), so the spine is brought back to that whatever the clip does
+  if (moveW > 0.01) {
+    const hw = B.Hips.getWorldPosition(_pbv), nk = B.Neck.getWorldPosition(new THREE.Vector3()).sub(hw);
+    const lean = Math.atan2(nk.x * fx + nk.z * fz, nk.y), want = 0.06 + 0.1 * runW;
+    if (lean > want) { _pbv.set(rx, 0, rz); const fix = (lean - want) * moveW; turnBoneWorld(B.Spine, _pbv, fix * 0.5); turnBoneWorld(B.Spine1, _pbv, fix * 0.3); turnBoneWorld(B.Spine2, _pbv, fix * 0.2); }
+  }
+  // the chest turns back to face where you look
   turnBoneWorld(B.Spine1, _pbUp, -PB.legYaw * 0.5); turnBoneWorld(B.Spine2, _pbUp, -PB.legYaw * 0.5);
   // crouching and jumping: hips drop or the feet tuck up, legs bend to suit
   PB.air += ((P.onGround ? 0 : 1) - PB.air) * Math.min(1, dt * 10);
@@ -12515,6 +12556,7 @@ function updatePlayerBody(dt) {
     PB.shadow.position.copy(V.position); PB.shadow.rotation.copy(V.rotation);
     for (let i = 0; i < PB.vBones.length; i++) { const a = PB.vBones[i], b = PB.sBones[i]; b.quaternion.copy(a.quaternion); b.position.copy(a.position); }
     PB.shadow.updateMatrixWorld(true);
+    shadowHolds();
   }
   // looking down, the body you see (not its shadow) leans its chest back out of the way so your legs and boots show
   const look = clamp(-P.pitch / 1.2, 0, 1) * PB.leanK;
