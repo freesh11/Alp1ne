@@ -14819,6 +14819,20 @@ function deadCam(dt) {
   const b = smooth(P.deadT / 0.12);                                              // (eased onto the head over the first instant)
   camera.position.copy(DEAD.from).lerp(DEAD.p, b);
   camera.quaternion.copy(DEAD.fq).slerp(DEAD.q, b);
+  deadCamClear(hp);
+}
+// the eyes never go into the floor or a wall: face down or face to a wall, the view stops just short of it
+const _dc = new THREE.Vector3(), _dh = new THREE.Vector3(), _de = new THREE.Vector3();
+function deadCamClear(hp) {
+  const c = camera.position; _dh.set(hp.x, hp.y, hp.z);
+  _dc.copy(c).sub(_dh); const L = _dc.length();
+  if (L > 1e-4) {
+    _dc.multiplyScalar(1 / L);
+    ray.reset(); world.raycastClosest(toC(_dh), toC(_de.copy(_dh).addScaledVector(_dc, L + 0.09)), { skipBackfaces: false, collisionFilterMask: GRP.STATIC }, ray);
+    if (ray.hasHit) c.copy(_dh).addScaledVector(_dc, Math.max(0, ray.distance - 0.09));
+  }
+  const g = surfaceUnder(c.x, c.z, hp.y + 0.15);                               // (the floor under you, not the top of a wall beside you)
+  if (c.y < g + 0.1) c.y = g + 0.1;
 }
 function deadTick(rdt) {
   const P = player; if (!P.dead) return;
