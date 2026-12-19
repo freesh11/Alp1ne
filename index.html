@@ -12846,7 +12846,7 @@ function movePlayer(dt) {
       if (imp > 1.5) {
         P.eyeVel -= Math.min(2.6, imp * 0.32);
         P.landSlow = Math.max(P.landSlow, clamp((imp - 3.5) * 0.09, 0, 0.55));
-        vm.land = Math.min(1, (vm.land || 0) + imp * 0.12);
+        vm.landP = (vm.landP || 0) + Math.min(1, imp * 0.12);              // (the arms take the landing: a short push into the dip spring)
         stepSound(Math.min(1.4, 0.4 + imp * 0.12)); if (imp > 6) shake = Math.max(shake, (imp - 6) * 0.08);
       }
     }
@@ -12869,13 +12869,14 @@ function movePlayer(dt) {
   P.bobW += ((P.onGround ? clamp(hsp / MOVE.walk, 0, 1.3) : 0) - P.bobW) * Math.min(1, dt * 8);
   vm.bob = P.stepPh;
   const amp = (0.018 + 0.016 * P.sprintW - 0.008 * P.crouch) * P.bobW * (1 - vm.ads * 0.75);
-  const bobY = amp * (Math.abs(Math.sin(P.stepPh)) - 0.6);          // lowest as each foot lands
+  const bobY = amp * (Math.sin(P.stepPh) ** 2 - 0.6);              // lowest as each foot lands; a smooth sine, as the head really moves (|sin| put a jolt in every footfall)
   const bobX = amp * 0.55 * Math.sin(P.stepPh);                      // sways over the standing foot
   // a slight lean into strafes
   const side = P.vel.x * cy - P.vel.z * sy;
   P.roll += ((-side * 0.006 + bobX * 0.35) * (1 - vm.ads * 0.8) - P.roll) * Math.min(1, dt * 8);
   const eye = EYE - 0.58 * P.crouch;
-  camera.position.set(p.x + cy * bobX, p.y + eye + P.eyeOff + bobY, p.z - sy * bobX);
+  const cheek = /^(rifle|shotgun)$/.test(WEAPONS[vm.w].key) ? 0.012 * vm.ads : 0;   // a long gun: the head comes down onto the stock (the cheek weld)
+  camera.position.set(p.x + cy * bobX, p.y + eye + P.eyeOff + bobY - cheek, p.z - sy * bobX);
   const sx = (Math.random() - 0.5) * shake * 0.1, sk = (Math.random() - 0.5) * shake * 0.1;
   // a burst shoves the whole upper body back a few centimetres (the rifle rides with the cheek, so it's the view that moves)
   const Wc = WEAPONS[vm.w], sus = vm.sus || 0;
@@ -13605,7 +13606,9 @@ function updateViewmodel(dt, mdx, mdy) {
   if (vm.switchTo) {
     vm.raise -= dt * 5;
     if (vm.raise <= 0) { vm.raise = 0; if (models[vm.w]) models[vm.w].L.userData.free = false; vm.w = vm.switchTo; vm.switchTo = 0; vm.reload = null; vm.pump = 0; }
-  } else vm.raise = Math.min(1, vm.raise + dt * 4);
+  } else vm.raise = Math.min(1, vm.raise + dt * 3.2);
+  // (going down it starts slowly and drops away; coming up it's quick and slows into place, never a straight line)
+  const lowered = vm.switchTo ? (1 - vm.raise) ** 2 : (1 - vm.raise) ** 3;
   for (const k in models) models[k].group.visible = Number(k) === vm.w;
   const W = WEAPONS[vm.w], mdl = models[vm.w];
   const isGun = !!W.mag;
@@ -13622,22 +13625,37 @@ function updateViewmodel(dt, mdx, mdy) {
       vm.rsv += (-R.rw * R.rw * vm.rs - 2 * R.rz * R.rw * vm.rsv) * h; vm.rs += vm.rsv * h;
       vm.rlv += (-R.rw * R.rw * vm.rl - 2 * R.rz * R.rw * vm.rlv) * h; vm.rl += vm.rlv * h;
     } }
-  vm.swayX += (clamp(-mdx * 0.0009, -0.03, 0.03) - vm.swayX) * Math.min(1, dt * 8);
-  vm.swayY += (clamp(mdy * 0.0009, -0.03, 0.03) - vm.swayY) * Math.min(1, dt * 8);
-  const t = simTimeReal, hs = Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 4);
+  // (it was the pixels that arrived this frame: at 144 Hz each frame brings fewer, so the gun barely moved, and a jittery
+  // mouse shook it. Now: how fast you're turning, filtered through a spring with the gun's weight; heavier guns lag more, settle slower)
+  { const ih = 1 / Math.max(dt, 1e-3), tx = clamp(-mdx * ih * 0.000015, -0.035, 0.035), ty = clamp(mdy * ih * 0.000015, -0.035, 0.035);
+    const w = 16 / Math.sqrt(A.mass), z = 0.6, n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      vm.swvX = (vm.swvX || 0) + (w * w * (tx - vm.swayX) - 2 * z * w * (vm.swvX || 0)) * h; vm.swayX += vm.swvX * h;
+      vm.swvY = (vm.swvY || 0) + (w * w * (ty - vm.swayY) - 2 * z * w * (vm.swvY || 0)) * h; vm.swayY += vm.swvY * h;
+      // the landing dip: the arms give and spring back
+      vm.landV = (vm.landV || 0) + (-120 * (vm.land || 0) - 2 * 0.55 * 11 * (vm.landV || 0) - 160 * (vm.landP || 0)) * h; vm.land = (vm.land || 0) + vm.landV * h; vm.landP = (vm.landP || 0) * Math.exp(-h / 0.05);
+    } }
+  // how much it bobs eases in and out as you start and stop (it snapped on with your speed)
+  vm.hsS = (vm.hsS || 0) + (Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 4) * (player.onGround ? 1 : 0.3) - (vm.hsS || 0)) * (1 - Math.exp(-dt * 7));
+  const t = simTimeReal, hs = vm.hsS;
+  // aiming is two motions at once: the stock comes back into the shoulder and the gun squares up early (fast, then easing),
+  // while it rises across to the eye in its own time, so it travels in a curve and arrives square, not along a straight line
+  const u1 = Math.min(1, vm.adsT * 1.5), sq = u1 * u1 * u1 * (u1 * (u1 * 6 - 15) + 10);   // (done in the first two thirds; eased out of rest too, or it jerked as it started)
   const base = mdl.ads ? mdl.hip.clone().lerp(mdl.ads, vm.ads) : mdl.hip.clone();
+  if (mdl.ads) base.z = mdl.hip.z + (mdl.ads.z - mdl.hip.z) * sq;
   const calm = 1 - vm.ads * 0.85;
   const pos = base.add(new THREE.Vector3(
-    (Math.sin(vm.bob) * 0.012 * A.bob * hs + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm,
-    (Math.abs(Math.cos(vm.bob)) * -0.01 * A.bob * hs + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - (1 - vm.raise) * 0.32,
+    (Math.sin(vm.bob) * 0.012 * A.bob * hs + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm + 0.06 * lowered,
+    (Math.cos(vm.bob) ** 2 * -0.01 * A.bob * hs + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - lowered * 0.3,
     W.rec ? vm.rb : vm.kick * (W.back ?? 0.035)));
-  let rx = (W.rec ? vm.rr : vm.kickRot * (W.rise ?? 0.07)) - (1 - vm.raise) * 0.6, ry = vm.swayX * 1.5 * calm - vm.rs, rz = vm.swayX * -2 * calm - vm.rl;
+  // (the gun has weight in your hands: turning, it trails the view and rolls into the turn; stopping, it swings on a touch and settles back)
+  let rx = (W.rec ? vm.rr : vm.kickRot * (W.rise ?? 0.07)) - lowered * 0.55 + vm.swayY * 1.2 * calm, ry = vm.swayX * 1.5 * calm - vm.rs - lowered * 0.25, rz = vm.swayX * -2 * calm - vm.rl + lowered * 0.4;
   if (W.rec) pos.y += vm.rr * 0.045;                                                // the flip lifts the whole gun, pivoting in the wrists
   // at the hip each gun is turned in a touch toward the crosshair and canted, the way it's actually carried; aiming squares it up
-  if (mdl.hipRot) { const k = 1 - vm.ads; rx += mdl.hipRot[0] * k; ry += mdl.hipRot[1] * k; rz += mdl.hipRot[2] * k; }
+  if (mdl.hipRot) { const k = 1 - sq; rx += mdl.hipRot[0] * k; ry += mdl.hipRot[1] * k; rz += mdl.hipRot[2] * k; }
   // on the way to the eye it comes up in a slight arc and cants in; arriving it settles with a small bump; held there it
   // moves with your breathing, more when you're out of breath
-  { const arc = Math.sin(Math.PI * vm.adsT); pos.y -= 0.012 * arc * A.mass; rz += 0.07 * arc * (wantAds ? 1 : -0.6);
+  { const arc = Math.sin(Math.PI * vm.adsT) ** 2; pos.y -= 0.012 * arc * A.mass; rz += 0.07 * arc * (wantAds ? 1 : -0.6); rx -= 0.035 * arc * A.mass * (wantAds ? 1 : 0.4);   // (the stock leads, the muzzle comes up after it)
     vm.adsHit = (vm.adsHit ?? 9) + dt; const st = Math.exp(-vm.adsHit * 12) * Math.sin(vm.adsHit * 38) * A.mass * (vm.adsT > 0.5 ? 1 : 0.5);
     rx += 0.012 * st; pos.y += 0.003 * st;
     const br = A.sway * (0.6 + 1.6 * (1 - player.stamina));
@@ -13657,7 +13675,7 @@ function updateViewmodel(dt, mdx, mdy) {
   const spW = smooth(vm.spT), S = A.sprint, ph = vm.bob;
   pos.x += (S.pos[0] + S.swing * Math.sin(ph)) * spW; pos.y += (S.pos[1] + S.pump * Math.sin(ph * 2)) * spW; pos.z += (S.pos[2] + S.fwd * Math.cos(ph)) * spW;
   rx += (S.rot[0] + 0.05 * Math.sin(ph * 2)) * spW; ry += S.rot[1] * spW; rz += (S.rot[2] + S.roll * Math.sin(ph)) * spW;
-  vm.land = Math.max(0, (vm.land || 0) - dt * 3.5); pos.y -= 0.05 * vm.land; rx -= 0.08 * vm.land;
+  pos.y += 0.05 * vm.land * (1 - vm.ads * 0.5); rx += 0.08 * vm.land;                      // (vm.land goes negative: the dip)
   pos.y -= 0.015 * player.crouch;
   // reload choreography
   if (vm.reload) {
@@ -13754,8 +13772,11 @@ function updateViewmodel(dt, mdx, mdy) {
   if (vm.flashT > 0) { vm.flashT -= dt; if (mdl.flash) { mdl.flash.visible = true; mdl.flash.material.rotation = Math.random() * 6; } vmFlashLight.intensity = 3; vmFlashLight.position.copy(mdl.group.position).add(new THREE.Vector3(0, 0.05, -0.4)); }
   else { if (mdl.flash) mdl.flash.visible = false; vmFlashLight.intensity = 0; muzzleLight.intensity = 0; }
   // FOV for aiming
-  camera.fov = 70 - 18 * vm.ads + 4 * player.sprintW; camera.updateProjectionMatrix();
+  // the zoom (your eye settling on the sight) comes a beat after the gun arrives, and lets go first on the way down
+  vm.fovK = (vm.fovK ?? vm.ads) + (vm.ads - (vm.fovK ?? vm.ads)) * (1 - Math.exp(-dt * (wantAds ? 13 : 24)));
+  camera.fov = 70 - 18 * vm.fovK + 4 * player.sprintW; camera.updateProjectionMatrix();
   vmCam.fov = 56 - 14 * vm.ads; vmCam.updateProjectionMatrix();
+
   crossEl.style.opacity = isGun ? String(1 - vm.ads) : '0.6';
   ammoNum.textContent = isGun ? `${ammo[vm.w]} / ${W.mag}` : vm.w === 4 ? (grab ? 'Holding' : 'Grab') : vm.w === 6 ? 'Fists' : 'Grenade';
   ammoName.textContent = vm.reload ? 'Reloading…' : vm.w === 6 ? 'Unarmed' : W.name;
