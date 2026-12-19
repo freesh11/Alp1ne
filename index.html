@@ -5642,7 +5642,11 @@ function armIK(side, targetLocal, poleIn) {
   const cosA = clamp((UPPER_L * UPPER_L + D * D - LOWER_L * LOWER_L) / (2 * UPPER_L * D), -1, 1);
   const cosE = clamp((UPPER_L * UPPER_L + LOWER_L * LOWER_L - D * D) / (2 * UPPER_L * LOWER_L), -1, 1);
   const alpha = Math.acos(cosA), flex = Math.PI - Math.acos(cosE);
-  const pole = (poleIn ? poleIn.clone() : new THREE.Vector3(0.35 * side, -0.3, -1)).normalize();
+  // (no elbow given: out, down and back, for a hand at the hip or the belly. A hand going up to the head comes up with the
+  // elbow raised out to the side and a little forward, as people do; with the elbow kept back, the upper arm was turned
+  // half round behind the body, and the joint limit flicked it between both ends of its twist)
+  const up = smooth((targetLocal.y - sh.y + 0.08) / 0.2);
+  const pole = (poleIn ? poleIn.clone() : new THREE.Vector3(side * (0.35 + 0.65 * up), -0.3 + 0.55 * up, -1 + 1.45 * up)).normalize();
   const w = pole.sub(dh.clone().multiplyScalar(pole.dot(dh))).normalize();
   const u = dh.clone().multiplyScalar(Math.cos(alpha)).addScaledVector(w, Math.sin(alpha)).normalize();
   const Y = u.clone().negate();
@@ -7829,6 +7833,10 @@ class Dummy {
     const hx = chest.position.x - pel.x, hz = chest.position.z - pel.z;
     this.root.yaw = supine ? Math.atan2(-hx, -hz) : Math.atan2(hx, hz);
     this.root.x = pel.x; this.root.z = pel.z; this.root.y = groundY(pel.x, pel.z, pel.y + 0.4);
+    // (lying across stairs, the legs up on higher steps: the poses are for level ground, set at the floor under the hips, so
+    // the shins and knees were asked to be inside the step above, and the knee was wrenched sideways. Set it on the highest
+    // floor under the legs: a hand may reach down to a lower step, but nothing is pushed into the concrete)
+    for (const n of ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR']) { const q = this.parts[J[n]].body.position; this.root.y = Math.max(this.root.y, groundY(q.x, q.z, q.y + 0.25)); }
     this.clutch = null; this.target = null; this.wait = 2; this.path = null; this.moveSpeed = 0;
     this.localMode = false; this.ikLocal = null; this.push.x = this.push.z = 0; this.str = Math.min(this.str, 0.15);
     const i = this.inj;
@@ -9605,7 +9613,7 @@ class JointLimits extends CANNON.Constraint {
     for (let i = 1; i < d.parts.length; i++) {
       const part = d.parts[i]; if (!part.seg.rom) continue;
       const eq = new JointLimitEq(d.parts[part.seg.pi].body, part.body);
-      eq.part = part; eq.enabled = false; eq.setSpookParams(6e7, 3, 1 / PHYS_HZ);
+      eq.part = part; eq.enabled = false; eq.setSpookParams(/^farm/.test(part.seg.n) ? 2e8 : 6e7, 3, 1 / PHYS_HZ);   // (elbows as stiff as their hinge: softer, a bent elbow under weight lost the fight and slid sideways. Not the knees: stiff, a getup on stairs threw the knee backwards)
       this.equations.push(eq);
     }
   }
