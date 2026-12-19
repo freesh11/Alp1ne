@@ -12447,12 +12447,11 @@ function buildPlayerBody() {
   vis.traverse(o => { if (o.isMesh && PB_HIDE.test(o.material.name)) o.visible = false; });   // the pouches on your belt would hide your legs
   const vB = charBones(vis);
   for (const n of ['LeftArm', 'RightArm', 'Neck']) vB[n].scale.setScalar(0.001);   // fold away the arms and the head (they'd sit in your face)
-  vB.Spine2.scale.setScalar(0.4);                                                   // and narrow the chest, so looking down you see past it to your legs
   if (shadow) { vis.traverse(o => { if (o.isMesh) o.castShadow = false; }); shadow.traverse(o => { if (o.isMesh) o.layers.set(1); }); sun.shadow.camera.layers.enable(1); scene.add(shadow); }
   scene.add(vis);
   const rv = new Retarget(src, sB, vis, vB);
   const bonesOf = r => { const l = []; r.traverse(o => { if (o.isBone) l.push(o); }); return l; };
-  PB = { src, mixer, idle, walk, run, vis, shadow, vB, rv, vBones: bonesOf(vis), sBones: shadow ? bonesOf(shadow) : null, ph: 0, idleT: 0, legYaw: 0, dir: 1, back: 0.12, backK: [0.12, 0.06], leanK: 0.6, air: 0 };
+  PB = { src, mixer, idle, walk, run, vis, shadow, vB, rv, vBones: bonesOf(vis), sBones: shadow ? bonesOf(shadow) : null, ph: 0, idleT: 0, legYaw: 0, dir: 1, back: 0.09, backK: [0.09, 0.25], leanK: 0.6, air: 0 };
 }
 const _pbv = new THREE.Vector3(), _pbq = new THREE.Quaternion(), _pbq2 = new THREE.Quaternion(), _pbUp = new THREE.Vector3(0, 1, 0);
 function turnBoneWorld(bone, axis, ang) {
@@ -12485,7 +12484,8 @@ function updatePlayerBody(dt) {
   PB.walk.time = ((PB.ph + GAIT.walk.off) % 1) * PB.walk.getClip().duration;
   PB.run.time = ((PB.ph + GAIT.run.off) % 1) * PB.run.getClip().duration;
   PB.mixer.update(0); PB.src.updateMatrixWorld(true);
-  // stand just behind your eyes (further back as you look down, so your chest stays below the view)
+  // stand just behind your eyes, and further back as you look down (as you lean over to see your feet): the whole body is
+  // there, unsquashed, the carrier passing under the view and your legs and boots showing beyond it
   PB.back += ((PB.backK[0] + PB.backK[1] * clamp(-P.pitch / 1.2, 0, 1)) - PB.back) * Math.min(1, dt * 10);
   const V = PB.vis;
   V.position.set(P.pos.x - fx * PB.back, P.pos.y, P.pos.z - fz * PB.back);
