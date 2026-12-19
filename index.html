@@ -12442,12 +12442,12 @@ function buildPlayerBody() {
   const mixer = new THREE.AnimationMixer(src), clip = n => T.clips.find(c => c.name === n);
   const act = n => { const a = mixer.clipAction(clip(n)); a.play(); a.timeScale = 0; a.setEffectiveWeight(0); return a; };
   const idle = act('idle'), walk = act('walk'), run = act('run'); idle.setEffectiveWeight(1); mixer.update(0);
-  const vis = charClone(), shadow = TOUCH ? null : charClone();
+  const vis = charClone(), shadow = charClone();                 // (phones too: without it the shadow is the body you see, head and arms folded away)
   setCharHead(vis, false);
   vis.traverse(o => { if (o.isMesh && PB_HIDE.test(o.material.name)) o.visible = false; });   // the pouches on your belt would hide your legs
   const vB = charBones(vis);
   for (const n of ['LeftArm', 'RightArm', 'Neck']) vB[n].scale.setScalar(0.001);   // fold away the arms and the head (they'd sit in your face)
-  if (shadow) { vis.traverse(o => { if (o.isMesh) o.castShadow = false; }); shadow.traverse(o => { if (o.isMesh) o.layers.set(1); }); sun.shadow.camera.layers.enable(1); scene.add(shadow); }
+  if (shadow) { vis.traverse(o => { if (o.isMesh) o.castShadow = false; }); shadow.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.colorWrite = false; o.material.depthWrite = false; } }); scene.add(shadow); }   // (the copy draws into nothing you see, it only casts: a layer can't do this, the shadow pass tests the view camera's layers)
   scene.add(vis);
   const rv = new Retarget(src, sB, vis, vB);
   const bonesOf = r => { const l = []; r.traverse(o => { if (o.isBone) l.push(o); }); return l; };
