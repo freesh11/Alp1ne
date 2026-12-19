@@ -11007,15 +11007,13 @@ function updateFx(dt) {
 }
 
 // ================= sound (synthesised) =================
-let actx = null, master = null, noiseBuf = null, muted = false, earLP = null;
+let actx = null, master = null, noiseBuf = null, muted = false;
 function initAudio() {
   try {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)();
       master = actx.createGain(); master.gain.value = 0.32;
-      // the shooter's ears: everything goes through a low-pass that closes down after loud shots, with a high whine over it
-      earLP = actx.createBiquadFilter(); earLP.type = 'lowpass'; earLP.frequency.value = 20000; earLP.Q.value = 0.5;
-      master.connect(earLP); earLP.connect(actx.destination);
+      master.connect(actx.destination);
       noiseBuf = actx.createBuffer(1, actx.sampleRate * 1.2, actx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
@@ -12585,7 +12583,7 @@ function solveArms(mdl) {
 
 const WEAPONS = {
   // M4A1: 700–970 rounds a minute on full auto (a shot every ~75 ms), a soft straight-back push (≈6 J of recoil)
-  1: { name: 'M4A1', key: 'rifle', ear: 0.12, auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, reload: 2.0, snd: 'rifle',
+  1: { name: 'M4A1', key: 'rifle', auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, reload: 2.0, snd: 'rifle',
     back: 0.032, rise: 0.05, flash: 0.028, flashSize: 0.08, light: 5, brass: 'rifle', lockBack: true,
     // filmed (four range clips, slow and full-auto): shouldered, each shot is a short straight shove that the cheek and
     // shoulder ride with, so the rifle barely moves against the eye and the muzzle hardly climbs (a degree or two over a
@@ -12595,7 +12593,7 @@ const WEAPONS = {
     rec: { back: 0.02, bw: 38, rise: 0.03, rw: 22, rz: 0.72, side: 0.006, roll: 0.01 }, smoke: 0.9, cycle: 0.06,
     burst: { recover: 2.3, drift: 0.35, push: 0.04, build: 0.22, bloom: 1.2, haze: 0.9, jitter: 0.04 } },
   // Glock 17: 17 rounds; a sharp upward flip as the slide slams back (≈8 J); the slide stays back on the last round
-  2: { name: 'Glock 17', key: 'pistol', ear: 0.1, auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, reload: 1.5, snd: 'pistol',
+  2: { name: 'Glock 17', key: 'pistol', auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, reload: 1.5, snd: 'pistol',
     back: 0.02, rise: 0.17, flash: 0.032, flashSize: 0.13, light: 4, brass: 'pistol', lockBack: true,
     // filmed: the slide is back in a frame, the muzzle flips up and a little right, peaks ~80 ms, is back on target by ~200 ms
     rec: { back: 0.03, bw: 40, rise: 0.21, rw: 15, rz: 0.6, side: 0.035, roll: 0.06 }, smoke: 0.45, cycle: 0.045 },
@@ -12603,7 +12601,7 @@ const WEAPONS = {
   // Nine 00 pellets from a cylinder bore: tested loads pattern 3-10" at 10 yards (the old rule says 1" a yard), so the whole
   // pattern goes where the gun is pointed (spread: how far off your aim is) and the pellets fan out about 0.024 rad around that.
   // The original 37 slam-fires: hold the trigger and it goes off as each pump closes the action
-  3: { name: '12 Gauge', key: 'shotgun', ear: 0.25, auto: false, rate: 0.85, mag: 5, tube: 4, dmg: 0.42, push: 0.55, spread: 0.05, adsSpread: 0.006, pattern: 0.024, slamFire: true, kick: 0.05, reload: 0.5, pellets: 9, pellet: true, snd: 'shotgun',
+  3: { name: '12 Gauge', key: 'shotgun', auto: false, rate: 0.85, mag: 5, tube: 4, dmg: 0.42, push: 0.55, spread: 0.05, adsSpread: 0.006, pattern: 0.024, slamFire: true, kick: 0.05, reload: 0.5, pellets: 9, pellet: true, snd: 'shotgun',
     back: 0.085, rise: 0.22, flash: 0.04, flashSize: 0.17, light: 7, brass: 'hull',
     rec: { back: 0.085, bw: 26, rise: 0.25, rw: 11, rz: 0.55, side: 0.02, roll: 0.03 }, smoke: 1.2 },
   4: { name: 'Grab', key: 'grab' },
@@ -13577,8 +13575,6 @@ function fire() {
   vm.flashT = W.flash || 0.035; muzzleLight.intensity = W.light || 6;                 // a muzzle flash is over in a frame or two
   if (mdl.flash) mdl.flash.scale.setScalar(W.flashSize || 0.1);
   if (W.pellet) { vm.pump = 0.001; vm.hullOut = false; }
-  // the shooter's ears: 157-170 dB at the ear, a temporary hearing loss (dulled sound); indoors the walls throw it back
-  vm.ear = Math.min(1.6, (vm.ear || 0) + (W.ear || 0) * (MAP.id === 'office' || MAP.id === 'warehouse' ? 1.8 : 1));
   if (mdl.slide) { mdl.slide.position.z = mdl.slideBack || 0.028; mdl.slideT = 0; }
   if (mdl.port) mdl.portOpen = true;                                                       // the bolt carrier knocks the dust cover open
   if (W.brass && W.brass !== 'hull') ejectBrass(W.brass, mdl);                           // out of the port, to the right
@@ -13701,10 +13697,6 @@ function updateViewmodel(dt, mdx, mdy) {
       // the landing dip: the arms give and spring back
       vm.landV = (vm.landV || 0) + (-120 * (vm.land || 0) - 2 * 0.55 * 11 * (vm.landV || 0) - 160 * (vm.landP || 0)) * h; vm.land = (vm.land || 0) + vm.landV * h; vm.landP = (vm.landP || 0) * Math.exp(-h / 0.05);
     } }
-  // the ears come back: muffled after loud shots (no ringing tone), clearing as they recover (shortcut: a real temporary hearing
-  // loss takes hours to fade; here it's about 20 s, or the game would stay muffled)
-  vm.ear = (vm.ear || 0) * Math.exp(-dt / 20);
-  if (earLP) { const e = vm.ear, now = actx.currentTime; earLP.frequency.setTargetAtTime(Math.max(1500, 20000 * Math.exp(-e * 2.0)), now, 0.03); }
   // how much it bobs eases in and out as you start and stop (it snapped on with your speed)
   vm.hsS = (vm.hsS || 0) + (Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 4) * (player.onGround ? 1 : 0.3) - (vm.hsS || 0)) * (1 - Math.exp(-dt * 7));
   const t = simTimeReal, hs = vm.hsS;
