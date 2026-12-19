@@ -11007,12 +11007,17 @@ function updateFx(dt) {
 }
 
 // ================= sound (synthesised) =================
-let actx = null, master = null, noiseBuf = null, muted = false;
+let actx = null, master = null, noiseBuf = null, muted = false, earLP = null, earTone = null;
 function initAudio() {
   try {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)();
-      master = actx.createGain(); master.gain.value = 0.32; master.connect(actx.destination);
+      master = actx.createGain(); master.gain.value = 0.32;
+      // the shooter's ears: everything goes through a low-pass that closes down after loud shots, with a high whine over it
+      earLP = actx.createBiquadFilter(); earLP.type = 'lowpass'; earLP.frequency.value = 20000; earLP.Q.value = 0.5;
+      master.connect(earLP); earLP.connect(actx.destination);
+      earTone = actx.createGain(); earTone.gain.value = 0; earTone.connect(actx.destination);
+      const o = actx.createOscillator(); o.type = 'sine'; o.frequency.value = 3800 + Math.random() * 1600; o.connect(earTone); o.start();
       noiseBuf = actx.createBuffer(1, actx.sampleRate * 1.2, actx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
@@ -12542,7 +12547,7 @@ function solveArms(mdl) {
 
 const WEAPONS = {
   // M4A1: 700–970 rounds a minute on full auto (a shot every ~75 ms), a soft straight-back push (≈6 J of recoil)
-  1: { name: 'M4A1', key: 'rifle', auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, reload: 2.0, snd: 'rifle',
+  1: { name: 'M4A1', key: 'rifle', ear: 0.12, auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, reload: 2.0, snd: 'rifle',
     back: 0.032, rise: 0.05, flash: 0.028, flashSize: 0.08, light: 5, brass: 'rifle', lockBack: true,
     // filmed (four range clips, slow and full-auto): shouldered, each shot is a short straight shove that the cheek and
     // shoulder ride with, so the rifle barely moves against the eye and the muzzle hardly climbs (a degree or two over a
@@ -12552,12 +12557,15 @@ const WEAPONS = {
     rec: { back: 0.02, bw: 38, rise: 0.03, rw: 22, rz: 0.72, side: 0.006, roll: 0.01 }, smoke: 0.9, cycle: 0.06,
     burst: { recover: 2.3, drift: 0.35, push: 0.04, build: 0.22, bloom: 1.2, haze: 0.9, jitter: 0.04 } },
   // Glock 17: 17 rounds; a sharp upward flip as the slide slams back (≈8 J); the slide stays back on the last round
-  2: { name: 'Glock 17', key: 'pistol', auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, reload: 1.5, snd: 'pistol',
+  2: { name: 'Glock 17', key: 'pistol', ear: 0.1, auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, reload: 1.5, snd: 'pistol',
     back: 0.02, rise: 0.17, flash: 0.032, flashSize: 0.13, light: 4, brass: 'pistol', lockBack: true,
     // filmed: the slide is back in a frame, the muzzle flips up and a little right, peaks ~80 ms, is back on target by ~200 ms
     rec: { back: 0.03, bw: 40, rise: 0.21, rw: 15, rz: 0.6, side: 0.035, roll: 0.06 }, smoke: 0.45, cycle: 0.045 },
-  // 12 gauge pump (Ithaca 37 riot): 4 in the tube + 1 in the chamber; four to five times the kick of the others (≈30 J); empties drop out the bottom
-  3: { name: '12 Gauge', key: 'shotgun', auto: false, rate: 0.85, mag: 5, dmg: 0.42, push: 0.55, spread: 0.065, adsSpread: 0.05, kick: 0.05, reload: 0.5, pellets: 9, pellet: true, snd: 'shotgun',
+  // 12 gauge pump (Ithaca 37 riot): 4 in the tube + 1 in the chamber; four to five times the kick of the others (≈30 J); empties drop out the bottom.
+  // Nine 00 pellets from a cylinder bore: tested loads pattern 3-10" at 10 yards (the old rule says 1" a yard), so the whole
+  // pattern goes where the gun is pointed (spread: how far off your aim is) and the pellets fan out about 0.024 rad around that.
+  // The original 37 slam-fires: hold the trigger and it goes off as each pump closes the action
+  3: { name: '12 Gauge', key: 'shotgun', ear: 0.25, auto: false, rate: 0.85, mag: 5, tube: 4, dmg: 0.42, push: 0.55, spread: 0.05, adsSpread: 0.006, pattern: 0.024, slamFire: true, kick: 0.05, reload: 0.5, pellets: 9, pellet: true, snd: 'shotgun',
     back: 0.085, rise: 0.22, flash: 0.04, flashSize: 0.17, light: 7, brass: 'hull',
     rec: { back: 0.085, bw: 26, rise: 0.25, rw: 11, rz: 0.55, side: 0.02, roll: 0.03 }, smoke: 1.2 },
   4: { name: 'Grab', key: 'grab' },
@@ -12746,7 +12754,7 @@ const playerBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, colli
 playerBody.addShape(new CANNON.Cylinder(PR, PR, 1.75, 10));
 world.addBody(playerBody);
 const keys = {};
-let firing = false, aiming = false, fireCd = 0, shake = 0, recoil = 0;
+let firing = false, aiming = false, fireCd = 0, shake = 0, recoil = 0, trigHeld = false;
 
 // Movement with weight: you build up speed over a couple of steps and need a step or two to stop,
 // sprinting is forward-only and tires you out, crouching lowers you, landings compress the legs,
@@ -13496,14 +13504,16 @@ function fire() {
   player.sprintLock = 0.35;
   if (player.sprintW > 0.35) return false;                     // bring the gun up from the sprint first
   if (ammo[vm.w] <= 0) { sound('click'); startReload(); return; }
+  if (W.pellet && vm.sgDry) { vm.pump = 0.001; vm.hullOut = true; return false; }   // (shells in the tube, none in the chamber: rack it first)
   ammo[vm.w]--;
   sound(W.snd);
   policeReport();
   const hsp = Math.hypot(player.vel.x, player.vel.z);
   const spread = (W.spread + (W.adsSpread - W.spread) * vm.ads) * (1 + Math.min(1.2, hsp / 4) * (1 - vm.ads * 0.6) + (player.onGround ? 0 : 1.5) + (W.burst ? W.burst.bloom * (vm.sus || 0) : 0)) * (1 - 0.25 * player.crouch);
   const muzzleW = vmMuzzleWorld(mdl);
+  const aim = aimDir(spread);                                                        // (where the gun is pointed: every pellet shares it)
   for (let i = 0; i < (W.pellets || 1); i++) {
-    const r = aimDir(spread);
+    const r = W.pattern ? { from: aim.from, dir: fanOut(aim.dir.clone(), W.pattern / 4) } : i ? aimDir(spread) : aim;
     const end = shootBullet(r.from, r.dir, W);
     spawnTracer(muzzleW, end);
     if (i === 0) hearShot(camera.position, end);
@@ -13529,10 +13539,18 @@ function fire() {
   vm.flashT = W.flash || 0.035; muzzleLight.intensity = W.light || 6;                 // a muzzle flash is over in a frame or two
   if (mdl.flash) mdl.flash.scale.setScalar(W.flashSize || 0.1);
   if (W.pellet) { vm.pump = 0.001; vm.hullOut = false; }
+  // the shooter's ears: 157-170 dB at the ear, a temporary hearing loss and ringing; indoors the walls throw it back
+  vm.ear = Math.min(1.6, (vm.ear || 0) + (W.ear || 0) * (MAP.id === 'office' || MAP.id === 'warehouse' ? 1.8 : 1));
   if (mdl.slide) { mdl.slide.position.z = mdl.slideBack || 0.028; mdl.slideT = 0; }
   if (mdl.port) mdl.portOpen = true;                                                       // the bolt carrier knocks the dust cover open
   if (W.brass && W.brass !== 'hull') ejectBrass(W.brass, mdl);                           // out of the port, to the right
   if (W.lockBack && ammo[vm.w] === 0) mdl.slideLock = true;                              // empty: the slide / bolt stays back
+}
+// a pellet's direction: the aim, nudged by a bell-shaped amount (most within ±2σ, a few strays further out, like a real pattern)
+function fanOut(dir, sigma) {
+  const a = Math.random() * Math.PI * 2, r = sigma * Math.sqrt(-2 * Math.log(1 - Math.random() * 0.9999));
+  const u = new THREE.Vector3(Math.abs(dir.y) < 0.9 ? 0 : 1, Math.abs(dir.y) < 0.9 ? 1 : 0, 0).cross(dir).normalize(), w = dir.clone().cross(u);
+  return dir.addScaledVector(u, Math.cos(a) * r).addScaledVector(w, Math.sin(a) * r).normalize();
 }
 function vmMuzzleWorld(mdl) {
   // project the viewmodel muzzle into the world so tracers start at the gun
@@ -13543,9 +13561,11 @@ function vmMuzzleWorld(mdl) {
 }
 function startReload() {
   const W = WEAPONS[vm.w];
-  if (!W.mag || vm.reload || ammo[vm.w] >= W.mag || vm.raise < 1) return;
+  // (a magazine gun with a round still in the chamber takes a full magazine and keeps that one: 17+1, 30+1)
+  if (!W.mag || vm.reload || ammo[vm.w] >= W.mag + (W.pellet || ammo[vm.w] === 0 ? 0 : 1) || vm.raise < 1) return;
   const mdl = models[vm.w];
-  vm.reload = { t: 0, dur: W.reload, shells: W.pellet ? W.mag - ammo[vm.w] : 0, empty: !W.pellet && !!mdl.slideLock && !!mdl.rack, rackDur: W.key === 'pistol' ? 0.6 : 0.7 };
+  if (W.pellet && ammo[vm.w] === 0) vm.sgDry = true;                                  // (pumped dry: the chamber's empty until it's racked again)
+  vm.reload = { t: 0, dur: W.reload, shells: W.pellet ? W.mag - ammo[vm.w] : 0, empty: !W.pellet && !!mdl.slideLock && !!mdl.rack, rackDur: W.key === 'pistol' ? 0.6 : 0.7, chambered: ammo[vm.w] > 0 };
   firing = false;
 }
 
@@ -13643,6 +13663,10 @@ function updateViewmodel(dt, mdx, mdy) {
       // the landing dip: the arms give and spring back
       vm.landV = (vm.landV || 0) + (-120 * (vm.land || 0) - 2 * 0.55 * 11 * (vm.landV || 0) - 160 * (vm.landP || 0)) * h; vm.land = (vm.land || 0) + vm.landV * h; vm.landP = (vm.landP || 0) * Math.exp(-h / 0.05);
     } }
+  // the ears come back: muffled and ringing after loud shots, clearing as they recover (shortcut: a real temporary hearing
+  // loss takes hours to fade; here it's about 20 s, or the game would stay muffled)
+  vm.ear = (vm.ear || 0) * Math.exp(-dt / 20);
+  if (earLP) { const e = vm.ear, now = actx.currentTime; earLP.frequency.setTargetAtTime(Math.max(1500, 20000 * Math.exp(-e * 2.0)), now, 0.03); earTone.gain.setTargetAtTime(muted || !playing ? 0 : 0.016 * Math.min(1, e) ** 2, now, 0.08); }
   // how much it bobs eases in and out as you start and stop (it snapped on with your speed)
   vm.hsS = (vm.hsS || 0) + (Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 4) * (player.onGround ? 1 : 0.3) - (vm.hsS || 0)) * (1 - Math.exp(-dt * 7));
   const t = simTimeReal, hs = vm.hsS;
@@ -13688,14 +13712,17 @@ function updateViewmodel(dt, mdx, mdy) {
   // reload choreography
   if (vm.reload) {
     const r = vm.reload; r.t += dt;
-    if (W.pellet) {
-      // shotgun: feed shells one at a time into the loading port
-      const k = (r.t % r.dur) / r.dur, arc = Math.sin(k * Math.PI);
+    if (W.pellet && vm.pump > 0) r.t = Math.min(r.t, 0);                            // (the support hand is on the pump: loading waits)
+    else if (W.pellet) {
+      // shotgun: feed shells one at a time into the loading port. From empty, the tube is filled, the pump racked to chamber
+      // one, and one more pushed in to top it off (four in the tube, one in the chamber)
+      const k = (Math.max(0, r.t) % r.dur) / r.dur, arc = Math.sin(k * Math.PI);
       rx += 0.25; rz -= 0.35; pos.y -= 0.02;
       mdl.L.position.copy(mdl.L.userData.home).lerp(mdl.shellTarget, arc);
       if (r.t >= r.dur) {
         r.t -= r.dur; ammo[vm.w] = Math.min(W.mag, ammo[vm.w] + 1); sound('mag');
-        if (ammo[vm.w] >= W.mag || firing) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); }
+        if (vm.sgDry && (ammo[vm.w] >= (W.tube || W.mag) || firing)) { vm.pump = 0.001; vm.hullOut = true; r.t = -0.05; mdl.L.position.copy(mdl.L.userData.home); if (firing) vm.reload = null; }   // (the trigger cuts the loading short: rack it and shoot)
+        else if (ammo[vm.w] >= W.mag || firing) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); }
       }
     } else {
       const k = Math.min(1, r.t / r.dur);
@@ -13711,7 +13738,7 @@ function updateViewmodel(dt, mdx, mdy) {
       if (!r.sndIn && k > 0.62) { r.sndIn = true; sound('mag'); }
       if (!r.empty && mdl.slideLock && k > 0.78) { mdl.slideLock = false; sound('click'); }          // slide stop down / bolt release: it slams forward
       if (!r.sndOut && k > 0.22) { r.sndOut = true; sound('mag'); }
-      if (k >= 1 && !r.magDone) { r.magDone = true; mdl.L.userData.free = false; ammo[vm.w] = W.mag; mdl.mag.position.y = mdl.magY; mdl.mag.visible = true; if (!r.empty) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); } }
+      if (k >= 1 && !r.magDone) { r.magDone = true; mdl.L.userData.free = false; ammo[vm.w] = W.mag + (r.chambered ? 1 : 0); mdl.mag.position.y = mdl.magY; mdl.mag.visible = true; if (!r.empty) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); } }
       // empty: the support hand comes over and racks it, a hard pull to the rear and let go (filmed: the slide slingshots home)
       if (r.empty) {
         const RK = mdl.rack, u = (r.t - r.dur * 0.8) / r.rackDur;
@@ -13747,7 +13774,9 @@ function updateViewmodel(dt, mdx, mdy) {
     mdl.pump.position.z = mdl.pumpHome.z + off;
     if (!vm.hullOut && k > 0.35) { vm.hullOut = true; ejectBrass('hull', mdl); }
     if (!vm.reload) mdl.L.position.z = mdl.L.userData.home.z + off;
-    if (vm.pump > 0.68) { vm.pump = 0; mdl.pump.position.copy(mdl.pumpHome); mdl.L.position.copy(mdl.L.userData.home); }
+    if (vm.pump > 0.68) { vm.pump = 0; mdl.pump.position.copy(mdl.pumpHome); mdl.L.position.copy(mdl.L.userData.home);
+      if (ammo[vm.w] > 0) vm.sgDry = false;
+      if (W.slamFire && trigHeld && ammo[vm.w] > 0 && !vm.reload) firing = true; }       // (slam-fire: the action closes on a held trigger and it goes off)
   }
   // the action: slammed back by the shot and home again in a few hundredths of a second (held open on an empty magazine)
   if (mdl.slide && !(vm.reload && vm.reload.rack)) {
@@ -16073,7 +16102,7 @@ el.addEventListener('mousedown', e => {
   }
   if (e.button !== 0) return;
   const W = WEAPONS[vm.w];
-  if (W.mag) { firing = true; }
+  if (W.mag) { firing = true; trigHeld = true; }
   else if (vm.w === 4) startGrab();
   else if (vm.w === 5) doThrowGrenade();
   else if (vm.w === 6) punch();
@@ -16081,7 +16110,7 @@ el.addEventListener('mousedown', e => {
 window.addEventListener('mouseup', e => {
   if (e.button === 1) dragLook = false;
   if (e.button === 2) aiming = false;
-  if (e.button === 0) { if (WEAPONS[vm.w].auto) firing = false; if (vm.w === 4) endGrab(false); }
+  if (e.button === 0) { trigHeld = false; if (WEAPONS[vm.w].auto) firing = false; if (vm.w === 4) endGrab(false); }
 });
 window.addEventListener('keydown', e => {
   if (!playing) return;
@@ -16113,7 +16142,7 @@ el.addEventListener('wheel', e => {
   const list = [1, 2, 3, 4, 5, 6].filter(owns), cur = list.indexOf(vm.switchTo || vm.w);
   if (list.length > 1) setWeapon(list[(Math.max(0, cur) + (e.deltaY > 0 ? 1 : list.length - 1)) % list.length]);
 }, { passive: false });
-window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; aiming = false; if (typeof joy !== 'undefined') { joy.id = look.id = null; joy.x = joy.y = 0; } });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; trigHeld = false; aiming = false; if (typeof joy !== 'undefined') { joy.id = look.id = null; joy.x = joy.y = 0; } });
 function toggleRide() { if (!bike) return; if (bike.rider) bike.dismount(false); else if (bike.mountable()) bike.mount(); }
 function toggleBikeCam() { if (bike) { bike.cam.third = !bike.cam.third; bike.cam.cur = undefined; } }
 function reviveAll() { dummies.forEach(d => d.revive()); }
@@ -16186,11 +16215,11 @@ function holdButton(btn, down, up) {
 }
 holdButton(tFire, () => {
   const W = WEAPONS[vm.w];
-  if (W.mag) firing = true;
+  if (W.mag) { firing = true; trigHeld = true; }
   else if (vm.w === 4) { if (grab) endGrab(false); else startGrab(); }
   else if (vm.w === 5) doThrowGrenade();
   else if (vm.w === 6) punch();
-}, () => { if (WEAPONS[vm.w].mag) firing = false; });
+}, () => { trigHeld = false; if (WEAPONS[vm.w].mag) firing = false; });
 holdButton(tAim, () => { if (vm.w === 4 && grab) endGrab(true); else aiming = !aiming; });
 holdButton(tReload, () => startReload());
 holdButton(tJump, () => { keys.Space = true; setTimeout(() => { keys.Space = false; }, 140); });
