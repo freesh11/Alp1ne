@@ -6239,10 +6239,10 @@ function nightFaceMat() {
   // nothing but its eyes: two pale, slightly mismatched lights in the dark where a face should be
   const W = 256, H = 128, [c, x] = mkCanvas(W, H);
   // each eye an arc: a thin pale crescent bowed up, like eyes squeezed by a smile you can't see
-  for (const [ex, ey, r, tilt] of [[82, 78, 34, 0.12], [176, 72, 37, -0.1]]) {
+  for (const [ex, ey, r, tilt] of [[82, 116, 24, 0.08], [176, 114, 26, -0.06]]) {
     x.save(); x.translate(ex, ey); x.rotate(tilt);
-    x.lineCap = 'round'; x.strokeStyle = 'rgba(215,228,245,0.22)'; x.lineWidth = 26; x.beginPath(); x.arc(0, r * 0.55, r, Math.PI * 1.18, Math.PI * 1.82); x.stroke();   // glow
-    x.strokeStyle = 'rgba(248,251,255,1)'; x.lineWidth = 9; x.beginPath(); x.arc(0, r * 0.55, r, Math.PI * 1.2, Math.PI * 1.8); x.stroke();                      // the eye
+    x.lineCap = 'round'; x.strokeStyle = 'rgba(215,228,245,0.22)'; x.lineWidth = 26; x.beginPath(); x.ellipse(0, 0, r, r * 2.6, 0, Math.PI * 1.03, Math.PI * 1.97); x.stroke();   // glow
+    x.strokeStyle = 'rgba(248,251,255,1)'; x.lineWidth = 9; x.beginPath(); x.ellipse(0, 0, r, r * 2.6, 0, Math.PI * 1.05, Math.PI * 1.95); x.stroke();                      // the eye
     x.restore();
   }
   return (NIGHT_FACE = new THREE.MeshBasicMaterial({ map: toTex(c), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, color: new THREE.Color().setRGB(1.6, 1.6, 1.6) }));
@@ -6310,7 +6310,7 @@ function peekTick(dt, live) {
   if (!d) { if (live && (NIGHT.peekT -= dt) <= 0) { const at = peekSpot(); if (at) nightHunter(at); else NIGHT.peekT = 1.5; } return 0; }
   const H = d.hunter, face = H.face, hb = d.parts[J.head].body.position;
   face.visible = d.alive && d.state === 'stand';
-  if (face.visible) { const gl = Math.random() < 0.06 ? (Math.random() - 0.5) * 0.08 : 0; face.position.set(hb.x + Math.sin(d.root.yaw) * 0.13 + Math.cos(d.root.yaw) * gl, hb.y + 0.03, hb.z + Math.cos(d.root.yaw) * 0.13 - Math.sin(d.root.yaw) * gl); face.rotation.set(0, d.root.yaw, 0); face.scale.set(gl ? 1.6 : 1, gl ? 0.6 : 1, 1); face.material.opacity = Math.random() < 0.04 ? 0.15 : 1; }
+  if (face.visible) { face.position.set(hb.x + Math.sin(d.root.yaw) * 0.13, hb.y + 0.03, hb.z + Math.cos(d.root.yaw) * 0.13); face.rotation.set(0, d.root.yaw, 0); }
   if (!d.alive) { if ((H.deadT = (H.deadT || 0) + dt) > 8) { nightHunterGone(); NIGHT.peekT = 12; } return 0; }
   if (H.phase === 'gone') { nightHunterGone(); NIGHT.peekT = [16, 14, 12, 11, 7][NIGHT.ch] + Math.random() * 8; return 0; }
   const eye = v3().set(P.x, P.y + EYE, P.z), to = v3().set(hb.x - eye.x, hb.y - eye.y, hb.z - eye.z), dist = to.length();
