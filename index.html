@@ -6252,21 +6252,21 @@ function nightHunter(at) {
   const d = addDummy(at.x, at.z, at.yaw ?? 0, 'stand');
   d.vis.traverse(o => { if (o.isMesh) { o.material = NIGHT_MAT; o.castShadow = false; } });
   d.name = 'It'; d.pers = { N: 0, E: 0.1, A: 0.9, C: 1 }; d.speed = 1.4;
-  d.ghost = true;   // (bullets, blows and blasts go straight through it)
+  d.ghost = !CH().finale;   // (bullets, blows and blasts go straight through it, every night but the last)
   d.hunter = { phase: 'walk', t: 0, seenT: 0, spotted: false, hide: at.hide, home: { x: at.x, z: at.z } };
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.2), nightFaceMat()); face.renderOrder = 2; scene.add(face); NIGHT.objs.push(face);
   d.hunter.face = face; NIGHT.hunter = d;
   return d;
 }
 // what the skeleton can't be: after the physics has posed it, the neck pulled long, the head hung over on one side, the
-// forearms and fingers drawn out too far. Drawn only: the body it's shot in is still a man's.
+// forearms drawn out too far. Drawn only, so not on the last night, when it can be shot: there it's the shape it's hit as.
 const _npP = new THREE.Vector3();
 function nightPose() {
   const d = NIGHT.hunter; if (!d || !d.alive || !d.hunter || !d.hunter.face) return;
   const b = d.vb, f = d.hunter.face, hb = d.parts[J.head].body.position; if (!b.Head) return;
   b.Head.getWorldPosition(_npP); f.position.set(hb.x - _npP.x, hb.y - _npP.y, hb.z - _npP.z);   // (where the head's middle is, from the bone)
-  if (b.Neck) { b.Neck.userData.r0 ??= b.Neck.position.clone(); b.Neck.position.copy(b.Neck.userData.r0).multiplyScalar(2.4); b.Neck.updateMatrixWorld(true); }   // (the neck's own skin stretches with it; pulling the head alone left a gap)
-  for (const S of ['Left', 'Right']) { const h = b[S + 'Hand']; if (!h) continue; h.userData.r0 ??= h.position.clone(); h.position.copy(h.userData.r0).multiplyScalar(1.8); }
+  if (b.Neck && d.ghost) { b.Neck.userData.r0 ??= b.Neck.position.clone(); b.Neck.position.copy(b.Neck.userData.r0).multiplyScalar(2.4); b.Neck.updateMatrixWorld(true); }   // (the neck's own skin stretches with it; pulling the head alone left a gap)
+  if (d.ghost) for (const S of ['Left', 'Right']) { const h = b[S + 'Hand']; if (!h) continue; h.userData.r0 ??= h.position.clone(); h.position.copy(h.userData.r0).multiplyScalar(1.8); }
   b.Head.updateMatrixWorld(true); b.Head.getWorldPosition(_npP);
   // the eyes stay on its face: wherever the head is this frame, a little up and out the front of it
   f.position.add(_npP); f.position.x += Math.sin(d.root.yaw) * 0.13; f.position.y += 0.03; f.position.z += Math.cos(d.root.yaw) * 0.13;
@@ -6324,6 +6324,7 @@ function peekTick(dt, live) {
   if (!d) { if (live && (NIGHT.peekT -= dt) <= 0) { const at = peekSpot(); if (at) nightHunter(at); else NIGHT.peekT = 1.5; } return 0; }
   const H = d.hunter, face = H.face, hb = d.parts[J.head].body.position;
   face.visible = d.alive && d.state === 'stand';
+  if (!d.alive && CH().finale && !NIGHT.won) { nightFinale(); return 0; }   // (the last night, it can be ended)
   if (!d.alive) { if ((H.deadT = (H.deadT || 0) + dt) > 8) { nightHunterGone(); NIGHT.peekT = 12; } return 0; }
   const eye = v3().set(P.x, P.y + EYE, P.z), to = v3().set(hb.x - eye.x, hb.y - eye.y, hb.z - eye.z), dist = to.length();
   const cp = Math.cos(player.pitch), look = to.normalize().dot(v3().set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp)), inView = look > 0.82 && clearLine(eye, v3().set(hb.x, hb.y, hb.z));
