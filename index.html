@@ -133,11 +133,20 @@ body.night .nmsg.voice { font-style: italic; color: #c9a9a4; letter-spacing: 0.0
 body.night .nfear { display: block; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(20, 0, 0, 0.6) 75%, rgba(0, 0, 0, 0.95) 100%); }
 body.night .nend:not([hidden]) { display: grid; position: absolute; inset: 0; place-content: center; text-align: center; gap: 12px; background: rgba(0, 0, 0, 0.92); color: #e8e1d6; animation: nendIn 2.5s ease both; }
 .nend b { font: 300 clamp(56px, 10vw, 120px)/1 'Cormorant Garamond', Georgia, serif; }
+.nend > * { animation: nendUp 1.8s cubic-bezier(.2,.7,.2,1) both; } .nend > b { animation-delay: 0.35s; } .nend > span { animation-delay: 1s; }
+body.night .nend.out { animation: nendOut 1.2s ease both; }
+@keyframes nendUp { from { opacity: 0; transform: translateY(12px); } }
+@keyframes nendOut { from { opacity: 1; } to { opacity: 0; } }
+.nblack { display: none; } body.night .nblack { display: block; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity var(--fade, 0.6s) ease; }
 .nend i { font-style: normal; color: #b3121a; }
 .nend span { font: 16px/1.6 'Special Elite', 'Courier New', monospace; color: #a39a8e; max-width: min(34em, calc(100vw - 48px)); margin: 0 auto; white-space: pre-line; }
 .nend small { font: 13px/1 'Special Elite', 'Courier New', monospace; letter-spacing: 0.3em; text-transform: uppercase; color: #b3121a; }
 .nnote { display: none; }
-body.night .nnote:not([hidden]) { display: block; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%) rotate(-1.2deg); width: min(400px, calc(100% - 48px)); padding: 24px 26px; background: #cfc7b6; color: #29241e; font: 15px/1.6 'Special Elite', 'Courier New', monospace; white-space: pre-line; box-shadow: 0 12px 40px #000; pointer-events: none; }
+body.night .nnote:not([hidden]) { display: block; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%) rotate(-1.2deg); width: min(400px, calc(100% - 48px)); padding: 24px 26px; background: #cfc7b6; color: #29241e; font: 15px/1.6 'Special Elite', 'Courier New', monospace; white-space: pre-line; box-shadow: 0 12px 40px #000; pointer-events: none; animation: noteIn 0.35s cubic-bezier(.2,.7,.2,1) both; }
+body.night .nnote.out { animation: noteOut 0.25s ease both; }
+@keyframes noteIn { from { opacity: 0; transform: translate(-50%, -42%) rotate(-4deg); } }
+@keyframes noteOut { to { opacity: 0; transform: translate(-50%, -48%) rotate(-1deg); } }
+@media (prefers-reduced-motion: reduce) { .nend > *, body.night .nnote:not([hidden]) { animation-duration: 0.01s; } }
 @keyframes nendIn { from { opacity: 0; } to { opacity: 1; } }
 .tb.jump { width: 50px; height: 50px; font-size: 10.5px; right: calc(46px + var(--sr)); bottom: 137px; }
 .tb.reload { width: 50px; height: 50px; font-size: 10px; right: calc(207px + var(--sr)); bottom: 37px; }
@@ -352,7 +361,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     <div class="speedo hudtext" id="speedo" hidden><b id="speedNum">0</b>km/h</div>
     <div class="prompt" id="prompt" hidden></div>
     <div class="nfear" id="nFear"></div><div class="nclock" id="nClock"></div><p class="nmsg" id="nMsg" role="status"></p>
-    <div class="nend" id="nEnd" hidden></div><div class="nnote" id="nNote" role="status" hidden></div>
+    <div class="nblack" id="nBlack"></div><div class="nend" id="nEnd" hidden></div><div class="nnote" id="nNote" role="status" hidden></div>
     <div class="money hudtext" id="money" hidden><b>$300</b></div>
     <canvas class="minimap" id="minimap" hidden aria-label="Map: konbini (green bag) and gun shops (red pistol)"></canvas>
     <div class="robbar" id="robBar" hidden><i></i></div>
@@ -1248,6 +1257,7 @@ function addStaticBox(x0, x1, y0, y1, z0, z1, mat, opts = {}) {
   if (mat) {
     const g = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2); g.translate(body.position.x, body.position.y, body.position.z);
     if (opts.tile) worldUV(g, opts.tile);
+    if (MAP.batch) { batchGeo(g, mat, null, opts.cast !== false); g.dispose(); return rec; }   // (Alder Lane: every wall into its material's one batch)
     const m = new THREE.Mesh(g, mat); m.castShadow = opts.cast !== false; m.receiveShadow = true; mapAdd(m);
   }
   return rec;
@@ -5323,12 +5333,12 @@ const OMT = {
   board: asMat({ color: '#f6f6f3', roughness: 0.15 }),
 };
 // a door you can open (E), along either kind of wall: 'z' (the wall runs along z) or 'x'; it swings into the side `into` (+1/-1)
-function makeDoor(cx, cz, ax, into, room, frames) {
+function makeDoor(cx, cz, ax, into, room, frames, mat = WMT.doorP) {
   const w = OF.doorW, h = OF.doorH, pivot = new THREE.Group(); pivot.userData.dynamic = true; mapAdd(pivot);
   const base = ax === 'z' ? 0 : Math.PI / 2;
   if (ax === 'z') pivot.position.set(cx, 0, cz - w / 2 + 0.01); else pivot.position.set(cx - w / 2 + 0.01, 0, cz);
   pivot.rotation.y = base;
-  const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.045, h - 0.03, w - 0.03), WMT.doorP); leaf.position.set(0, (h - 0.03) / 2, (w - 0.01) / 2); leaf.castShadow = leaf.receiveShadow = true; pivot.add(leaf);
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.045, h - 0.03, w - 0.03), mat); leaf.position.set(0, (h - 0.03) / 2, (w - 0.01) / 2); leaf.castShadow = leaf.receiveShadow = true; pivot.add(leaf);
   for (const s of [-1, 1]) { const k = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.13), WMT.metal); k.position.set(s * 0.045, 1.0, w - 0.13); pivot.add(k); }
   if (ax === 'z') frames.push([0.18, 0.06, w + 0.12, cx, h + 0.03, cz], [0.18, h, 0.06, cx, h / 2, cz - w / 2 - 0.03], [0.18, h, 0.06, cx, h / 2, cz + w / 2 + 0.03]);
   else frames.push([w + 0.12, 0.06, 0.18, cx, h + 0.03, cz], [0.06, h, 0.18, cx - w / 2 - 0.03, h / 2, cz], [0.06, h, 0.18, cx + w / 2 + 0.03, h / 2, cz]);
@@ -5636,147 +5646,331 @@ const ECON = { money: 300, owned: { 6: true }, rob: null, flashT: 0 };
 // and runs when it sees you. Caught, or still there when the bell goes at twelve, and the night starts again: the card
 // back where it was, and it remembers where it found you and where you hid.
 // ================= map: Alder Lane (in/twelve): one street at night, eight houses, four you can go into =================
-// north side even (8, 10, 12, 14), south side odd (9, 11, 13, 15); you live at 12, Mrs. Okafor at 14, the Hollands at 13, 15 is empty
-const STREET = { houses: {}, spots: {}, lamps: [], tex: {} };
+// north side even (8, 10, 12, 14), south side odd (9, 11, 13, 15); you live at 12, Mrs. Okafor at 14, the Hollands at 13, 15 is empty.
+// Surfaces from ambientCG and furniture and street props from Poly Haven (all CC0), in street-model.js, loaded when in/twelve first starts;
+// without that file the street is still built, plainer.
+const STREET = { houses: {}, spots: {}, lamps: [], tex: {}, lib: null, mats: null, tv: null };
 const STR_MT = {
-  siding: ['#cfc6b4', '#9fb0b8', '#d8d4cc', '#a59a8a', '#b9ad96', '#8f9a8c', '#c9bba7', '#aab2b5'].map(c => asMat({ map: OF_TEX.paint, color: c, roughness: 0.85 })),
-  shingle: asMat({ color: '#3b3734', roughness: 0.92 }),
-  ceil: asMat({ color: '#d9d6cf', roughness: 0.9 }),
-  floor: asMat({ color: '#6e5238', roughness: 0.6 }),
-  win: asMat({ color: '#0d1014', roughness: 0.15, metalness: 0.3 }),
   lit: asMat({ color: '#2a2014', emissive: '#ffb45e', emissiveIntensity: 0.9 }),
-  fence: asMat({ color: '#cfc9bc', roughness: 0.8 }),
-  bed: asMat({ color: '#e7e3da', roughness: 0.9 }), blanket: asMat({ color: '#4a5a6e', roughness: 0.95 }),
-  box: asMat({ color: '#a8875e', roughness: 0.9 }),
-  bin: asMat({ color: '#2f4a33', roughness: 0.7 }),
-  stripe: asMat({ color: '#c8c2b8', roughness: 0.6 }),
+  bin: asMat({ color: '#2f4a33', roughness: 0.55 }), binLid: asMat({ color: '#203324', roughness: 0.5 }),
 };
+let streetLoading = null, streetDone = false;
+function streetAssets() {
+  return streetLoading || (streetLoading = loadGlb('street-model.js', '__STREET_GLB', true).then(g => {
+    const lib = { models: {}, tex: {} };
+    for (const n of [...g.scene.children]) {
+      if (n.name.startsWith('tex_')) { const m = n.material; for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; } lib.tex[n.name.slice(4)] = { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap }; continue; }
+      // stood on the floor at its middle; plain float geometry, so it can be baked into the street's batches
+      n.position.set(0, 0, 0); n.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(n), c = b.getCenter(new THREE.Vector3());
+      n.position.set(-c.x, -b.min.y, -c.z);
+      const w = new THREE.Group(); w.add(n); w.updateMatrixWorld(true);
+      n.traverse(o => {
+        if (!o.isMesh) return;
+        const g0 = o.geometry, g1 = new THREE.BufferGeometry();
+        for (const name of ['position', 'normal', 'uv']) { const a = g0.attributes[name]; if (!a) continue; const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) f[i * a.itemSize + k] = a.getComponent ? a.getComponent(i, k) : [a.getX(i), a.getY(i), a.getZ(i)][k]; g1.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize)); }
+        if (g0.index) g1.setIndex(g0.index.clone());
+        if (!g1.attributes.normal) g1.computeVertexNormals();
+        g1.userData.shared = true; o.geometry = g1;
+        o.material.envMapIntensity = 0.6;
+      });
+      lib.models[n.name] = w;
+    }
+    STREET.lib = lib; STREET.mats = null; return lib;
+  }).catch(e => { console.warn('street assets missing', e); streetLoading = null; return null; }));
+}
+// the street's materials: real surfaces where they loaded, flat colour where they didn't
+function streetMats() {
+  if (STREET.mats) return STREET.mats;
+  const L = STREET.lib, M = (tex, o = {}) => { const t = L && L.tex[tex]; return asMat(t ? { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1, ...o } : o); };
+  const siding = c => M('WoodSiding009', { color: c, normalScale: new THREE.Vector2(1.2, 1.2) });
+  STREET.mats = {
+    siding, brick: M('Bricks059', { color: '#c9bcb2' }),
+    roof: M('RoofingTiles013A', { color: '#9a958f', side: THREE.DoubleSide }),
+    conc: M('Concrete034', { color: '#bdb8ae' }), found: M('Concrete034', { color: '#8d8981' }),
+    floor: M('WoodFloor051', { color: '#c8b8a2' }), tile: M('Tiles107', { color: '#d8d6d0', roughnessMap: null, roughness: 0.25 }), carpet: M('Carpet016', { color: '#a49c8e' }),
+    grass: M('Grass004', { color: '#7d8a6a', roughnessMap: null, roughness: 0.95 }), plaster: M('Plaster001', { color: '#d6d0c4' }), ceil: M('Plaster001', { color: '#e2ddd3' }),
+    paint: c => M('PaintedWood009C', { color: c }),
+    trim: asMat({ color: '#e7e3d9', roughness: 0.55 }), gutter: asMat({ color: '#d4d1ca', roughness: 0.4, metalness: 0.2 }),
+    glassDark: asMat({ color: '#07090c', roughness: 0.06, metalness: 0.5 }),
+    fridge: asMat({ color: '#e6e4df', roughness: 0.3, metalness: 0.15 }), steel: asMat({ color: '#9ea2a6', roughness: 0.3, metalness: 0.85 }),
+    counter: asMat({ color: '#3b3a38', roughness: 0.35 }),
+    bed: asMat({ color: '#e7e3da', roughness: 0.95 }), blanket: asMat({ color: '#4a5a6e', roughness: 0.97 }), duvet: asMat({ color: '#8b8173', roughness: 0.97 }),
+    box: asMat({ color: '#a8875e', roughness: 0.9 }), mailbox: asMat({ color: '#2b2e30', roughness: 0.5, metalness: 0.5 }),
+    picket: asMat({ color: '#dcd7cc', roughness: 0.7 }), planks: M('PaintedWood009C', { color: '#7a6450' }),
+    screen: asMat({ color: '#05070a', emissive: '#9fb7d8', emissiveIntensity: 0.6, roughness: 0.2 }),
+    sconce: asMat({ color: '#2a2014', emissive: '#ffc982', emissiveIntensity: 2.2 }), sconceOff: asMat({ color: '#3a3a36', roughness: 0.4 }),
+  };
+  return STREET.mats;
+}
 function streetSign(key, w, h, draw) {
   if (!STREET.tex[key]) { const [c, x] = mkCanvas(w, h); draw(x); STREET.tex[key] = new THREE.MeshStandardMaterial({ map: toTex(c), emissive: '#ffffff', emissiveMap: toTex(c), emissiveIntensity: 0.3, roughness: 0.6 }); }
   return STREET.tex[key];
 }
+// a lit window seen from the street: warm, a lamp somewhere inside, curtains half drawn
+function streetWindowTex() {
+  if (STREET.tex.win) return STREET.tex.win;
+  const [c, x] = mkCanvas(128, 128);
+  const g = x.createRadialGradient(70, 60, 4, 64, 64, 90); g.addColorStop(0, '#ffe2b0'); g.addColorStop(0.5, '#d9893a'); g.addColorStop(1, '#3a1d0c'); x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  for (const [x0, w] of [[0, 34], [94, 34]]) { const cg = x.createLinearGradient(x0, 0, x0 + w, 0); for (let i = 0; i <= 6; i++) cg.addColorStop(i / 6, i % 2 ? '#5a2c16' : '#7d4322'); x.fillStyle = cg; x.fillRect(x0, 0, w, 128); }
+  return (STREET.tex.win = toTex(c));
+}
 function buildStreet() {
   MAP.name = 'Alder Lane'; MAP.fog = 0.004; ARENA = 43;
-  Object.assign(START, { x: 8.5, z: 14.6, yaw: 0, bx: 420, bz: 420, byaw: 0 });                 // (in your living room, facing the front door)
-  WH_DOORS.length = 0; WH_PANES.length = 0; WH_SHARDS.length = 0; STREET.houses = {}; STREET.spots = {}; STREET.lamps = [];
+  Object.assign(START, { x: 8.5, z: 14.6, yaw: 0, bx: 420, bz: 420, byaw: 0 });               // (in your living room, facing the front door)
+  WH_DOORS.length = 0; WH_PANES.length = 0; WH_SHARDS.length = 0; STREET.houses = {}; STREET.spots = {}; STREET.lamps = []; STREET.tv = null;
+  const MS = streetMats(), lib = STREET.lib; MAP.batch = true;
+  const V = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(), M4 = new THREE.Matrix4(), SC = new THREE.Vector3();
+  const place = (geo, mat, x, y, z, rx = 0, ry = 0, cast = true) => batchGeo(geo, mat, M4.compose(V.set(x, y, z), Q.setFromEuler(E.set(rx, ry, 0, 'YXZ')), ONE), cast);
+  const BOX = (w, h, d) => new THREE.BoxGeometry(w, h, d);
   const plane = (x0, x1, z0, z1, y, mat, tile) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); worldUV(g, tile); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; mapAdd(m); return m; };
-  const frames = [], paintY = [], wins = [], lits = [], fence = [], white = [], oak = [], dark = [], metal = [], screen = [], sofa = [], bedL = [], blanket = [], boxes = [], stripe = [];
-  // ---- the ground: lawns, the road, a pavement each side ----
-  groundPlane(400, MT.grass, 3);
+  // a Poly Haven prop, baked into the batches; solid unless told otherwise (its footprint, turned)
+  const prop = (name, x, z, ry = 0, { y = 0, s = 1, solid = true, kind = 'furniture', cast = true, sy } = {}) => {
+    const src = lib && lib.models[name]; if (!src) return null;
+    const root = new THREE.Matrix4().compose(V.set(x, y, z), Q.setFromAxisAngle(U3, ry), SC.set(s, sy || s, s));
+    src.updateMatrixWorld(true);
+    const bb = new THREE.Box3();
+    src.traverse(o => { if (!o.isMesh) return; const m = new THREE.Matrix4().multiplyMatrices(root, o.matrixWorld); batchGeo(o.geometry, o.material, m, cast); o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(m)); });
+    if (solid) addStaticBox(bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z, null, { kind });
+    return bb;
+  };
+  const lists = {}, L = k => lists[k] || (lists[k] = []);
+  // ---- the ground: lawns, the road with its kerbs, a pavement each side with its joints ----
+  groundPlane(400, MS.grass, 3.2);
   plane(-70, 70, -4, 4, 0.003, MT.asphalt, 8);
-  plane(-70, 70, 4, 6, 0.005, MT.pave, 3); plane(-70, 70, -6, -4, 0.005, MT.pave, 3);
-  for (let x = -66; x < 66; x += 6) paintY.push([3, 0.01, 0.14, x, 0.006, 0]);
+  for (const s of [1, -1]) {
+    plane(-70, 70, Math.min(s * 4.15, s * 6), Math.max(s * 4.15, s * 6), 0.006, MS.conc, 2.4);
+    L('kerb').push([140, 0.09, 0.18, 0, 0.045, s * 4.06]);
+    for (let x = -66; x <= 66; x += 1.6) L('joint').push([0.02, 0.008, 1.84, x, 0.008, s * 5.07]);
+  }
+  for (let x = -66; x < 66; x += 6) L('paintY').push([3, 0.01, 0.14, x, 0.006, 0]);
   // ---- the houses ----
-  const W = 5.5, D = 9, HH = OFC.h, T = 0.2;
+  const W = 5.5, D = 9, HH = OFC.h, T = 0.2, IN = 0.08;                            // (outer walls: siding outside, plaster inside)
   const HOUSES = [[8, -30, 1], [10, -10, 1], [12, 10, 1, 'home'], [14, 30, 1, 'okafor'], [9, -30, -1], [11, -10, -1], [13, 10, -1, 'hollands'], [15, 30, -1, 'empty']];
+  const LOOK = {
+    8: { col: '#d8d2c2', door: '#5b1f1f', two: true, garage: true, shut: '#2d3a2e', chimney: true, porch: true },
+    10: { col: '#8fa3ad', door: '#1f2a36', garage: true, chimney: false, car: true },
+    12: { col: '#a9b4b8', door: '#3a3f44', shut: '#363c44', chimney: true },
+    14: { col: '#e3d6b8', door: '#6d2b1e', shut: '#4a5a3a', porch: true, gnome: true },
+    9: { col: 'brick', door: '#22313f', two: true, garage: true, chimney: true },
+    11: { col: '#c9c3b6', door: '#2e2e2e', two: true, shut: '#1f2630', porch: true },
+    13: { col: '#b9a58a', door: '#2c3e2c', shut: '#5a3a2a', chimney: true },
+    15: { col: '#9c9a92', door: '#4a4a44' },
+  };
   HOUSES.forEach(([n, hx, s, kind], k) => {
-    const Z = v => s * (12 + v), X = u => hx + u;                                  // (u across the house, v from the front wall back)
+    const lk = LOOK[n], Z = v => s * (12 + v), X = u => hx + u;                    // (u across the house, v from the front wall back)
     const zr = (v0, v1) => [Math.min(Z(v0), Z(v1)), Math.max(Z(v0), Z(v1))];
     const box = (u0, u1, v0, v1, y0, y1, mat, opts = { kind: 'building', tile: 2 }) => { const [z0, z1] = zr(v0, v1); return addStaticBox(X(u0), X(u1), y0, y1, z0, z1, mat, opts); };
-    const vis = (list, u0, u1, v0, v1, y0, y1) => { const [z0, z1] = zr(v0, v1); list.push([u1 - u0, y1 - y0, z1 - z0, X((u0 + u1) / 2), (y0 + y1) / 2, (z0 + z1) / 2]); };
+    const vis = (list, u0, u1, v0, v1, y0, y1) => { const [z0, z1] = zr(v0, v1); L(list).push([u1 - u0, y1 - y0, z1 - z0, X((u0 + u1) / 2), (y0 + y1) / 2, (z0 + z1) / 2]); };
     const ob = (u0, u1, v0, v1, y1, kind = 'furniture') => box(u0, u1, v0, v1, 0, y1, null, { kind });
-    const sid = STR_MT.siding[k], face = kind ? -T : 0;
-    // a gable roof, ridge along the street
-    { const sh = new THREE.Shape(); sh.moveTo(-D / 2 - 0.5, 0); sh.lineTo(D / 2 + 0.5, 0); sh.lineTo(0, 2.2); sh.closePath();
-      const g = new THREE.ExtrudeGeometry(sh, { depth: 2 * W + 0.8, bevelEnabled: false }); g.rotateY(Math.PI / 2); g.translate(hx - W - 0.4, HH + 0.25, Z(D / 2));
-      const m = new THREE.Mesh(g, STR_MT.shingle); m.castShadow = true; mapAdd(m); }
-    // the number by the door
-    { const g = new THREE.PlaneGeometry(0.4, 0.2); if (s > 0) g.rotateY(Math.PI); g.translate(X(-0.55), 2.0, Z(face) - s * 0.012);
-      mapAdd(new THREE.Mesh(g, streetSign('n' + n, 128, 64, x => { x.fillStyle = '#1b1a18'; x.fillRect(0, 0, 128, 64); x.fillStyle = '#d9cfb8'; x.font = 'bold 44px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 64, 34); }))); }
-    // the yard: a path to the door, a driveway, a fence to the next lot, a tree
-    { const [z0, z1] = zr(-6, face); plane(X(-2.1), X(-0.9), z0, z1, 0.004, MT.cast, 2); }
-    { const [z0, z1] = zr(-6, 8); plane(X(6.5), X(9.5), z0, z1, 0.004, MT.cast, 2); }
-    if (!kind && RNG() < 0.6) addCar(X(8), Z(2.5), 0);
-    for (const u of hx > -30 ? [-10] : []) { vis(fence, u - 0.04, u + 0.04, -2, 16, 0, 1.2); box(u - 0.04, u + 0.04, -2, 16, 0, 1.2, null, { kind: 'fence' }); }
-    if (RNG() < 0.8) addTree(X(-7 + RNG() * 2), Z(-3 + RNG() * 2)); addTree(X(-4 + RNG() * 8), Z(13 + RNG() * 2));
-    STREET.spots['curb' + n] = { x: X(-1.5), z: s * 5 };
-    if (!kind) {
-      // someone else's house: shut up for the night, a window or two still lit
-      box(-W, W, 0, D, 0, HH + 0.25, sid);
-      for (const [a, b] of [[-4.6, -2.6], [2.2, 4.4]]) vis(RNG() < 0.5 ? lits : wins, a, b, -0.06, 0, 0.9, 2.2);
-      for (const [a, b] of [[-4, -1.6], [1.6, 4]]) vis(RNG() < 0.4 ? lits : wins, a, b, D, D + 0.06, 0.9, 2.2);
-      vis(dark, -2, -1, -0.06, 0, 0, 2.1);
-      return;
+    const face = { '+u': Math.PI / 2, '-u': -Math.PI / 2, '+v': s > 0 ? 0 : Math.PI, '-v': s > 0 ? Math.PI : 0 };   // (a prop's front, +z, turned to face that way)
+    const P = (name, u, v, dir, o) => prop(name, X(u), Z(v), face[dir], o);
+    const sid = lk.col === 'brick' ? MS.brick : MS.siding(lk.col), sTile = lk.col === 'brick' ? 1.6 : 2.2;
+    const H2 = lk.two ? 5.7 : HH, U0 = -W - T, U1 = W + T, V0 = -T, V1 = D + T, Ly = kind ? HH + 0.25 : H2 + 0.05;  // (the outside of the walls; Ly: the eaves)
+    // ---- the shell ----
+    if (kind) {
+      const [fo0, fo1] = zr(-T, -IN), [fi0, fi1] = zr(-IN, 0), [bi0, bi1] = zr(D, D + IN), [bo0, bo1] = zr(D + IN, D + T);
+      const fh = [{ a: X(-2), b: X(-1), y0: 0, y1: OF.doorH }, { a: X(-4.6), b: X(-2.6), y0: 0.9, y1: 2.2 }, { a: X(2.2), b: X(4.4), y0: 0.9, y1: 2.2 }];
+      const bh = [{ a: X(-4), b: X(-1.6), y0: 0.9, y1: 2.2 }, { a: X(1.6), b: X(4), y0: 0.9, y1: 2.2 }];
+      openWall('x', X(U0), X(U1), fo0, fo1, fh.map(h => ({ ...h })), sid); openWall('x', X(-W), X(W), fi0, fi1, fh.map(h => ({ ...h })), MS.plaster);
+      openWall('x', X(U0), X(U1), bo0, bo1, bh.map(h => ({ ...h })), sid); openWall('x', X(-W), X(W), bi0, bi1, bh.map(h => ({ ...h })), MS.plaster);
+      box(U0, -W - IN, V0, V1, 0, Ly, sid, { kind: 'building', tile: sTile }); box(-W - IN, -W, 0, D, 0, HH, MS.plaster);
+      box(W + IN, U1, V0, V1, 0, Ly, sid, { kind: 'building', tile: sTile }); box(W, W + IN, 0, D, 0, HH, MS.plaster);
+      box(-W - IN, W + IN, V0, -IN, HH, Ly, sid, { kind: 'building', tile: sTile }); box(-W - IN, W + IN, D + IN, V1, HH, Ly, sid, { kind: 'building', tile: sTile });
+      box(-W, W, 0, D, HH, Ly, MS.ceil, { kind: 'ceiling', tile: 2.5 });
+    } else box(U0, U1, V0, V1, 0, Ly, sid, { kind: 'building', tile: sTile });
+    // foundation, corner boards, the band under the eaves
+    for (const [a, b, c, d] of [[U0 - 0.03, U1 + 0.03, V0 - 0.03, V0], [U0 - 0.03, U1 + 0.03, V1, V1 + 0.03], [U0 - 0.03, U0, V0, V1], [U1, U1 + 0.03, V0, V1]]) vis('found', a, b, c, d, 0, 0.32);
+    for (const [u, v] of [[U0, V0], [U1, V0], [U0, V1], [U1, V1]]) vis('trim', u - 0.07, u + 0.07, v - 0.07, v + 0.07, 0.3, Ly);
+    for (const [a, b, c, d] of [[U0 - 0.02, U1 + 0.02, V0 - 0.02, V0], [U0 - 0.02, U1 + 0.02, V1, V1 + 0.02]]) vis('trim', a, b, c, d, Ly - 0.2, Ly);
+    if (lk.two) for (const [a, b, c, d] of [[U0 - 0.02, U1 + 0.02, V0 - 0.03, V0], [U0 - 0.02, U1 + 0.02, V1, V1 + 0.03]]) vis('trim', a, b, c, d, HH - 0.05, HH + 0.1);
+    // ---- windows from outside: casing, sill, glazing bars, shutters; lit or dark behind (the houses you can't go in) ----
+    const winOut = (a, b, y0, y1, vf, out) => {                                    // (vf: the outside face, out: +1 toward +v)
+      const o = (d) => [vf + out * 0, vf + out * d].sort((p, q) => p - q);
+      const [c0, c1] = o(0.035), [s0, s1] = o(0.08);
+      vis('trim', a - 0.1, a, c0, c1, y0 - 0.02, y1 + 0.1); vis('trim', b, b + 0.1, c0, c1, y0 - 0.02, y1 + 0.1); vis('trim', a - 0.1, b + 0.1, c0, c1, y1, y1 + 0.12);
+      vis('trim', a - 0.14, b + 0.14, s0, s1, y0 - 0.06, y0);
+      const [g0, g1] = o(0.022); vis('trim', (a + b) / 2 - 0.02, (a + b) / 2 + 0.02, g0, g1, y0, y1); vis('trim', a, b, g0, g1, (y0 + y1) / 2 - 0.02, (y0 + y1) / 2 + 0.02);
+      if (lk.shut) { const [h0, h1] = o(0.03); for (const [p, q] of [[a - 0.58, a - 0.12], [b + 0.12, b + 0.58]]) vis('shut' + n, p, q, h0, h1, y0 - 0.05, y1 + 0.05); }
+    };
+    const wins = [[-4.6, -2.6], [2.2, 4.4]], backs = [[-4, -1.6], [1.6, 4]];
+    for (const [a, b] of wins) winOut(a, b, 0.9, 2.2, V0, -1);
+    for (const [a, b] of backs) winOut(a, b, 0.9, 2.2, V1, 1);
+    if (lk.two) for (const [a, b] of [[-4.4, -2.8], [-0.8, 0.8], [2.8, 4.4]]) { winOut(a, b, 3.6, 4.9, V0, -1); vis(RNG() < 0.45 ? 'lit' : 'dark', a, b, V0 - 0.012, V0, 3.6, 4.9); }
+    if (lk.two) for (const [a, b] of [[-4, -1.6], [1.6, 4]]) { winOut(a, b, 3.6, 4.9, V1, 1); vis(RNG() < 0.3 ? 'lit' : 'dark', a, b, V1, V1 + 0.012, 3.6, 4.9); }
+    if (!kind) { for (const [a, b] of wins) vis(RNG() < 0.5 ? 'lit' : 'dark', a, b, V0 - 0.012, V0, 0.9, 2.2); for (const [a, b] of backs) vis(RNG() < 0.4 ? 'lit' : 'dark', a, b, V1, V1 + 0.012, 0.9, 2.2); }
+    // ---- the front door: a painted, panelled leaf (a real door where you can go in), its casing, a light beside it ----
+    vis('trim', -2.12, -2, V0 - 0.04, V0, 0, OF.doorH + 0.1); vis('trim', -1, -0.88, V0 - 0.04, V0, 0, OF.doorH + 0.1); vis('trim', -2.12, -0.88, V0 - 0.04, V0, OF.doorH, OF.doorH + 0.14);
+    const doorMat = MS.paint(lk.door);
+    if (kind) {
+      const d = makeDoor(X(-1.5), Z(-T / 2), 'x', s, 'front', L('frames'), doorMat), leaf = d.pivot.children[0];
+      for (const sx of [-1, 1]) for (const [py, ph] of [[-0.42, 0.78], [0.5, 0.62]]) for (const pz of [-0.2, 0.2]) { const p = new THREE.Mesh(BOX(0.012, ph, 0.3), doorMat); p.position.set(sx * 0.026, py, pz); p.castShadow = true; leaf.add(p); }
+    } else vis('door' + n, -2, -1, V0 - 0.05, V0, 0, OF.doorH);
+    { const lit = lk.porch; vis(lit ? 'sconce' : 'sconceOff', -2.45, -2.3, V0 - 0.1, V0, 1.75, 2.05); }
+    // the step and a little porch roof on posts
+    vis('found', -2.6, -0.4, V0 - 1.0, V0, 0, 0.06);
+    if (lk.porch) {
+      place(BOX(2.6, 0.08, 1.5), MS.roof, X(-1.5), 2.62, Z(V0 - 0.72), -s * 0.18);
+      vis('trim', -2.8, -0.2, V0 - 1.48, V0 - 1.4, 2.42, 2.58);
+      for (const u of [-2.65, -0.35]) { vis('trim', u - 0.06, u + 0.06, V0 - 1.46, V0 - 1.34, 0, 2.45); box(u - 0.06, u + 0.06, V0 - 1.46, V0 - 1.34, 0, 2.45, null, { kind: 'pole' }); }
     }
-    // ---- a house you can go into: a living room and kitchen at the front, a bedroom and a back room behind ----
+    // the number by the door
+    { const g = new THREE.PlaneGeometry(0.36, 0.18); if (s > 0) g.rotateY(Math.PI); g.translate(X(-0.55), 1.95, Z(V0) - s * 0.012);
+      mapAdd(new THREE.Mesh(g, streetSign('n' + n, 128, 64, x => { x.fillStyle = '#1b1a18'; x.fillRect(0, 0, 128, 64); x.fillStyle = '#d9cfb8'; x.font = 'bold 44px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 64, 34); }))); }
+    // ---- the roof: shingled slopes over a deep eave, fascia and a gutter along the eaves, gable ends in siding ----
+    {
+      const half = (V1 - V0) / 2 + 0.45, rise = lk.two ? 2.3 : 2.1, sl = Math.hypot(half, rise), th = Math.atan2(rise, half);
+      const Lr = U1 - U0 + 0.6, zc = Z((V0 + V1) / 2), xc = X(0);
+      for (const kk of [1, -1]) {
+        const g = new THREE.PlaneGeometry(Lr, sl), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * Lr / 2.6, uv.getY(i) * sl / 2.6);
+        place(g, MS.roof, xc, Ly + rise / 2, zc + kk * half / 2, -(Math.PI / 2 - th), kk > 0 ? 0 : Math.PI);
+        place(BOX(Lr, 0.2, 0.04), MS.trim, xc, Ly - 0.06, zc + kk * (half + 0.02));                         // fascia
+        place(BOX(Lr, 0.1, 0.11), MS.gutter, xc, Ly - 0.02, zc + kk * (half + 0.09));                       // gutter
+        place(BOX(Lr, 0.02, half - (V1 - V0) / 2), MS.trim, xc, Ly - 0.15, zc + kk * ((V1 - V0) / 2 + (half - (V1 - V0) / 2) / 2), 0, 0, false);  // soffit
+        for (const e of [-1, 1]) place(BOX(0.05, 0.2, sl), MS.trim, xc + e * Lr / 2, Ly + rise / 2 - 0.08, zc + kk * half / 2, kk > 0 ? th : -th, 0);  // rake boards
+      }
+      // the gable ends (the triangles of wall above the eaves line)
+      const hw = (V1 - V0) / 2, rw = rise * hw / half;
+      for (const e of [-1, 1]) {
+        const x = xc + e * (U1 - U0) / 2, g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute([x, Ly, zc - hw, x, Ly, zc + hw, x, Ly + rw, zc, x, Ly, zc + hw, x, Ly, zc - hw, x, Ly + rw, zc], 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(12).fill(0), 2)); g.computeVertexNormals(); worldUV(g, sTile); batchGeo(g, sid, null, true);
+      }
+      if (lk.chimney) { const u = -W + 0.7, top = Ly + rise + 0.9; vis('chim', u - 0.4, u + 0.4, D / 2 - 0.55, D / 2 + 0.55, Ly - 0.3, top); vis('found', u - 0.46, u + 0.46, D / 2 - 0.61, D / 2 + 0.61, top, top + 0.1); }
+    }
+    // ---- a garage beside the drive (the houses you can't go in) ----
+    if (lk.garage) {
+      const g0 = 5.75, g1 = 9.9, gv0 = 0.6, gv1 = 7.2, gh = 2.7;
+      box(g0, g1, gv0, gv1, 0, gh, sid, { kind: 'building', tile: sTile });
+      vis('gdoor', 6.15, 9.5, gv0 - 0.04, gv0, 0, 2.2); for (let y = 0.55; y < 2.2; y += 0.55) vis('gline', 6.15, 9.5, gv0 - 0.05, gv0 - 0.04, y - 0.015, y + 0.015);
+      vis('trim', 6.0, 9.65, gv0 - 0.06, gv0, 2.2, 2.32);
+      const gl = gv1 - gv0 + 0.8, gw = (g1 - g0) / 2 + 0.3, gr = 1.2, gs = Math.hypot(gw, gr), gt = Math.atan2(gr, gw);
+      for (const kk of [1, -1]) {
+        const g = new THREE.PlaneGeometry(gs, gl), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * gs / 2.6, uv.getY(i) * gl / 2.6);
+        g.rotateX(-Math.PI / 2); g.rotateZ(-kk * gt);
+        place(g, MS.roof, X((g0 + g1) / 2 + kk * gw / 2), gh + gr / 2 + 0.02, Z((gv0 + gv1) / 2));
+      }
+      for (const v of [gv0, gv1]) { const z = Z(v), x0 = X(g0), x1 = X(g1), xm = X((g0 + g1) / 2), g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute([x0, gh, z, x1, gh, z, xm, gh + gr, z, x1, gh, z, x0, gh, z, xm, gh + gr, z], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(12).fill(0), 2)); g.computeVertexNormals(); worldUV(g, sTile); batchGeo(g, sid, null, true); }
+    }
+    // ---- the yard: a path to the door, a driveway, a mailbox, fences to the next lot, shrubs along the front ----
+    { const [z0, z1] = zr(-6, V0 - 1.0); plane(X(-2.1), X(-0.9), z0, z1, 0.007, MS.conc, 1.6); }
+    { const [z0, z1] = zr(-6, lk.garage ? 0.6 : 8); plane(X(6.4), X(9.6), z0, z1, 0.007, MS.conc, 2.4); }
+    vis('mailpost', 5.62, 5.7, -5.66, -5.58, 0, 1.0); vis('mailbox', 5.48, 5.84, -5.82, -5.42, 1.0, 1.22);
+    if (lk.car) prop('covered_car', X(8), Z(3.2), 0);
+    if (lk.gnome) prop('garden_gnome', X(-4.2), Z(-2.4), face['-v'] + 0.4, { solid: false });
+    for (const [u, v] of [[-4.2, -0.7], [-3.1, -0.75], [3.3, -0.7], [4.6, -0.75]]) if (RNG() < 0.85) prop('shrub_04', X(u), Z(v), RNG() * 6, { s: 1.5 + RNG() * 0.8, solid: false, cast: false });
+    STREET.spots['curb' + n] = { x: X(-1.5), z: s * 5 };
+    if (RNG() < 0.7) addTree(X(-3 + RNG() * 6), Z(14 + RNG() * 1.5));            // (a tree in the back garden, over the roof)
+    if (hx > -30) {
+      // white pickets across the front lawn, a plank fence down the back garden
+      const u = -10;
+      for (let v = -2; v < 4; v += 0.14) vis('picket', u - 0.03, u + 0.03, v, v + 0.075, 0, 0.95);
+      vis('picket', u - 0.04, u + 0.04, -2, 4, 0.25, 0.32); vis('picket', u - 0.04, u + 0.04, -2, 4, 0.72, 0.79);
+      box(u - 0.04, u + 0.04, -2, 4, 0, 0.95, null, { kind: 'fence' });
+      vis('planks', u - 0.03, u + 0.03, 4, 16, 0, 1.8); box(u - 0.03, u + 0.03, 4, 16, 0, 1.8, null, { kind: 'fence' });
+      for (let v = 4; v <= 16; v += 2.4) vis('post', u - 0.06, u + 0.06, v - 0.06, v + 0.06, 0, 1.9);
+    }
+    if (!kind) return;
+    // ======== inside: a living room and kitchen at the front, a bedroom and a back room behind ========
     const R = { x0: X(-W), x1: X(W), z0: zr(0, D)[0], z1: zr(0, D)[1] };
     STREET.houses[n] = { R, s, hx };
-    plane(R.x0, R.x1, R.z0, R.z1, 0.004, STR_MT.floor, 1.2);
-    { const [z0, z1] = zr(0, 4.94); plane(X(1.06), X(W), z0, z1, 0.005, WMT.vinyl, 1.2); }
-    const [fz0, fz1] = zr(-T, 0), [bz0, bz1] = zr(D, D + T);
-    openWall('x', X(-W - T), X(W + T), fz0, fz1, [{ a: X(-2), b: X(-1), y0: 0, y1: OF.doorH }, { a: X(-4.6), b: X(-2.6), y0: 0.9, y1: 2.2 }, { a: X(2.2), b: X(4.4), y0: 0.9, y1: 2.2 }], sid);
-    openWall('x', X(-W - T), X(W + T), bz0, bz1, [{ a: X(-4), b: X(-1.6), y0: 0.9, y1: 2.2 }, { a: X(1.6), b: X(4), y0: 0.9, y1: 2.2 }], sid);
-    box(-W - T, -W, 0, D, 0, HH, sid); box(W, W + T, 0, D, 0, HH, sid);
-    box(-W - T, W + T, -T, D + T, HH, HH + 0.25, STR_MT.ceil, { kind: 'ceiling' });
-    { const [a, b] = zr(2, 3.2), [z0, z1] = zr(0, 4.94); openWall('z', z0, z1, X(0.94), X(1.06), [{ a, b, y0: 0, y1: OF.doorH }]); }
-    { const [z0, z1] = zr(4.94, 5.06); openWall('x', X(-W), X(W), z0, z1, [{ a: X(-3), b: X(-2), y0: 0, y1: OF.doorH }, { a: X(2.25), b: X(3.25), y0: 0, y1: OF.doorH }]); }
-    box(-0.06, 0.06, 5.06, D, 0, HH, OMT.paint);
-    makeDoor(X(-1.5), Z(-T / 2), 'x', s, 'front', frames);
-    makeDoor(X(-2.5), Z(5), 'x', s, 'room', frames); makeDoor(X(2.75), Z(5), 'x', s, 'room', frames);
-    for (const [a, b] of [[-4.6, -2.6], [2.2, 4.4]]) makePane(X(a), X(b), Z(-T / 2), 'x', 0.9, 2.2, frames);
-    for (const [a, b] of [[-4, -1.6], [1.6, 4]]) makePane(X(a), X(b), Z(D + T / 2), 'x', 0.9, 2.2, frames);
+    { const [z0, z1] = zr(0, 4.94); plane(X(-W), X(0.94), z0, z1, 0.004, MS.floor, 2); plane(X(1.06), X(W), z0, z1, 0.004, MS.tile, 1.2); }
+    { const [z0, z1] = zr(5.06, D); plane(X(-W), X(-0.06), z0, z1, 0.004, kind === 'empty' ? MS.floor : MS.carpet, 2.5); plane(X(0.06), X(W), z0, z1, 0.004, MS.floor, 2); }
+    // the walls between rooms: the kitchen opens off the living room at the back; a door each to the bedroom and the back room
+    { const [a, b] = zr(3.6, 4.8), [z0, z1] = zr(0, 4.94); openWall('z', z0, z1, X(0.94), X(1.06), [{ a, b, y0: 0, y1: OF.doorH }], MS.plaster); }
+    { const [z0, z1] = zr(4.94, 5.06); openWall('x', X(-W), X(W), z0, z1, [{ a: X(-3), b: X(-2), y0: 0, y1: OF.doorH }, { a: X(2.25), b: X(3.25), y0: 0, y1: OF.doorH }], MS.plaster); }
+    box(-0.06, 0.06, 5.06, D, 0, HH, MS.plaster);
+    const inDoor = MS.paint('#e4dfd4'); makeDoor(X(-2.5), Z(5), 'x', s, 'room', L('frames'), inDoor); makeDoor(X(2.75), Z(5), 'x', s, 'room', L('frames'), inDoor);
+    for (const [a, b] of wins) makePane(X(a), X(b), Z(-T / 2), 'x', 0.9, 2.2, L('frames'));
+    for (const [a, b] of backs) makePane(X(a), X(b), Z(D + T / 2), 'x', 0.9, 2.2, L('frames'));
+    // skirting along the rooms' walls
+    for (const [a, b, c, d] of [[-W, 0.94, 0, 0.02], [1.06, W, 0, 0.02], [-W, -W + 0.02, 0, D], [W - 0.02, W, 0, D], [-W, W, D - 0.02, D], [-W, -0.06, 5.06, 5.08], [0.06, W, 5.06, 5.08]]) vis('trim', a, b, c, d, 0, 0.1);
     Object.assign(STREET.spots, { ['door' + n]: { x: X(-1.5), z: Z(1.0) }, ['porch' + n]: { x: X(-1.5), z: Z(-1.1) }, ['bin' + n]: { x: X(W + 1.0), z: Z(1.5) },
-      ['table' + n]: { x: X(3), z: Z(2.2), y: 0.77 }, ['bed' + n]: { x: X(-3.0), z: Z(6.6) }, ['desk' + n]: { x: X(4.5), z: Z(7.5) } });
+      ['table' + n]: { x: X(3), z: Z(2.2), y: 0.78 }, ['bed' + n]: { x: X(-3.0), z: Z(6.6) }, ['desk' + n]: { x: X(4.0), z: Z(7.5) } });
     if (kind === 'empty') {
-      // number 15: nothing left but boxes, a mattress on the bedroom floor, and a sign in the yard
-      vis(bedL, -5.35, -3.6, 5.4, 7.4, 0, 0.18); vis(blanket, -5.3, -3.65, 5.9, 7.35, 0.18, 0.24);
-      for (const [u, v] of [[3, 1.2], [3.6, 1.3], [4.4, 7.8], [-4.6, 1]]) { vis(boxes, u - 0.3, u + 0.3, v - 0.25, v + 0.25, 0, 0.45); ob(u - 0.3, u + 0.3, v - 0.25, v + 0.25, 0.45); }
-      metal.push([0.08, 1.2, 0.08, X(-6), 0.6, Z(-4)]);
+      // number 15: boxes, bags, a mattress on the bedroom floor, a sign in the yard
+      vis('bedL', -5.35, -3.6, 5.4, 7.4, 0, 0.18); vis('blanket', -5.3, -3.65, 5.9, 7.35, 0.18, 0.25);
+      for (const [u, v, r] of [[3, 1.2, 0.3], [3.6, 1.35, 1.2], [4.4, 7.8, 0.1], [-4.6, 1, 2], [-4.4, 1.5, 0.7], [4.8, 6, 0]]) if (!P('cardboard_box_01', u, v, '+v', { kind: 'furniture' })) { vis('box', u - 0.25, u + 0.25, v - 0.2, v + 0.2, 0, 0.35); ob(u - 0.25, u + 0.25, v - 0.2, v + 0.2, 0.35); }
+      for (const [u, v] of [[-1.5, 8.4], [2.2, 3.9]]) P('trashbag', u, v, '+u', { solid: false });
+      L('post').push([0.08, 1.2, 0.08, X(-6), 0.6, Z(-4)]);
       const g = new THREE.PlaneGeometry(0.9, 0.6); if (s > 0) g.rotateY(Math.PI); g.translate(X(-6), 1.05, Z(-4) - s * 0.05);
       mapAdd(new THREE.Mesh(g, streetSign('sale', 192, 128, x => { x.fillStyle = '#e8e2d4'; x.fillRect(0, 0, 192, 128); x.fillStyle = '#8e1b1b'; x.fillRect(0, 0, 192, 34); x.fillStyle = '#f4efe6'; x.font = 'bold 26px Helvetica, Arial, sans-serif'; x.textAlign = 'center'; x.fillText('FOR SALE', 96, 26); x.fillStyle = '#2a2622'; x.font = '20px Helvetica, Arial, sans-serif'; x.fillText('Alder Homes', 96, 74); x.fillText('3 bed \u00b7 vacant', 96, 104); })));
       return;
     }
-    // living room: a sofa, a low table, the television
-    vis(sofa, -5.4, -4.5, 1.2, 3.6, 0, 0.42); vis(sofa, -5.4, -5.2, 1.2, 3.6, 0.42, 0.87); ob(-5.4, -4.5, 1.2, 3.6, 0.87);
-    vis(oak, -3.9, -3.1, 1.8, 3.0, 0.38, 0.42); ob(-3.9, -3.1, 1.8, 3.0, 0.42);
-    vis(dark, 0.3, 0.88, 3.5, 4.8, 0, 0.5); vis(screen, 0.78, 0.84, 3.6, 4.7, 0.6, 1.25); ob(0.3, 0.88, 3.5, 4.8, 0.5);
-    // kitchen: counters down the side, the fridge, a table
-    vis(white, 4.9, 5.5, 0.3, 4.6, 0, 0.9); vis(oak, 4.85, 5.5, 0.3, 4.6, 0.9, 0.94); ob(4.85, 5.5, 0.3, 4.6, 0.94);
-    vis(metal, 1.2, 1.9, 4.15, 4.9, 0, 1.9); ob(1.2, 1.9, 4.15, 4.9, 1.9);
-    vis(oak, 2.4, 3.6, 1.6, 2.8, 0.72, 0.76); vis(metal, 2.9, 3.1, 2.1, 2.3, 0, 0.72); ob(2.4, 3.6, 1.6, 2.8, 0.76);
-    // bedroom: the bed, a wardrobe
-    vis(oak, -5.4, -3.6, 5.3, 7.5, 0, 0.35); vis(bedL, -5.35, -3.65, 5.35, 7.45, 0.35, 0.55); vis(blanket, -5.35, -3.65, 6.1, 7.45, 0.55, 0.6); ob(-5.4, -3.6, 5.3, 7.5, 0.6);
-    vis(oak, -1.3, -0.15, 8.3, 8.94, 0, 2.0); ob(-1.3, -0.15, 8.3, 8.94, 2.0);
-    // the back room: a desk and a screen
-    vis(oak, 3.6, 5.4, 8.2, 8.9, 0.72, 0.76); vis(metal, 3.65, 3.7, 8.25, 8.85, 0, 0.72); vis(metal, 5.3, 5.35, 8.25, 8.85, 0, 0.72); vis(screen, 4.2, 4.8, 8.6, 8.66, 0.8, 1.15); ob(3.6, 5.4, 8.2, 8.9, 0.76);
-    if (kind === 'home') {
-      // the one lamp you leave on
-      const l = new THREE.PointLight('#ffb764', 2.2, 7, 2); l.position.set(X(-4.9), 1.55, Z(0.6)); mapAdd(l);
-      vis(metal, -5.0, -4.8, 0.5, 0.7, 0, 1.45); white.push([0.32, 0.28, 0.32, X(-4.9), 1.55, Z(0.6)]);
-    }
+    // living room: the sofa against the wall, a low table, the television across from it, a clock and a picture, a lamp overhead
+    if (!P('sofa_02', -5.05, 1.9, '+u')) { vis('sofa', -5.4, -4.5, 0.9, 2.9, 0, 0.42); vis('sofa', -5.4, -5.2, 0.9, 2.9, 0.42, 0.87); ob(-5.4, -4.5, 0.9, 2.9, 0.87); }
+    if (kind === 'okafor') P('ArmChair_01', -4.6, 4.2, '+u');
+    if (!P('CoffeeTable_01', -3.3, 1.9, '+u')) { vis('oak', -3.8, -2.9, 1.3, 2.5, 0.38, 0.42); ob(-3.8, -2.9, 1.3, 2.5, 0.42); }
+    const stand = P('ClassicNightstand_01', 0.62, 1.9, '-u');
+    if (stand) { const tv = P('Television_01', 0.66, 1.9, '-u', { y: stand.max.y, solid: false });
+      if (tv && kind === 'home') { const g = new THREE.PlaneGeometry(0.4, 0.3), m = new THREE.Mesh(g, MS.screen); m.position.set(X(0.66 - 0.245), stand.max.y + 0.24, Z(1.9)); m.rotation.y = -Math.PI / 2; mapAdd(m);
+        const l = new THREE.PointLight('#9fb7ff', 1.2, 5, 2); l.position.set(X(0.0), stand.max.y + 0.3, Z(1.9)); mapAdd(l); STREET.tv = l; } }
+    P('wall_clock', -5.46, 1.9, '+u', { y: 1.75, solid: false });
+    P('hanging_picture_frame_01', -2.2, 4.9, '-v', { y: 1.15, solid: false, s: 0.8 });
+    P('modern_ceiling_lamp_01', -2.2, 2.4, '+v', { y: HH - 0.95, solid: false });
+    // kitchen: cupboards and a worktop down the side wall with the cooker in it, wall cupboards above, the fridge, a table and two chairs
+    for (const [v0, v1] of [[0.3, 2.15], [2.85, 4.7]]) { vis('cab', 4.9, W, v0, v1, 0.1, 0.88); vis('kick', 4.95, W, v0, v1, 0, 0.1); vis('counter', 4.85, W, v0, v1, 0.88, 0.92); ob(4.85, W, v0, v1, 0.92);
+      for (let v = v0 + 0.02; v < v1 - 0.1; v += 0.6) vis('trim', 4.88, 4.9, v + 0.04, Math.min(v + 0.56, v1 - 0.04), 0.2, 0.8);
+      vis('cab', 5.15, W, v0, v1, 1.5, 2.2); vis('trim', 5.13, 5.15, v0 + 0.04, v1 - 0.04, 1.54, 2.16); }
+    if (!P('electric_stove', 5.18, 2.5, '-u')) { vis('steel', 4.9, W, 2.15, 2.85, 0, 0.9); ob(4.9, W, 2.15, 2.85, 0.9); }
+    vis('steel', 5.0, 5.35, 1.0, 1.5, 0.86, 0.92); vis('steel', 5.38, 5.42, 1.22, 1.28, 0.92, 1.2);    // (the sink and its tap)
+    vis('fridge', 1.15, 1.85, 0.1, 0.8, 0, 1.85); vis('steel', 1.82, 1.85, 0.7, 0.75, 0.9, 1.5); ob(1.15, 1.85, 0.1, 0.8, 1.85);
+    vis('oak', 2.4, 3.6, 1.65, 2.75, 0.73, 0.77); for (const [u, v] of [[2.45, 1.7], [3.55, 1.7], [2.45, 2.7], [3.55, 2.7]]) vis('oak', u - 0.03, u + 0.03, v - 0.03, v + 0.03, 0, 0.73); ob(2.4, 3.6, 1.65, 2.75, 0.77);
+    P('dining_chair_02', 3.0, 1.15, '+v', { solid: false }); P('dining_chair_02', 3.0, 3.25, '-v', { solid: false });
+    // bedroom: an old iron bed, a chest of drawers, a night table
+    if (!P('old_bed_frame', -4.95, 7.0, '+v')) vis('oak', -5.4, -4.5, 6.0, 8.0, 0, 0.35);
+    vis('bedL', -5.38, -4.52, 6.05, 7.95, 0.36, 0.55); vis(kind === 'home' ? 'duvet' : 'blanket', -5.4, -4.5, 6.6, 7.97, 0.55, 0.62); vis('bedL', -5.3, -4.6, 6.1, 6.5, 0.55, 0.66);
+    ob(-5.4, -4.5, 6.0, 8.0, 0.62);
+    P('drawer_cabinet', -0.95, 8.7, '-v'); P('ClassicNightstand_01', -5.15, 5.4 + 0.3, '+v');
+    // the back room: a desk under the window, a chair, a shelf
+    P('metal_office_desk', 3.6, 8.5, '-v'); P('dining_chair_02', 3.6, 7.5, '+v', { solid: false }); P('Shelf_01', 0.22, 7.2, '+u');
+    if (kind === 'home') { vis('steel', -5.0, -4.8, 0.3, 0.5, 0, 1.45); vis('shade', -5.06, -4.74, 0.24, 0.56, 1.42, 1.7);
+      const l = new THREE.PointLight('#ffb764', 2.2, 7, 2); l.position.set(X(-4.9), 1.5, Z(0.4)); mapAdd(l); }
   });
-  // ---- the back fences, the ends of the street, streetlights, parked cars, trees on the verge ----
+  // ---- the back fences, the ends of the street, streetlights, parked cars, the verge ----
   for (const s of [1, -1]) {
-    fence.push([80, 1.8, 0.08, 0, 0.9, s * 28]); addStaticBox(-40, 40, 0, 1.8, Math.min(s * 28, s * 28.08), Math.max(s * 28, s * 28.08), null, { kind: 'fence' });
-    for (const x of [-40, 40]) { fence.push([0.08, 1.8, 22, x, 0.9, s * 17]); addStaticBox(x - 0.04, x + 0.04, 0, 1.8, Math.min(s * 6, s * 28), Math.max(s * 6, s * 28), null, { kind: 'fence' }); }
-    // the road's closed past the last houses: a barrier you can't get round
-    for (let z = -5.6; z < 5.8; z += 0.8) stripe.push([0.2, 1.0, 0.7, s * 42, 0.5, z]);
+    L('planks').push([80, 1.8, 0.06, 0, 0.9, s * 28]); addStaticBox(-40, 40, 0, 1.8, Math.min(s * 28, s * 28.06), Math.max(s * 28, s * 28.06), null, { kind: 'fence' });
+    for (let x = -40; x <= 40; x += 2.4) L('post').push([0.12, 1.9, 0.12, x, 0.95, s * 27.95]);
+    for (const x of [-40, 40]) { L('planks').push([0.06, 1.8, 22, x, 0.9, s * 17]); addStaticBox(x - 0.03, x + 0.03, 0, 1.8, Math.min(s * 6, s * 28), Math.max(s * 6, s * 28), null, { kind: 'fence' }); }
+    for (let z = -5.6; z < 5.8; z += 0.8) L('stripe').push([0.2, 1.0, 0.7, s * 42, 0.5, z]);
     addStaticBox(s * 42 - 0.1, s * 42 + 0.1, 0, 2.5, -29, 29, null, { kind: 'fence' });
   }
   for (const [x, s, lit] of [[16, 1, true], [-20, 1, true], [0, -1, true], [-36, -1, false], [36, -1, false], [24, -1, false]]) {
-    const z = s * 5.7; addLamp(x, z, s > 0 ? Math.PI : 0);
+    const z = s * 6.5;
+    let top = 5.3;
+    if (prop('street_lamp_01', x, z, s > 0 ? Math.PI : 0, { kind: 'pole', solid: false })) { top = 3.55; addStaticBox(x - 0.1, x + 0.1, 0, 3.6, z - 0.1, z + 0.1, null, { kind: 'pole' }); }
+    else addLamp(x, s * 5.7, s > 0 ? Math.PI : 0);
     if (!lit) continue;
-    const l = new THREE.PointLight('#ffb15a', 110, 26, 1.6); l.position.set(x, 5.3, z - s * 1.2); l.userData.on = 110;
-    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.22), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(4, 2.4, 1.1) })); glow.position.y = 0.08; l.add(glow);
+    const l = new THREE.PointLight('#ffb15a', 80, 24, 1.6); l.position.set(x, top - 0.05, z); l.userData.on = 80;
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(4, 2.4, 1.1) })); l.add(glow);
     mapAdd(l); STREET.lamps.push(l);
   }
   addCar(-24, 2.6, Math.PI / 2); addCar(22, -2.6, -Math.PI / 2);
-  for (const x of [-36, -16, 4, 24]) for (const s of [1, -1]) if (RNG() < 0.85) addTree(x + RNG() * 2, s * 7.2);
+  prop('fire_hydrant', -14, -6.6, 0.5); prop('utility_box_01', 4.5, -6.7, 0);
   // ---- everything merged by material ----
-  mergedBoxes(frames, OMT.frame, true); mergedBoxes(paintY, MT.paintY); mergedBoxes(wins, STR_MT.win); mergedBoxes(lits, STR_MT.lit); mergedBoxes(fence, STR_MT.fence, true);
-  mergedBoxes(white, OMT.white, true); mergedBoxes(oak, OMT.oak, true); mergedBoxes(metal, WMT.metal, true); mergedBoxes(dark, WMT.dark, true); mergedBoxes(screen, WMT.screen);
-  mergedBoxes(sofa, OMT.sofa, true); mergedBoxes(bedL, STR_MT.bed, true); mergedBoxes(blanket, STR_MT.blanket, true); mergedBoxes(boxes, STR_MT.box, true); mergedBoxes(stripe, STR_MT.stripe, true);
+  const mm = (k, mat, cast = true, tile = 0) => lists[k] && mergedBoxes(lists[k], mat, cast, tile);
+  mm('frames', OMT.frame); mm('paintY', MT.paintY, false); mm('kerb', MS.conc, false, 1.2); mm('joint', MS.found, false);
+  mm('found', MS.found, true, 1.5); mm('trim', MS.trim);
+  const litM = mm('lit', asMat({ color: '#000', emissive: '#ffb45e', emissiveMap: streetWindowTex(), emissiveIntensity: 0.9 }), false); if (litM) STR_MT.lit = litM.material;
+  mm('dark', MS.glassDark, false); mm('chim', MS.brick, true, 1.4); mm('gdoor', MS.paint('#d8d4ca'), true, 2); mm('gline', MS.found, false);
+  mm('picket', MS.picket); mm('planks', MS.planks, true, 1.6); mm('post', MS.planks, true, 1.6); mm('stripe', asMat({ color: '#c8c2b8', roughness: 0.6 }));
+  mm('mailpost', MS.planks); mm('mailbox', MS.mailbox); mm('sconce', MS.sconce, false); mm('sconceOff', MS.sconceOff, false);
+  mm('cab', MS.paint('#d9d5cb'), true, 1); mm('kick', MS.found, false); mm('counter', MS.counter); mm('steel', MS.steel); mm('fridge', MS.fridge); mm('shade', asMat({ color: '#f2e4c8', emissive: '#ffb764', emissiveIntensity: 0.6 }), false);
+  mm('oak', MS.floor, true, 1); mm('sofa', OMT.sofa); mm('bedL', MS.bed); mm('blanket', MS.blanket); mm('duvet', MS.duvet); mm('box', MS.box);
+  for (const n of [8, 9, 10, 11, 12, 13, 14, 15]) { mm('shut' + n, MS.paint(LOOK[n].shut || '#333'), true, 1); mm('door' + n, MS.paint(LOOK[n].door), true, 1); }
+  MAP.batch = false;
   navBuild(-43, 43, -29, 29);
 }
-const NIGHT = { on: false, loop: 1, t: 0, owned: { 6: true }, mem: [], hunter: null, objs: [], props: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false, step: 0, shots: 0 };
+const NIGHT = { on: false, loop: 1, t: 0, tw: [], carry: null, wake: 0, grab: null, owned: { 6: true }, mem: [], hunter: null, objs: [], props: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false, step: 0, shots: 0 };
 const NIGHT_LEN = 240;                                                     // a loop: 11:56 to 12:00, a real minute a minute
-const NIGHT_MAT = new THREE.MeshStandardMaterial({ color: '#0b0a0a', roughness: 0.95, metalness: 0 });
+const NIGHT_MAT = new THREE.MeshPhysicalMaterial({ color: '#070606', roughness: 0.85, metalness: 0, specularIntensity: 0.22 });   // (it takes the torch like soot: hardly any shine, even close)
 // ---- the story: five nights on Alder Lane. You live at number 12. The thing in the street was never real. ----
 // steps: what the night asks of you, in order (at: a named spot on the street); notes: pages to find (at: a house); the last step ends the night
 const STORY = [
   { title: 'Bin night', in: '12 Alder Lane.\nYou haven\u2019t left the house in nine days. The bins go out tonight, and you promised Mia you\u2019d do it.\nIt\u2019s 11:56. Something is standing in the street.',
     goal: 'Take the bin out to the kerb. Then get back inside.',
-    steps: [{ at: 'bin12', prop: 'bin', prompt: 'take the bin', say: 'It\u2019s heavier than it should be. Everything is.' }, { at: 'curb12', leave: 'bin', prompt: 'leave the bin at the kerb', say: 'Done. Now get back inside.' }, { at: 'door12', prompt: 'go in and lock the door' }],
+    steps: [{ at: 'bin12', prop: 'bin', carry: true, prompt: 'take the bin', say: 'It\u2019s heavier than it should be. Everything is.' }, { at: 'curb12', leave: 'bin', prompt: 'leave the bin at the kerb', say: 'Done. Now get back inside.' }, { at: 'door12', prompt: 'go in and lock the door' }],
     notes: [{ at: 'h12', text: 'A pharmacy bag on the counter, stapled shut.\n\nOne tablet at night.\nDo not stop taking suddenly.\n\nThe date on the label is from October.' },
       { at: 'h12', text: 'A sticky note on the fridge, in Mia\u2019s writing:\n\nBins go out Thursday!!\nCall me. Please. I mean it.\n\u2014 M x' }],
     texts: [[30, 'Mia: did u do the bins'], [110, 'Mia: you ok? you haven\u2019t answered in 2 weeks']],
@@ -5784,7 +5978,7 @@ const STORY = [
     out: 'You lock the door. Then check it. Then check it again.\nThe bin is at the kerb. That was all. That was the whole night.\nIt took everything you had.' },
   { title: 'Mrs. Okafor', in: 'Mrs. Okafor at number 14 left you a plate of jollof three days ago. You still haven\u2019t taken the plate back.\nShe\u2019s always kind to you. The voices say that\u2019s how it gets in.',
     goal: 'The plate is on your porch. Take it back to Mrs. Okafor\u2019s kitchen, next door at 14.',
-    steps: [{ at: 'porch12', prop: 'plate', prompt: 'pick up the plate' }, { at: 'table14', leave: 'plate', prompt: 'leave the plate on her table', say: 'Her house is warm. It smells like her cooking.' }, { at: 'door12', prompt: 'go home and lock the door' }],
+    steps: [{ at: 'porch12', prop: 'plate', carry: true, prompt: 'pick up the plate' }, { at: 'table14', leave: 'plate', prompt: 'leave the plate on her table', say: 'Her house is warm. It smells like her cooking.' }, { at: 'door12', prompt: 'go home and lock the door' }],
     gun: 'bed12',
     notes: [{ at: 'h14', text: 'A notepad by Mrs. Okafor\u2019s phone:\n\nThe young man at 12. Lights on all night.\nTalks to someone in the garden, but there\u2019s nobody there.\nCall his sister? Number on the fridge.' },
       { at: 'h14', text: 'A photo on her fridge: you and Mia at her barbecue, two summers ago.\nYou\u2019re laughing.\nYou don\u2019t remember what that felt like.' },
@@ -5820,11 +6014,16 @@ const nightSaved = v => { try { if (v === undefined) return +localStorage.getIte
 const nightEls = {};
 function nightEl(id) { return nightEls[id] || (nightEls[id] = document.getElementById(id)); }
 function nightSay(text, secs = 4) { const m = nightEl('nMsg'); m.textContent = text; m.classList.add('on'); m.classList.remove('voice'); NIGHT.msgT = secs; }
+function nightHide(id, ms = 1200) { const e = nightEl(id); if (e.hidden) return; e.classList.add('out'); clearTimeout(e._t); e._t = setTimeout(() => { e.hidden = true; e.classList.remove('out'); }, ms); }
+function nightBlack(to, secs) { const e = nightEl('nBlack'); e.style.setProperty('--fade', secs + 's'); e.style.opacity = to; }
+// something flies from where it lay to your hands (and is gone), or is set down somewhere
+function nightTween(o, to, dur, shrink, done) { NIGHT.tw.push({ o, from: o.position.clone(), to, t: 0, dur, sc: shrink, done }); }
+function nightHands() { const c = camera.getWorldPosition(v3()), f = v3().set(0.12, -0.38, -0.5).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())); return c.add(f); }
 function nightCard(kicker, title, text, secs) {
-  const e = nightEl('nEnd'); e.innerHTML = '<small>' + kicker + '</small><b>' + title + '</b><span></span>'; e.lastChild.textContent = text;
+  const e = nightEl('nEnd'); clearTimeout(e._t); e.classList.remove('out'); e.innerHTML = '<small>' + kicker + '</small><b>' + title + '</b><span></span>'; e.lastChild.textContent = text;
   e.hidden = false; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; NIGHT.cardT = secs || 0;
 }
-function nightRead(it) { const e = nightEl('nNote'); e.textContent = it.text; e.hidden = false; NIGHT.reading = it; sound('mag', 0.25); }
+function nightRead(it) { const e = nightEl('nNote'); clearTimeout(e._t); e.classList.remove('out'); e.textContent = it.text; e.hidden = false; NIGHT.reading = it; sound('mag', 0.25); }
 // a whisper, spoken (where the browser can) and captioned
 function nightVoice(text) {
   try { if (!muted && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(text); u.pitch = 0.1 + Math.random() * 0.3; u.rate = 0.7 + Math.random() * 0.2; u.volume = 0.5; speechSynthesis.cancel(); speechSynthesis.speak(u); } } catch (e) { }
@@ -5860,7 +6059,7 @@ function nightLights(on) {
     NIGHT_BASE = null;
   }
 }
-function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (NIGHT.torch) NIGHT.torch.visible = on; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
+function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (on) NIGHT.torchFx = 0.3; if (NIGHT.torch) NIGHT.torch.visible = on; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
 // ---- places on the street: somewhere free and reachable, so far from (fromX, fromZ); or somewhere inside one house ----
 function nightSpot(fromX, fromZ, minD, maxD, tries = 60) {
   navFlood(fromX, fromZ);
@@ -5883,7 +6082,12 @@ const nightAt = a => STREET.spots[a] || nightSpotIn(STREET.houses[+a.slice(1)].R
 function nightItem(kind, p) {
   const g = new THREE.Group();
   if (kind === 'note') g.add(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.002, 0.297), new THREE.MeshStandardMaterial({ color: '#e8e2d4', emissive: '#1c1a15', roughness: 0.9 })));
-  else if (kind === 'bin') { const b = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.0, 0.72), STR_MT.bin); b.position.y = 0.5; b.castShadow = true; g.add(b); }
+  else if (kind === 'bin') {
+    const body = new THREE.CylinderGeometry(0.4, 0.34, 0.95, 4, 1); body.rotateY(Math.PI / 4); body.scale(1, 1, 1.2); body.translate(0, 0.53, 0);
+    const lid = new THREE.BoxGeometry(0.6, 0.05, 0.74); lid.translate(0, 1.03, 0.02);
+    for (const [geo, mat] of [[body, STR_MT.bin], [lid, STR_MT.binLid]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = true; g.add(m); }
+    for (const x of [-0.24, 0.24]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 14), STR_MT.binLid); w.rotation.z = Math.PI / 2; w.position.set(x, 0.1, 0.33); g.add(w); }
+  }
   else if (kind === 'plate') { const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.025, 20), OMT.white); p2.position.y = 0.0125; g.add(p2); }
   else { const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); } }
   g.position.set(p.x, p.y || 0.012, p.z); g.rotation.y = Math.random() * 6; scene.add(g); NIGHT.objs.push(g);
@@ -5891,7 +6095,7 @@ function nightItem(kind, p) {
 }
 // the night's steps back to the start (after the bell or being caught): its props where they began
 function nightSteps() {
-  for (const m of NIGHT.props) scene.remove(m); NIGHT.props.length = 0;
+  for (const m of NIGHT.props) scene.remove(m); NIGHT.props.length = 0; NIGHT.carry = null; NIGHT.tw.length = 0;
   NIGHT.step = 0; NIGHT.stalled = false; nightStepProp();
 }
 function nightStepProp() {
@@ -6007,10 +6211,46 @@ function nightStep(d) {
 function nightHeart(f) { nightTone(55, 0.12, 0.25 + 0.45 * f, 'sine', 0, 38); setTimeout(() => nightTone(50, 0.14, 0.18 + 0.35 * f, 'sine', 0, 34), 170); }
 function nightStinger() { nightTone(880, 0.9, 0.12, 'sawtooth', 0, 220); nightTone(932, 0.9, 0.1, 'sawtooth', 0, 233); nightTone(46, 1.4, 0.5, 'sine', 0, 30); }
 function nightBell() { [[98, 7, 0.35], [196, 5, 0.3], [233, 4, 0.18], [294, 3.2, 0.14], [392, 2.6, 0.12], [523, 1.8, 0.07]].forEach(([f, dec, v]) => nightTone(f, dec, v)); }
+// the street at night: wind, crickets (fewer each night, none on the quiet one), the hum of a streetlight when you're under it; muffled indoors
+function nightAmbience(on) {
+  const A = NIGHT.amb;
+  if (!on) { if (A) { A.out.gain.setTargetAtTime(0, actx.currentTime, 0.3); setTimeout(() => { try { A.src.stop(); A.hum.stop(); } catch (e) { } A.out.disconnect(); }, 1500); NIGHT.amb = null; } return; }
+  if (A || !actx) return;
+  const len = actx.sampleRate * 4, buf = actx.createBuffer(1, len, actx.sampleRate), d = buf.getChannelData(0);
+  let b = 0; for (let i = 0; i < len; i++) { b = 0.985 * b + 0.015 * (Math.random() * 2 - 1); d[i] = b * 6; }
+  const src = actx.createBufferSource(); src.buffer = buf; src.loop = true;
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+  const wind = actx.createGain(); wind.gain.value = 0.05; const out = actx.createGain(); out.gain.value = 0;
+  src.connect(lp).connect(wind).connect(out).connect(master); src.start();
+  const hum = actx.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 120;
+  const hf = actx.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 320; const hg = actx.createGain(); hg.gain.value = 0;
+  hum.connect(hf).connect(hg).connect(out); hum.start();
+  out.gain.setTargetAtTime(1, actx.currentTime, 1.5);
+  NIGHT.amb = { src, hum, out, wind, lp, hg, chirpT: 2 };
+}
+function nightAmbTick(dt) {
+  const A = NIGHT.amb; if (!A) return;
+  const P = player.pos, t = actx.currentTime;
+  const inside = Object.values(STREET.houses).some(h => P.x > h.R.x0 && P.x < h.R.x1 && P.z > h.R.z0 && P.z < h.R.z1);
+  A.lp.frequency.setTargetAtTime(inside ? 260 : 700, t, 0.4);
+  A.wind.gain.setTargetAtTime((inside ? 0.025 : 0.05) + 0.03 * Math.max(0, Math.sin(NIGHT.t * 0.21) * Math.sin(NIGHT.t * 0.07 + 1)), t, 0.8);
+  let near = 99; for (const l of STREET.lamps) if (l.visible && l.intensity > 0) near = Math.min(near, Math.hypot(l.position.x - P.x, l.position.z - P.z));
+  A.hg.gain.setTargetAtTime(inside ? 0 : 0.03 / (1 + near * near / 5), t, 0.05);
+  const rate = CH().silent ? 0 : [1, 0.8, 0.5, 0, 0.15][NIGHT.ch];
+  if (rate && (A.chirpT -= dt) <= 0) {
+    A.chirpT = (0.4 + Math.random() * 2.2) / rate;
+    const f = 4100 + Math.random() * 900, pan = Math.random() * 2 - 1, v = (inside ? 0.004 : 0.012) * (0.5 + Math.random());
+    for (let i = 0; i < 3 + (Math.random() * 3 | 0); i++) setTimeout(() => nightTone(f, 0.035, v, 'sine', pan), i * 55);
+  }
+}
 function nightSirens() { for (let k = 0; k < 6; k++) setTimeout(() => { nightTone(620, 0.7, 0.05, 'sine', -0.4, 900); setTimeout(() => nightTone(900, 0.7, 0.05, 'sine', 0.4, 620), 700); }, k * 1400); }
 // ---- caught, the bell, again ----
 function nightCaught(d) {
-  nightStinger(); nightTone(120, 0.5, 0.6, 'square', 0, 40);
+  if (NIGHT.grab) return;
+  NIGHT.grab = { d, t: 0 }; nightStinger(); nightEl('nFear').style.opacity = '1';
+}
+function nightDown(d) {
+  nightTone(120, 0.5, 0.6, 'square', 0, 40); nightBlack(1, 2.6);
   NIGHT.mem.push({ x: player.pos.x, z: player.pos.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift();
   const dir = v3().set(player.pos.x - d.root.x, 0, player.pos.z - d.root.z).normalize();
   playerDown(d, 'chest', dir);
@@ -6018,8 +6258,8 @@ function nightCaught(d) {
 }
 function nightLoop(why) {
   // (from the respawn after being caught, or the bell): everything back as it was at 11:56, except what it learned
-  const C = CH(); NIGHT.loop++; NIGHT.t = 0;
-  nightSteps();
+  const C = CH(); NIGHT.loop++; NIGHT.t = 0; NIGHT.grab = null;
+  nightSteps(); NIGHT.wake = 2.4; nightBlack(1, 0); requestAnimationFrame(() => nightBlack(0, 2.8));
   ammo[2] = C.armed ? 6 : NIGHT.rounds || 0;
   const st = C.start ? nightAt(C.start) : START;
   player.pos.set(st.x, groundY(st.x, st.z), st.z); player.vel.set(0, 0, 0); player.yaw = C.start ? Math.PI : START.yaw; player.pitch = -0.12;
@@ -6040,7 +6280,8 @@ function nightFinale() {
   const n = NIGHT.shots, holes = n === 1 ? 'one hole' : (n || 'no') + ' holes';
   nightCard('12:00 am', 'Blue lights', 'There\u2019s nothing on your floor. There never was.\nThere are ' + holes + ' in the walls of number 12.\nBlue lights fill Alder Lane. Someone is saying your name, gently, over and over, until you hear it.');
   setTimeout(() => { if (NIGHT.on) nightCard('Three weeks later', 'St. Brigid\u2019s', 'Ward 4. Room 12, because of course it is.\nThe voices are quieter on the new tablets. Mia visits on Sundays and brings Mrs. Okafor\u2019s jollof.\nNobody was hurt. You keep asking, and they keep telling you: nobody was hurt.\nSometimes it still stands in the corner. It doesn\u2019t come any closer.'); }, 12000);
-  setTimeout(() => { if (NIGHT.on) { nightEnd(); if (window.in12Return) window.in12Return(); } }, 27000);
+  setTimeout(() => { if (NIGHT.on) nightBlack(1, 2); }, 25000);
+  setTimeout(() => { if (NIGHT.on) { nightEnd(); if (window.in12Return) window.in12Return(); } }, 27200);
 }
 // ---- what's under your hand: a page, the pistol, the night's next step ----
 function nightNear() {
@@ -6057,13 +6298,18 @@ function nightPrompt() {
 }
 function nightUse() {
   const n = nightNear(); if (!n || NIGHT.won) return false;
-  if (n.kind === 'note') { if (NIGHT.reading === n) { nightEl('nNote').hidden = true; NIGHT.reading = null; } else nightRead(n); }
-  else if (n.kind === 'gun') { n.taken = true; n.mesh.visible = false; NIGHT.owned[2] = true; ammo[2] = 6; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Dad\u2019s pistol. Six rounds. It can\u2019t follow you if it\u2019s dead.', 4); }
+  if (n.kind === 'note') { if (NIGHT.reading === n) { nightHide('nNote', 250); NIGHT.reading = null; } else nightRead(n); }
+  else if (n.kind === 'gun') { n.taken = true; nightTween(n.mesh, nightHands, 0.32, 0.7, () => { n.mesh.visible = false; }); NIGHT.owned[2] = true; ammo[2] = 6; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Dad\u2019s pistol. Six rounds. It can\u2019t follow you if it\u2019s dead.', 4); }
   else if (CH().heavy && !NIGHT.stalled) { NIGHT.stalled = true; sound('click'); nightSay('Not yet. You stand there. You can\u2019t make yourself do it.', 3); }   // (some nights everything takes two goes)
   else {
     const S = n.S; NIGHT.stalled = false;
-    if (S.mesh) { scene.remove(S.mesh); S.mesh = null; }
-    if (S.leave) { const p = nightAt(S.at), it = nightItem(S.leave, p); NIGHT.props.push(it.mesh); }
+    if (S.mesh && S.carry) { NIGHT.carry = { o: S.mesh, kind: S.prop }; S.mesh.rotation.order = 'YXZ'; S.mesh = null; }
+    else if (S.mesh) { scene.remove(S.mesh); S.mesh = null; }
+    if (S.leave) {
+      const p = nightAt(S.at), c = NIGHT.carry;
+      if (c && c.kind === S.leave) { NIGHT.carry = null; c.o.rotation.set(0, c.o.rotation.y, 0); nightTween(c.o, () => v3().set(p.x, p.y || 0.012, p.z), 0.45); }
+      else { const it = nightItem(S.leave, p); NIGHT.props.push(it.mesh); }
+    }
     sound('thud', 0.3); NIGHT.step++;
     if (NIGHT.step >= CH().steps.length) nightWin(); else { nightStepProp(); if (S.say) nightSay(S.say, 4); }
   }
@@ -6085,7 +6331,7 @@ function startNight(ch = nightSaved()) {
   ammo[2] = 0; if (C.armed) NIGHT.owned[2] = true;
   updateWeaponButtons(); vm.w = C.armed ? 2 : 6; vm.switchTo = 0; vm.raise = 1;
   ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === vm.w));
-  nightLights(true);
+  nightLights(true); initAudio(); nightAmbience(true);
   // the street gets darker every night: fewer windows lit, fewer streetlights, a weaker torch
   STR_MT.lit.emissiveIntensity = [0.9, 0.7, 0.45, 0.2, 0.05][NIGHT.ch];
   STREET.lamps.forEach((l, k) => { l.visible = k < [3, 3, 2, 2, 1][NIGHT.ch]; });
@@ -6100,28 +6346,52 @@ function startNight(ch = nightSaved()) {
 function nightEnd() {
   if (!NIGHT.on) return;
   NIGHT.on = false; document.body.classList.remove('night');
-  nightLights(false);
+  nightLights(false); nightAmbience(false);
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { }
   for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   if (NIGHT.hunter) { NIGHT.hunter = null; }
   for (const d of dummies) d.dispose(); dummies.length = 0;
   NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
-  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nNote').hidden = true; nightEl('nFear').style.opacity = '0';
+  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nNote').hidden = true; nightEl('nFear').style.opacity = '0'; nightBlack(0, 0); NIGHT.grab = null; NIGHT.carry = null; NIGHT.tw.length = 0;
   if (playing) openMenu();
 }
 function nightTick(dt) {
   if (!NIGHT.on) return;
   const P = player, d = NIGHT.hunter, C = CH();
-  if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightEl('nEnd').hidden = true; nightSay(C.goal, 6); }
+  if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightHide('nEnd'); nightSay(C.goal, 6); }
+  // being caught: a quarter second face to face with it before you go down
+  if (NIGHT.grab && !P.dead) {
+    const G = NIGHT.grab, h = G.d.parts[J.head].body.position, eye = camera.getWorldPosition(v3());
+    const dx = h.x - eye.x, dz = h.z - eye.z, want = Math.atan2(-dx, -dz), pw = Math.atan2(h.y - eye.y, Math.hypot(dx, dz));
+    let dy = want - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    P.yaw += dy * Math.min(1, dt * 18); P.pitch += (pw - P.pitch) * Math.min(1, dt * 18); P.vel.set(0, P.vel.y, 0);
+    if ((G.t += dt) > 0.38 && !P.dead) nightDown(G.d);
+  }
+  // waking: from the floor, looking up, to standing
+  if (NIGHT.wake > 0 && !(NIGHT.cardT > 0) && !P.dead) { NIGHT.wake -= dt; const k = 1 - Math.max(0, NIGHT.wake) / 2.4, e = 1 - (1 - k) ** 3; P.pitch = 0.95 + (-0.1 - 0.95) * e; }
+  // things in motion: picked up, set down, carried
+  for (let i = NIGHT.tw.length - 1; i >= 0; i--) { const w = NIGHT.tw[i]; w.t += dt; const k = Math.min(1, w.t / w.dur), e = k * k * (3 - 2 * k); w.o.position.lerpVectors(w.from, w.to(), e); if (w.sc) w.o.scale.setScalar(1 - e * w.sc); if (k >= 1) { NIGHT.tw.splice(i, 1); if (w.done) w.done(); } }
+  if (NIGHT.carry) {
+    const c = NIGHT.carry, o = c.o, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw), rx = Math.cos(P.yaw), rz = -Math.sin(P.yaw), k = Math.min(1, dt * 10);
+    if (c.kind === 'bin') { const tx = P.pos.x + fx * 1.0 + rx * 0.5, tz = P.pos.z + fz * 1.0 + rz * 0.5; o.position.x += (tx - o.position.x) * k; o.position.z += (tz - o.position.z) * k; o.position.y = groundY(o.position.x, o.position.z) + 0.01;
+      o.rotation.y += (Math.atan2(Math.sin(P.yaw - o.rotation.y), Math.cos(P.yaw - o.rotation.y))) * k; o.rotation.x += (0.42 - o.rotation.x) * k; }
+    else { o.position.lerp(nightHands(), Math.min(1, dt * 14)); o.rotation.y = P.yaw; }
+  }
   const live = !NIGHT.won && !P.dead && !(NIGHT.cardT > 0);
   if (live) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
-  if (NIGHT.reading && Math.hypot(NIGHT.reading.x - P.pos.x, NIGHT.reading.z - P.pos.z) > 2) { nightEl('nNote').hidden = true; NIGHT.reading = null; }
-  if (NIGHT.torch && C.flicker) NIGHT.torch.visible = NIGHT.torchOn && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);   // (a dying battery: out for a couple of seconds now and then)
+  if (NIGHT.reading && Math.hypot(NIGHT.reading.x - P.pos.x, NIGHT.reading.z - P.pos.z) > 2) { nightHide('nNote', 250); NIGHT.reading = null; }
+  if (NIGHT.torch) {
+    let vis = NIGHT.torchOn;
+    if (NIGHT.torchFx > 0) { NIGHT.torchFx -= dt; vis = vis && Math.random() > 0.45; }                          // (it stutters on)
+    if (C.flicker) vis = vis && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);                                   // (a dying battery: out for a couple of seconds now and then)
+    NIGHT.torch.visible = vis;
+  }
+  if (STREET.tv) STREET.tv.intensity = 0.8 + Math.random() * 0.8;                                             // (the television, always on)
   if (STREET.lamps[0]) STREET.lamps[0].intensity = Math.random() < 0.06 ? 0 : STREET.lamps[0].userData.on;        // (the one by your house never quite works)
   // the clock
   const mins = Math.min(4, Math.floor(NIGHT.t / 60)), secs = Math.floor(NIGHT.t % 60);
   nightEl('nClock').textContent = NIGHT.t >= NIGHT_LEN ? '12:00 am' : '11' + (secs % 2 ? '\u2009' : ':') + '5' + (6 + mins) + ' pm';
-  if (NIGHT.t >= NIGHT_LEN && !NIGHT.won && !P.dead) { nightBell(); nightLoop('bell'); }
+  if (NIGHT.t >= NIGHT_LEN && !NIGHT.won && !P.dead && !NIGHT.belling) { NIGHT.belling = true; nightBell(); nightBlack(1, 0.9); setTimeout(() => { NIGHT.belling = false; if (NIGHT.on && !NIGHT.won) nightLoop('bell'); }, 1100); }
   // your sister's texts, and the voices
   const tx = C.texts[NIGHT.textI]; if (live && tx && NIGHT.t >= tx[0]) { NIGHT.textI++; nightText(tx[1]); }
   if (live && (NIGHT.voiceT -= dt) <= 0) {
@@ -6147,6 +6417,7 @@ function nightTick(dt) {
   NIGHT.heartT -= dt;
   if (NIGHT.fear > 0.12 && NIGHT.heartT <= 0) { NIGHT.heartT = 1.15 - NIGHT.fear * 0.75; nightHeart(NIGHT.fear); }
   if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torch && NIGHT.torch.visible ? 0.9 : 0;
+  nightAmbTick(dt);
   // messages fade
   if (NIGHT.msgT > 0 && (NIGHT.msgT -= dt) <= 0) nightEl('nMsg').classList.remove('on');
 }
@@ -6157,7 +6428,7 @@ function nightShot() {
   if (!NIGHT.shots++) setTimeout(() => { if (NIGHT.on && !NIGHT.won) nightSay('A light comes on across the street.', 3); }, 1500);
   STR_MT.lit.emissiveIntensity = Math.min(1.2, STR_MT.lit.emissiveIntensity + 0.25);
 }
-window.in12Night = { start: startNight, end: nightEnd, on: () => NIGHT.on, ready: () => ready };
+window.in12Night = { start: startNight, end: nightEnd, on: () => NIGHT.on, ready: () => ready && streetDone };
 
 const owns = w => NIGHT.on ? !!NIGHT.owned[w] : !isEcon() || !!ECON.owned[w];
 // where the shops are: the front edge (o, facing f toward the street), 11 m wide, 9 m deep
@@ -17747,6 +18018,7 @@ async function boot() {
     bike = new Motorbike(moto);
     seedMap();
     ready = true; updateMenu();
+    streetAssets().then(() => { streetDone = true; });                              // (in/twelve's street: ready before Play is)
     if (GUARD.safe) { const m = document.getElementById('ovmsg'); m.hidden = false; m.textContent = 'Started in safe mode after a problem last time: graphics are on Balanced' + (GUARD.deep ? ' and the saved game was cleared.' : '.'); }
     healthyAfter(90);
   } catch (e) { failed(e); }

@@ -12,3 +12,7 @@ Built with [three.js](https://threejs.org) 0.160 and [cannon-es](https://github.
 - "Ithaca Model 37 Riot Shotgun" by 8sianDude — https://sketchfab.com/3d-models/ithaca-model-37-riot-shotgun-8caca0af16a74184bb63758f7b58c22a
 
 Models were resized and compressed for the web.
+
+## in/twelve's street — CC0
+- Furniture and street props from [Poly Haven](https://polyhaven.com) (CC0): sofa_02, ArmChair_01, CoffeeTable_01, Television_01, dining_chair_02, drawer_cabinet, ClassicNightstand_01, old_bed_frame, electric_stove, metal_office_desk, street_lamp_01, shrub_04, trashbag, cardboard_box_01, garden_gnome, covered_car, utility_box_01, fire_hydrant, wall_clock, hanging_picture_frame_01, modern_ceiling_lamp_01, Shelf_01
+- Surfaces from [ambientCG](https://ambientcg.com) (CC0): WoodSiding009, RoofingTiles013A, Bricks059, Concrete034, WoodFloor051, Tiles107, Carpet016, Grass004, PaintedWood009C, Plaster001
