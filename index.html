@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <meta charset="utf-8">
 <title>Ragdoll City</title>
-<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
+<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. Play starts the first night: a dark office floor with a torch, where something hunts you by sound and sight while you look for a keycard to the lift. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@700;900&family=Noto+Serif+JP:wght@700;900&display=swap">
@@ -121,6 +121,20 @@ body.is-touch .weapons { display: flex; }
 .tb.fire.down { color: var(--accent-ink); }
 .tb.aim { width: 58px; height: 58px; right: calc(133px + var(--sr)); bottom: 33px; }
 .tb.crouch { width: 50px; height: 50px; font-size: 10.5px; right: calc(108px + var(--sr)); bottom: 108px; }
+/* in/twelve's night: no sandbox read-outs, just the clock, what you notice, and fear at the edges */
+.tb.light { width: 50px; height: 50px; font-size: 10.5px; right: calc(170px + var(--sr)); bottom: 108px; display: none; }
+body.night .tb.light { display: grid; }
+body.night #stats, body.night #log, body.night .weapons, body.night #tTools, body.night #readout { display: none !important; }
+.nclock, .nmsg, .nfear, .nend { display: none; }
+body.night .nclock { display: block; position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font: 15px/1 'Special Elite', 'Courier New', monospace; color: rgba(225, 215, 200, 0.75); letter-spacing: 0.05em; pointer-events: none; }
+body.night .nmsg { display: block; position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); width: min(560px, calc(100% - 40px)); margin: 0; text-align: center; font: 17px/1.5 'Special Elite', 'Courier New', monospace; color: #e4dccf; text-shadow: 0 1px 6px #000; opacity: 0; transition: opacity 0.8s; pointer-events: none; }
+body.night .nmsg.on { opacity: 1; }
+body.night .nfear { display: block; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(20, 0, 0, 0.6) 75%, rgba(0, 0, 0, 0.95) 100%); }
+body.night .nend:not([hidden]) { display: grid; position: absolute; inset: 0; place-content: center; text-align: center; gap: 12px; background: rgba(0, 0, 0, 0.92); color: #e8e1d6; animation: nendIn 2.5s ease both; }
+.nend b { font: 300 clamp(56px, 10vw, 120px)/1 'Cormorant Garamond', Georgia, serif; }
+.nend i { font-style: normal; color: #b3121a; }
+.nend span { font: 16px/1.5 'Special Elite', 'Courier New', monospace; color: #a39a8e; }
+@keyframes nendIn { from { opacity: 0; } to { opacity: 1; } }
 .tb.jump { width: 50px; height: 50px; font-size: 10.5px; right: calc(46px + var(--sr)); bottom: 137px; }
 .tb.reload { width: 50px; height: 50px; font-size: 10px; right: calc(207px + var(--sr)); bottom: 37px; }
 .tb.ride { width: 62px; height: 62px; right: calc(183px + var(--sr)); bottom: 119px; border-color: var(--accent); color: var(--accent); }
@@ -333,6 +347,8 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     <div class="perf hudtext" id="perf" hidden></div>
     <div class="speedo hudtext" id="speedo" hidden><b id="speedNum">0</b>km/h</div>
     <div class="prompt" id="prompt" hidden></div>
+    <div class="nfear" id="nFear"></div><div class="nclock" id="nClock"></div><p class="nmsg" id="nMsg" role="status"></p>
+    <div class="nend" id="nEnd" hidden><b>in<i>/</i>twelve</b><span>The first night is over. More of the building is coming.</span></div>
     <div class="money hudtext" id="money" hidden><b>$300</b></div>
     <canvas class="minimap" id="minimap" hidden aria-label="Map: konbini (green bag) and gun shops (red pistol)"></canvas>
     <div class="robbar" id="robBar" hidden><i></i></div>
@@ -364,6 +380,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     <button type="button" class="tb reload" id="tReload">Reload</button>
     <button type="button" class="tb jump" id="tJump">Jump</button>
     <button type="button" class="tb crouch" id="tCrouch" aria-pressed="false">Crouch</button>
+    <button type="button" class="tb light" id="tLight">Light</button>
     <button type="button" class="tb ride" id="tRide" hidden>Ride</button>
     <button type="button" class="tb cam" id="tCam" hidden>Cam</button>
   </div>
@@ -744,8 +761,13 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
   const note = $('#i12Note');
   function say(html, ms) { note.innerHTML = html; note.classList.add('on'); stage = 'note'; later(ms, () => { note.classList.remove('on'); if (stage === 'note') stage = 'menu'; }); }
   $('#i12Play').addEventListener('click', () => {
-    rattle();
-    say('The door to room twelve won’t open.<small>in/twelve is still being built. This is its title screen for now.</small>', 4200);
+    const N = window.in12Night;
+    if (!N || !N.ready()) { rattle(); say('The door won’t open yet.<small>The building is still loading. Try again in a moment.</small>', 3200); return; }
+    // into the night: the hall fades, the floor's game starts (from this click, so it can take the mouse)
+    thump(48, 0.5, 0.8); droneTo(0, 0.6); sheet(null); stage = 'gone';
+    root.classList.add('gone');
+    setTimeout(() => { root.hidden = true; timers.forEach(clearTimeout); timers = []; if (ac) ac.suspend(); }, 850);
+    N.start();
   });
   const sheets = { opt: $('#i12OptSheet'), set: $('#i12SetSheet') };
   let openSheet = null;
@@ -787,11 +809,13 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     setTimeout(() => { root.hidden = true; timers.forEach(clearTimeout); timers = []; if (ac) ac.suspend(); }, 850);
   }
   function come() {
+    if (window.in12Night && window.in12Night.on()) window.in12Night.end();
     root.hidden = false; requestAnimationFrame(() => root.classList.remove('gone'));
     if (document.pointerLockElement) document.exitPointerLock();
     audio(); requestAnimationFrame(grain); showMenu(true);
   }
   $('#i12Back').addEventListener('click', leave);
+  window.in12Return = come;
   const rcBack = document.getElementById('in12Back');
   if (rcBack) rcBack.addEventListener('click', come);
 
@@ -5201,6 +5225,7 @@ function nearDoor() {
 }
 function toggleDoor(d) { d.want = d.want ? 0 : 1; sound('thud', 0.35); }
 function useKey() {
+  if (NIGHT.on && nightUse()) return;
   if (DRIVE.car) { exitCar(); return; }
   if (shopUse()) return;
   const d = nearDoor(); if (d) { toggleDoor(d); return; }
@@ -5600,7 +5625,296 @@ const isCity = () => MAP.id === 'city' || MAP.id === 'heist' || MAP.id === 'worl
 const isEcon = () => MAP.id === 'heist' || MAP.id === 'world';          // the maps with money: you start broke and unarmed
 const PRICES = { 2: 300, 3: 560, 1: 750 };
 const ECON = { money: 300, owned: { 6: true }, rob: null, flashT: 0 };
-const owns = w => !isEcon() || !!ECON.owned[w];
+// ================= in/twelve: the first night =================
+// The office tower at 11:56 pm, lights out, and one thing walking the floor. Find the keycard, get to the lift. It hunts
+// by sound (your footsteps carry further the faster you go; doors, and a gunshot, carry across the floor) and by sight
+// (a torch is seen from across the floor; crouched still in the dark you're almost invisible). It walks while it hunts
+// and runs when it sees you. Caught, or still there when the bell goes at twelve, and the night starts again: the card
+// back where it was, and it remembers where it found you and where you hid.
+const NIGHT = { on: false, loop: 1, t: 0, owned: { 6: true }, mem: [], hunter: null, objs: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false };
+const NIGHT_LEN = 240;                                                     // a loop: 11:56 to 12:00, a real minute a minute
+const NIGHT_MAT = new THREE.MeshStandardMaterial({ color: '#0b0a0a', roughness: 0.95, metalness: 0 });
+const nightEls = {};
+function nightEl(id) { return nightEls[id] || (nightEls[id] = document.getElementById(id)); }
+function nightSay(text, secs = 4) { const m = nightEl('nMsg'); m.textContent = text; m.classList.add('on'); NIGHT.msgT = secs; }
+// ---- the dark: no ceiling lights or bright room light, moonlight through the glass, a torch, one red exit sign ----
+let NIGHT_BASE = null;
+function nightLights(on) {
+  const vmHemi = vmScene.children.find(o => o.isHemisphereLight);
+  if (on) {
+    if (!NIGHT_BASE) NIGHT_BASE = { ceil: OMT.ceil ? OMT.ceil.emissiveIntensity : 0, vmS: vmSun.intensity, vmF: vmFill.intensity, env: scene.environment, exp: renderer.toneMappingExposure, sunI: sun.intensity, sunC: sun.color.clone(), fogC: scene.fog.color.clone(), fogD: scene.fog.density, panel: WMT.panelLit.color.clone(), vm: vmHemi ? vmHemi.intensity : 0 };
+    scene.environment = null; renderer.toneMappingExposure = 0.45;
+    sun.intensity = 0.22; sun.color.setRGB(0.55, 0.65, 0.95);
+    scene.fog.color.setRGB(0.008, 0.009, 0.012); scene.fog.density = 0.05;
+    WMT.panelLit.color.setRGB(0.05, 0.05, 0.05);
+    if (vmHemi) vmHemi.intensity = 0.06;
+    if (OMT.ceil) OMT.ceil.emissiveIntensity = 0; vmSun.intensity = 0.12; vmFill.intensity = 0.06; vmScene.environment = null;
+    if (!NIGHT.torch) {
+      const t = new THREE.SpotLight('#fff1d6', 70, 24, 0.34, 0.6, 1.3); t.castShadow = !TOUCH; t.shadow.mapSize.set(512, 512); t.shadow.bias = -0.0005;
+      t.position.set(0.18, -0.12, 0); camera.add(t); t.target.position.set(0.05, -0.75, -3); camera.add(t.target);
+      if (!camera.parent) scene.add(camera);
+      const vt = new THREE.PointLight('#fff1d6', 0, 1.2, 2); vt.position.set(0.2, 0.05, -0.3); vmScene.add(vt);
+      NIGHT.torch = t; NIGHT.vmTorch = vt;
+    }
+    NIGHT.torch.visible = true; NIGHT.torchOn = true;
+    // the exit sign over the lifts, and its red spill
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.4, 0.08, 0.06) }));
+    sign.position.set(OFC.x0 + 0.06, 2.45, 0.25); sign.rotation.y = Math.PI / 2; scene.add(sign);
+    const red = new THREE.PointLight('#ff2a1a', 1.6, 7, 2); red.position.set(OFC.x0 + 0.5, 2.2, 0.25); scene.add(red);
+    NIGHT.objs.push(sign, red);
+  } else if (NIGHT_BASE) {
+    const B = NIGHT_BASE;
+    scene.environment = MAP.id === 'office' ? officeEnv() : B.env; renderer.toneMappingExposure = B.exp; sun.intensity = B.sunI; sun.color.copy(B.sunC);
+    scene.fog.color.copy(B.fogC); scene.fog.density = B.fogD; WMT.panelLit.color.copy(B.panel); if (vmHemi) vmHemi.intensity = B.vm;
+    if (OMT.ceil) OMT.ceil.emissiveIntensity = B.ceil; vmSun.intensity = B.vmS; vmFill.intensity = B.vmF; vmScene.environment = envTex;
+    if (NIGHT.torch) { NIGHT.torch.visible = false; NIGHT.vmTorch.intensity = 0; }
+    NIGHT_BASE = null;
+  }
+}
+function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (NIGHT.torch) NIGHT.torch.visible = on; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
+// ---- places on the floor: somewhere free and reachable, away from the lobby you start in ----
+function nightSpot(fromX, fromZ, minD, maxD, tries = 60) {
+  navFlood(fromX, fromZ);
+  let best = null;
+  for (let i = 0; i < tries; i++) {
+    const x = OFC.x0 + 1 + Math.random() * (OFC.x1 - OFC.x0 - 2), z = OFC.z0 + 1 + Math.random() * (OFC.z1 - OFC.z0 - 2), c = navCell(x, z);
+    if (c < 0 || !NAV.free[c] || !isFinite(NAV.dist[c]) || x < -12.5) continue;
+    const d = NAV.dist[c] * NAV.cs;
+    if (d >= minD && d <= maxD) return navXY(c);
+    if (!best || Math.abs(d - (minD + maxD) / 2) < best.e) best = { e: Math.abs(d - (minD + maxD) / 2), p: navXY(c) };
+  }
+  return best && best.p;
+}
+// ---- the things you can pick up ----
+function nightItem(kind, p) {
+  const g = new THREE.Group();
+  if (kind === 'card') {
+    const card = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.002, 0.054), new THREE.MeshStandardMaterial({ color: '#d8d4ca', roughness: 0.5 }));
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.003, 0.008), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.2, 3, 0.6) }));
+    led.position.set(0.03, 0.002, 0.016); g.add(card, led);
+    const glow = new THREE.PointLight('#40ff90', 0.08, 0.9, 2); glow.position.y = 0.05; g.add(glow);
+  } else {
+    const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); }
+  }
+  g.position.set(p.x, 0.012, p.z); g.rotation.y = Math.random() * 6; scene.add(g); NIGHT.objs.push(g);
+  return { kind, mesh: g, x: p.x, z: p.z, taken: false };
+}
+// ---- the hunter ----
+function nightHunter(at) {
+  const old = NIGHT.hunter; if (old) { const i = dummies.indexOf(old); if (i >= 0) dummies.splice(i, 1); if (!old.gone) old.dispose(); }
+  const far = at || nightSpot(player.pos.x, player.pos.z, 24, 60) || { x: 15, z: 10 };
+  const d = addDummy(far.x, far.z, far.yaw ?? Math.random() * 6, 'stand');
+  d.vis.traverse(o => { if (o.isMesh) { o.material = NIGHT_MAT; o.castShadow = true; } });
+  d.name = 'It'; d.pers = { N: 0, E: 0.1, A: 0.9, C: 1 }; d.speed = 1.4;
+  d.hunter = { state: 'patrol', goal: null, t: 0, checkT: 0, seen: false, lkp: null, heard: null, lookT: 0, stuckT: 0, lastP: { x: far.x, z: far.z }, downT: 0, said: 0 };
+  NIGHT.hunter = d;
+  return d;
+}
+function hunterGoal(d) {
+  // somewhere to walk to: where it found you before, now and then; otherwise anywhere on the floor
+  if (NIGHT.mem.length && Math.random() < 0.45) { const m = NIGHT.mem[Math.random() * NIGHT.mem.length | 0]; return { x: m.x + (Math.random() - 0.5) * 2, z: m.z + (Math.random() - 0.5) * 2 }; }
+  return nightSpot(d.root.x, d.root.z, 6, 22) || { x: d.root.x, z: d.root.z };
+}
+function hunterGo(d, g, speed, dt) {
+  const n = navToward(d, g.x, g.z), dist = Math.hypot(g.x - d.root.x, g.z - d.root.z);
+  if (dist < 0.45) { d.glide(0, 0, dt, 6); return true; }
+  d.steer(n, Math.min(speed, d.maxSpeed()), dt);
+  return false;
+}
+function hunterSees(d) {
+  if (player.dead) return false;
+  const P = player.pos, dx = P.x - d.root.x, dz = P.z - d.root.z, dist = Math.hypot(dx, dz);
+  const fwd = (dx * Math.sin(d.root.yaw) + dz * Math.cos(d.root.yaw)) / (dist || 1);
+  const sp = Math.hypot(player.vel.x, player.vel.z), crouch = player.crouch > 0.5;
+  // how far it can make you out: a torch carries across the floor; in the dark it needs you close, closer still crouched,
+  // and crouched still in the dark it has to all but walk into you
+  let range = NIGHT.torchOn ? 20 : 8;
+  if (crouch) range *= 0.55;
+  if (crouch && !NIGHT.torchOn && sp < 0.4) range = 1.6;
+  if (dist > range || (fwd < 0.25 && dist > 1.4)) return false;
+  const tg = playerTargets(), eye = fromC(d.parts[J.head].body.position);
+  return clearLine(eye, tg.head) || clearLine(eye, tg.chest);
+}
+function nightNoise(x, z, r) {
+  const d = NIGHT.hunter; if (!NIGHT.on || !d || !d.alive || !d.hunter) return;
+  const dist = Math.hypot(x - d.root.x, z - d.root.z); if (dist > r) return;
+  const H = d.hunter, err = dist * 0.12;                                         // (far off it only knows roughly where)
+  if (H.state === 'chase') return;
+  H.heard = { x: x + (Math.random() - 0.5) * err, z: z + (Math.random() - 0.5) * err };
+  if (H.state !== 'search' || r > 10) { H.state = 'investigate'; H.t = 0; H.goal = H.heard; H.arrived = false; }
+}
+function hunterBrain(d, dt) {
+  const H = d.hunter, P = player.pos; H.t += dt; d.fear = 0; d.look = null;
+  const boost = Math.min(0.6, (NIGHT.loop - 1) * 0.15);                          // a little quicker each night
+  H.checkT -= dt;
+  if (H.checkT <= 0) { H.checkT = 0.18; H.seen = hunterSees(d); }
+  if (H.seen) { if (H.state !== 'chase') { H.state = 'chase'; nightStinger(); } H.lkp = { x: P.x, z: P.z }; H.t = 0; }
+  const dist = Math.hypot(P.x - d.root.x, P.z - d.root.z);
+  // caught
+  if (!player.dead && dist < 1.05 && H.seen) { nightCaught(d); return; }
+  // stuck on something: pick somewhere else
+  if (Math.hypot(d.root.x - H.lastP.x, d.root.z - H.lastP.z) > 0.6) { H.lastP = { x: d.root.x, z: d.root.z }; H.stuckT = 0; } else H.stuckT += dt;
+  if (H.stuckT > 4 && H.state !== 'chase') { H.state = 'patrol'; H.goal = hunterGoal(d); H.stuckT = 0; }
+  switch (H.state) {
+    case 'chase': {
+      if (H.seen) { d.turnTo(P.x, P.z, 4, dt); hunterGo(d, P, 3.5 + boost, dt); }
+      else { H.state = 'search'; H.t = 0; H.goal = H.lkp; NIGHT.mem.push({ x: H.lkp.x, z: H.lkp.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift(); }
+      break;
+    }
+    case 'investigate': case 'search': {
+      const fast = H.state === 'search' ? 2.4 + boost : 1.8 + boost;
+      if (H.goal && !H.arrived) { if (hunterGo(d, H.goal, fast, dt)) { H.arrived = true; H.t = 0; } }
+      else {
+        // there: stands and looks about, then (searching) checks a couple of spots nearby
+        d.glide(0, 0, dt, 6);
+        H.lookT -= dt; if (H.lookT <= 0) { H.lookT = 0.9 + Math.random() * 0.8; H.lookAt = d.root.yaw + (Math.random() - 0.5) * 3.4; }
+        d.turnTo(d.root.x + Math.sin(H.lookAt), d.root.z + Math.cos(H.lookAt), 1.8, dt);
+        if (H.t > (H.state === 'search' ? 4 : 3)) {
+          if (H.state === 'search' && (H.checks = (H.checks || 0) + 1) < 3) { H.goal = nightSpot(H.goal.x, H.goal.z, 2, 6, 20) || H.goal; H.arrived = false; H.t = 0; }
+          else { H.state = 'patrol'; H.goal = hunterGoal(d); H.arrived = false; H.checks = 0; }
+        }
+      }
+      break;
+    }
+    default: {
+      if (!H.goal) H.goal = hunterGoal(d);
+      if (hunterGo(d, H.goal, 1.3 + boost, dt)) { H.goal = null; H.state = 'look'; H.t = 0; }
+      break;
+    }
+    case 'look': {
+      d.glide(0, 0, dt, 6);
+      H.lookT -= dt; if (H.lookT <= 0) { H.lookT = 1 + Math.random(); H.lookAt = d.root.yaw + (Math.random() - 0.5) * 2.5; }
+      d.turnTo(d.root.x + Math.sin(H.lookAt), d.root.z + Math.cos(H.lookAt), 1.5, dt);
+      if (H.t > 2 + Math.random() * 2) H.state = 'patrol';
+    }
+  }
+  if (H.state !== 'search' && H.state !== 'investigate') H.arrived = false;
+}
+// ---- sound: its footsteps from where it is, your heart, the scare, the bell ----
+function nightTone(f, dur, vol, type = 'sine', pan = 0, f2) {
+  if (!actx || muted) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain(); o.type = type;
+  o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+  let n = o.connect(g); if (pan && actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = pan; n = n.connect(p); }
+  n.connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+function nightStep(d) {
+  const rel = v3().set(d.root.x - camera.position.x, 0, d.root.z - camera.position.z), dist = rel.length(); if (dist > 16) return;
+  const right = v3().set(1, 0, 0).applyQuaternion(camera.quaternion);
+  nightTone(70 + Math.random() * 15, 0.16, 0.5 / (1 + dist * dist / 9), 'sine', clamp(rel.dot(right) / (dist || 1), -1, 1) * 0.8, 40);
+}
+function nightHeart(f) { nightTone(55, 0.12, 0.25 + 0.45 * f, 'sine', 0, 38); setTimeout(() => nightTone(50, 0.14, 0.18 + 0.35 * f, 'sine', 0, 34), 170); }
+function nightStinger() { nightTone(880, 0.9, 0.12, 'sawtooth', 0, 220); nightTone(932, 0.9, 0.1, 'sawtooth', 0, 233); nightTone(46, 1.4, 0.5, 'sine', 0, 30); }
+function nightBell() { [[98, 7, 0.35], [196, 5, 0.3], [233, 4, 0.18], [294, 3.2, 0.14], [392, 2.6, 0.12], [523, 1.8, 0.07]].forEach(([f, dec, v]) => nightTone(f, dec, v)); }
+// ---- caught, the bell, the next night ----
+function nightCaught(d) {
+  nightStinger(); nightTone(120, 0.5, 0.6, 'square', 0, 40);
+  NIGHT.mem.push({ x: player.pos.x, z: player.pos.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift();
+  const dir = v3().set(player.pos.x - d.root.x, 0, player.pos.z - d.root.z).normalize();
+  playerDown(d, 'chest', dir);
+  downEl.firstElementChild.textContent = 'Caught'; nightEl('downWho').textContent = 'It found you.';
+}
+function nightLoop(why) {
+  // (from the respawn after being caught, or the bell): everything back as it was at 11:56, except what it learned
+  NIGHT.loop++; NIGHT.t = 0;
+  for (const it of NIGHT.items) { if (it.kind === 'card') { it.taken = false; it.mesh.visible = true; } }
+  NIGHT.haveCard = false; ammo[2] = NIGHT.rounds || 0;
+  player.pos.set(START.x, groundY(START.x, START.z), START.z); player.vel.set(0, 0, 0); player.yaw = START.yaw; player.pitch = -0.12;
+  nightHunter();
+  nightTorch(true);
+  nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'Night ' + NIGHT.loop + '. It knows where it found you.', 4.5);
+}
+function nightWin() {
+  NIGHT.won = true; nightSay('The lift doors close.', 6);
+  nightTone(660, 1.2, 0.15); setTimeout(() => nightTone(523, 1.6, 0.15), 600);
+  nightEl('nEnd').hidden = false;
+  setTimeout(() => { nightEnd(); if (window.in12Return) window.in12Return(); }, 6500);
+}
+// ---- what's under your hand: the card, the gun, the lift ----
+function nightNear() {
+  const P = player.pos;
+  for (const it of NIGHT.items) if (!it.taken && Math.hypot(it.x - P.x, it.z - P.z) < 1.25) return it;
+  if (P.x < OFC.x0 + 1.6 && Math.abs(P.z) < 6.5) return { kind: 'lift' };
+  return null;
+}
+function nightPrompt() {
+  const n = nightNear(); if (!n) return null;
+  const k = touchMode ? 'Tap Use to ' : '<kbd>E</kbd> ';
+  return n.kind === 'card' ? k + 'take the keycard' : n.kind === 'gun' ? k + 'take the pistol' : NIGHT.haveCard ? k + 'call the lift' : 'The lift needs a keycard';
+}
+function nightUse() {
+  const n = nightNear(); if (!n) return false;
+  if (n.kind === 'card') { n.taken = true; n.mesh.visible = false; NIGHT.haveCard = true; sound('mag', 0.5); nightSay('A keycard. The lift is back by the lobby.', 3.5); }
+  else if (n.kind === 'gun') { n.taken = true; n.mesh.visible = false; NIGHT.owned[2] = true; ammo[2] = 3; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Three rounds. Every shot will bring it.', 3.5); }
+  else if (NIGHT.haveCard && !NIGHT.won) nightWin();
+  else { sound('click'); return true; }
+  return true;
+}
+// ---- start, every frame, end ----
+function startNight() {
+  if (!ready) return false;
+  GUARD.arm(); healthyAfter(150);
+  NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.haveCard = false; NIGHT.owned = { 6: true }; NIGHT.items = [];
+  document.body.classList.add('night'); nightEl('nEnd').hidden = true;
+  if (MAP.id !== 'office') buildMap('office');
+  seedMap();
+  for (const d of dummies) d.dispose(); dummies.length = 0;
+  // half the doors pulled to: you hear them before you see what's behind them
+  for (const d of WH_DOORS) if (Math.random() < 0.5) { d.want = 0; d.a = 0; d.pivot.rotation.y = d.base || 0; }
+  ammo[2] = 0; updateWeaponButtons(); vm.w = 6; vm.switchTo = 0; vm.raise = 1;
+  ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === 6));
+  nightLights(true);
+  const card = nightSpot(START.x, START.z, 22, 60), gun = nightSpot(START.x, START.z, 10, 22);
+  if (card) NIGHT.items.push(NIGHT.card = nightItem('card', card));
+  if (gun) NIGHT.items.push(nightItem('gun', gun));
+  NIGHT.loop = 0; nightLoop('start'); NIGHT.loop = 1;
+  nightSay('11:56 pm. Find a keycard. Get to the lift. Don\u2019t let it hear you.', 6);
+  hasGame = true; lock();
+  return true;
+}
+function nightEnd() {
+  if (!NIGHT.on) return;
+  NIGHT.on = false; document.body.classList.remove('night');
+  nightLights(false);
+  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0;
+  if (NIGHT.hunter) { NIGHT.hunter = null; }
+  for (const d of dummies) d.dispose(); dummies.length = 0;
+  NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
+  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nFear').style.opacity = '0';
+  if (playing) openMenu();
+}
+function nightTick(dt) {
+  if (!NIGHT.on) return;
+  const P = player, d = NIGHT.hunter;
+  if (!NIGHT.won && !P.dead) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
+  // the clock
+  const mins = Math.min(4, Math.floor(NIGHT.t / 60)), secs = Math.floor(NIGHT.t % 60);
+  nightEl('nClock').textContent = NIGHT.t >= NIGHT_LEN ? '12:00 am' : '11' + (secs % 2 ? '\u2009' : ':') + '5' + (6 + mins) + ' pm';
+  if (NIGHT.t >= NIGHT_LEN && !NIGHT.won && !P.dead) { nightBell(); nightLoop('bell'); }
+  // your noise: footsteps carry further the faster you go
+  const sp = Math.hypot(P.vel.x, P.vel.z);
+  NIGHT.noiseT -= dt;
+  if (NIGHT.noiseT <= 0 && P.onGround && sp > 0.5) { NIGHT.noiseT = 0.4; nightNoise(P.pos.x, P.pos.z, P.crouch > 0.5 ? 1.2 : sp > 4.5 ? 13 : 5.5); }
+  // it: footsteps, and gone a while after it's put down
+  if (d) {
+    if (d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
+    if (!d.alive || d.state !== 'stand') { d.hunter.downT += dt; if (d.hunter.downT > 25 && !d.alive) { nightSay('It\u2019s gone.', 3); nightHunter(); } } else d.hunter.downT = 0;
+  }
+  // fear: how near it is (and whether it has you), as a heartbeat and the edges of the picture closing in
+  const dist = d && d.alive ? Math.hypot(d.root.x - P.pos.x, d.root.z - P.pos.z) : 99;
+  const want = clamp(1 - dist / 14, 0, 1) * 0.8 + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
+  NIGHT.fear += (clamp(want, 0, 1) - NIGHT.fear) * Math.min(1, dt * 1.5);
+  nightEl('nFear').style.opacity = (NIGHT.fear * 0.85).toFixed(3);
+  NIGHT.heartT -= dt;
+  if (NIGHT.fear > 0.12 && NIGHT.heartT <= 0) { NIGHT.heartT = 1.15 - NIGHT.fear * 0.75; nightHeart(NIGHT.fear); }
+  if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torchOn ? 0.9 : 0;
+  // messages fade
+  if (NIGHT.msgT > 0 && (NIGHT.msgT -= dt) <= 0) nightEl('nMsg').classList.remove('on');
+}
+window.in12Night = { start: startNight, end: nightEnd, on: () => NIGHT.on, ready: () => ready };
+
+const owns = w => NIGHT.on ? !!NIGHT.owned[w] : !isEcon() || !!ECON.owned[w];
 // where the shops are: the front edge (o, facing f toward the street), 11 m wide, 9 m deep
 let STORES = [];
 const STORE_DEFS = { heist: [
@@ -8044,6 +8358,7 @@ class Dummy {
   brain(dt) {
     if (this.blind) { this.blindStep(dt); return; }
     if (this.dazed) { this.dazedStep(dt); return; }
+    if (this.hunter) { hunterBrain(this, dt); return; }
     if (this.cop) { copBrain(this, dt); return; }
     // a motorcycle (or a car) bearing down: most jump out of the way, some freeze
     if (!this.evade && (bike || DRIVE.car) && simTime - (this.bikeLook || -9) > 0.7) {
@@ -14338,6 +14653,7 @@ function vmMuzzleWorld(mdl) {
   return camera.position.clone().add(p.sub(camera.position).normalize().multiplyScalar(0.7));
 }
 function startReload() {
+  if (NIGHT.on) { if (ammo[vm.w] <= 0) sound('click'); return; }               // (in/twelve: no spare magazine)
   const W = WEAPONS[vm.w];
   // (a magazine gun with a round still in the chamber takes a full magazine and keeps that one: 17+1, 30+1)
   if (!W.mag || vm.reload || ammo[vm.w] >= W.mag + (W.pellet || ammo[vm.w] === 0 ? 0 : 1) || vm.raise < 1) return;
@@ -15598,6 +15914,7 @@ function deadTick(rdt) {
     P.pos.set(START.x, groundY(START.x, START.z), START.z); P.vel.set(0, 0, 0); P.yaw = START.yaw; P.pitch = -0.12; P.roll = 0;
     P.hp = 100; P.hurtFx = 0;
     for (const k in ammo) if (WEAPONS[k].mag) ammo[k] = WEAPONS[k].mag;
+    if (NIGHT.on) nightLoop('caught');
   }
   if (P.deadT > 4.4) { P.dead = false; P.respawned = false; DEAD.body = null; document.body.classList.remove('dead'); downEl.hidden = true; }
 }
@@ -15615,6 +15932,7 @@ function healthHud(rdt) {
 
 // ---- the dispatcher ----
 function policeReport() {
+  if (NIGHT.on) { nightNoise(player.pos.x, player.pos.z, 60); return; }       // (in/twelve: a shot carries across the whole floor)
   if (MAP.id === 'office') return swatReport();
   if (!isCity() || player.dead) return;
   POLICE.lastShot = simTime;
@@ -16496,6 +16814,7 @@ function simStep(dt, rdt) {
   { const t = performance.now(); for (const d of dummies) d.update(dt); PERF.ai += performance.now() - t; }
   updatePolice(dt);
   updateSwat(dt);
+  nightTick(dt);
   streamTick();
   worldCarsTick(dt);
   warehouseTick(dt);
@@ -16789,6 +17108,7 @@ function hud(now) {
   else if (door) promptEl.innerHTML = touchMode ? 'Tap ' + (door.want ? 'Close' : 'Open') + ' for the door' : '<kbd>E</kbd> ' + (door.want ? 'close' : 'open') + ' the door';
   else if (near) promptEl.innerHTML = touchMode ? 'Tap Ride to get on' : '<kbd>E</kbd>' + (bike.fallen ? ' pick up the motorcycle' : ' ride the motorcycle');
   if (touchMode) { tRide.hidden = !(riding || near || door || shop || carNear); tRide.textContent = shop ? 'Use' : driving ? 'Get out' : carNear ? 'Drive' : door ? (door.want ? 'Close' : 'Open') : riding ? 'Get off' : 'Ride'; tCam.hidden = !riding; }
+  if (NIGHT.on) { const np = nightPrompt(); if (np) { promptEl.hidden = false; promptEl.innerHTML = np; if (touchMode) { tRide.hidden = false; tRide.textContent = 'Use'; } } }
   if (ready && !riding) updateReadout(); else readoutEl.hidden = true;
   bodyCardTick();
   const up = dummies.filter(d => d.alive).length;
@@ -16827,6 +17147,7 @@ document.body.classList.add('menu-open');
 const SAVE_KEY = 'ragdoll-city-save';
 function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return s && (s.map === 'range' || s.map === 'office') ? s : null; } catch (e) { return null; } }
 function writeSave() {
+  if (NIGHT.on) return;                                                        // (a night isn't a sandbox save)
   if (!hasGame || !ready) return;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({ map: MAP.id, t: Date.now(), p: [player.pos.x, player.pos.y, player.pos.z, player.yaw],
@@ -16863,6 +17184,7 @@ function openMenu() {
 function closeMenu() { overlay.hidden = true; document.body.classList.remove('menu-open'); }
 function startMap(id) {
   if (!ready) return;
+  if (NIGHT.on) nightEnd();
   GUARD.arm(); healthyAfter(150);
   if (MAP.id !== id) buildMap(id);
   seedMap(); hasGame = true; writeSave(); lock();
@@ -16988,13 +17310,14 @@ window.addEventListener('keydown', e => {
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (NIGHT.on && ['KeyV', 'KeyX', 'KeyT', 'KeyZ', 'KeyG', 'KeyB', 'KeyM'].includes(e.code)) return;   // (no sandbox tools in the dark)
   const n = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6 }[e.code];
   if (e.code === 'KeyE') useKey();
   else if (bike && bike.rider && e.code === 'KeyC') toggleBikeCam();
   else if (((bike && bike.rider) || DRIVE.car) && ['KeyR', 'KeyG'].includes(e.code)) { /* hands are busy */ }
   else if (n) setWeapon(n);
   else if (e.code === 'KeyR') startReload();
-  else if (e.code === 'KeyF') spawnDummyAtAim();
+  else if (e.code === 'KeyF') { if (NIGHT.on) nightTorch(); else spawnDummyAtAim(); }
   else if (e.code === 'F3') { e.preventDefault(); perfToggle(); }
   else if (e.code === 'KeyB') { cardOn = !cardOn; bodyCardTick(); }
   else if (e.code === 'KeyV') reviveAll();
@@ -17093,6 +17416,7 @@ holdButton(tFire, () => {
 holdButton(tAim, () => { if (vm.w === 4 && grab) endGrab(true); else aiming = !aiming; });
 holdButton(tReload, () => startReload());
 holdButton(tJump, () => { keys.Space = true; setTimeout(() => { keys.Space = false; }, 140); });
+document.getElementById('tLight').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); lastTouch = performance.now(); if (NIGHT.on) nightTorch(); });
 { const tC = document.getElementById('tCrouch'); tC.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); lastTouch = performance.now(); if (!playing) return; player.crouchWant = !player.crouchWant; tC.setAttribute('aria-pressed', String(player.crouchWant)); }); }
 const tapButton = (id, fn) => document.getElementById(id).addEventListener('click', e => { e.stopPropagation(); fn(); });
 tapButton('tAdd', spawnDummyAtAim);
