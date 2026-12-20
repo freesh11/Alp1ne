@@ -5379,17 +5379,43 @@ const OF_ROOMS = [
   { x0: 8, x1: 14, door: 9.0, win: [[10.0, 13.3]], kind: 'office' },
   { x0: 14, x1: 20, door: 15.0, win: [], kind: 'store' },
 ];
+// ---- the office's surfaces and furniture (ambientCG, Poly Haven, CC0), in office-model.js, loaded with the page; until then it's built plain ----
+const OFFICE = { lib: null, mats: null };
+function officeMats() {
+  if (OFFICE.mats) return OFFICE.mats;
+  const L = OFFICE.lib;
+  if (!L) return { carpet: WMT.carpet, marble: OMT.tile, ktile: WMT.vinyl, paint: OMT.paint, ceil: null, conc: OMT.column, veneer: OMT.oak, walnut: OMT.oak, fabric: OMT.fabric, sofa: OMT.sofa, sofa2: OMT.sofa2, brushed: OMT.lift, accent: OMT.accent, white: OMT.white };
+  const M = (t, o) => libMat(L, t, o);
+  return (OFFICE.mats = {
+    carpet: M('Fabric030', { color: '#8a9099' }), marble: M('Marble012', { color: '#ece9e4' }), ktile: M('Tiles040', { color: '#d9d7d2' }),
+    paint: M('Plaster001', { color: '#e6e2da' }), ceil: M('OfficeCeiling001', { color: '#e8e6e0', emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.18 }),
+    conc: M('Concrete034', { color: '#d2cdc5' }), veneer: M('Wood049', { color: '#d8c8b4' }), walnut: M('Wood066'), accent: M('Wood066', { color: '#b89c84' }),
+    fabric: M('Fabric030', { color: '#8d929a' }), sofa: M('Fabric023', { color: '#6a7f9a' }), sofa2: M('Fabric030', { color: '#b9b0a2' }),
+    brushed: M('Metal009', { color: '#c9cdd1', metalness: 0.9 }), white: asMat({ color: '#eeece8', roughness: 0.35 }),
+    seat: M('Fabric030', { color: '#3a3e45' }), base: asMat({ color: '#1b1c1e', roughness: 0.45 }), chrome: asMat({ color: '#d8dadc', roughness: 0.18, metalness: 1 }),
+  });
+}
+const CHAIR_GEO = (() => {
+  const g = { leg: new THREE.BoxGeometry(0.05, 0.035, 0.3), wheel: new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10), post: new THREE.CylinderGeometry(0.025, 0.03, 0.36, 10),
+    seat: new RoundedBoxGeometry(0.5, 0.09, 0.48, 3, 0.035), back: new RoundedBoxGeometry(0.46, 0.52, 0.07, 3, 0.03), spine: new THREE.BoxGeometry(0.06, 0.38, 0.03),
+    armV: new THREE.BoxGeometry(0.03, 0.2, 0.05), armP: new RoundedBoxGeometry(0.06, 0.035, 0.26, 2, 0.015) };
+  g.wheel.rotateZ(Math.PI / 2);
+  for (const k in g) g[k].userData.shared = true;
+  return g;
+})();
 function buildOffice() {
   MAP.name = 'Office'; MAP.fog = 0.0032; ARENA = 21.5;
   const O = OFC, H = O.h, T = 0.3;
   Object.assign(START, { x: -18.4, z: 0, yaw: -Math.PI / 2, bx: 420, bz: 420, byaw: 0 });    // (the motorbike is nowhere near: it's down in the street)
   MAP.patrol = { x0: O.x0 + 1, x1: O.x1 - 1, z0: O.z0 + 1, z1: O.z1 - 1 };
   WH_DOORS.length = 0; WH_PANES.length = 0; WH_SHARDS.length = 0;
+  const OL = OFFICE.lib, OM = officeMats(); MAP.batch = true;
+  const prop = (name, x, z, ry, o) => libProp(OL, name, x, z, ry, o);
   const plane = (x0, x1, z0, z1, y, mat, tile, down = false) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(down ? Math.PI / 2 : -Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); worldUV(g, tile); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; mapAdd(m); return m; };
   // ---- floors (all under the blood layer at 6.5 mm): carpet tiles everywhere, porcelain in the lobby, vinyl in the kitchen ----
-  plane(O.x0, O.x1, O.z0, O.z1, 0.002, WMT.carpet, 1);
-  plane(O.x0, -12, O.z0, O.z1, 0.004, OMT.tile, 1.8);
-  plane(12.06, O.x1, 7.4, O.z1, 0.004, WMT.vinyl, 1.2);
+  plane(O.x0, O.x1, O.z0, O.z1, 0.002, OM.carpet, OL ? 0.9 : 1);
+  plane(O.x0, -12, O.z0, O.z1, 0.004, OM.marble, OL ? 2.4 : 1.8);
+  plane(12.06, O.x1, 7.4, O.z1, 0.004, OM.ktile, 1.2);
   POROUS.push({ x0: O.x0, x1: O.x1, z0: O.z0, z1: O.z1 }, { x0: O.x0 - 1, x1: -12, z0: O.z0, z1: O.z1, out: true }, { x0: 12.06, x1: O.x1 + 1, z0: 7.4, z1: O.z1 + 1, out: true });
   // ---- the street 45 m down, and the towers round about ----
   plane(-700, 700, -700, 700, O.street, MT.asphalt, 10);
@@ -5401,7 +5427,7 @@ function buildOffice() {
     }
     mergedBoxes(facade, OMT.facade, false, 24); mergedBoxes(facade2, OMT.facade2, false, 24); }
   // ---- shell: the core (south) and lift (west) walls solid, the north and east walls glass from a sill to a head ----
-  const wall = (x0, x1, y0, y1, z0, z1, mat = OMT.paint) => addStaticBox(x0, x1, y0, y1, z0, z1, mat, { tile: 2, kind: 'building' });
+  const wall = (x0, x1, y0, y1, z0, z1, mat = OM.paint) => addStaticBox(x0, x1, y0, y1, z0, z1, mat, { tile: 2, kind: 'building' });
   wall(O.x0 - T, O.x1 + T, 0, H, O.z0 - T, O.z0); wall(O.x0 - T, O.x0, 0, H, O.z0, O.z1);
   const frames = [], mull = [], extGlass = [];
   wall(O.x0 - T, O.x1 + T, 0, O.sill, O.z1, O.z1 + T); wall(O.x0 - T, O.x1 + T, O.head, H, O.z1, O.z1 + T);
@@ -5415,7 +5441,7 @@ function buildOffice() {
   // ---- the ceiling: a slab over everything (it shades the floor from the sky: the sun only comes in at the windows), tiles under it ----
   addStaticBox(O.x0 - T, O.x1 + T, H, H + 0.3, O.z0 - T, O.z1 + T, null, { kind: 'ceiling' });
   mergedBoxes([[O.x1 - O.x0 + 2 * T, 0.3, O.z1 - O.z0 + 2 * T, 0, H + 0.15, 0]], MT.cast, true);
-  plane(O.x0, O.x1, O.z0, O.z1, H - 0.01, OMT.ceil || (OMT.ceil = Object.assign(WMT.ceil.clone(), { emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.18 })), 1.2, true);          // (bounce light off the floor: the tiles aren't black)
+  plane(O.x0, O.x1, O.z0, O.z1, H - 0.01, (OM.ceil && (OMT.ceil = OM.ceil)) || OMT.ceil || (OMT.ceil = Object.assign(WMT.ceil.clone(), { emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.18 })), OL ? 2.4 : 1.2, true);          // (bounce light off the floor: the tiles aren't black)
   const lights = [];
   for (let x = O.x0 + 1.5; x < O.x1; x += 3) for (let z = O.z0 + 1.5; z < O.z1; z += 3) lights.push([0.6, 0.02, 1.2, x, H - 0.02, z]);
   // ---- the south row: four rooms and a store, behind a wall with doors and windows (the meeting room's front is all glass) ----
@@ -5424,7 +5450,7 @@ function buildOffice() {
     holes.push({ a: R.door - OF.doorW / 2, b: R.door + OF.doorW / 2, y0: 0, y1: OF.doorH });
     for (const [a, b] of R.win) holes.push({ a, b, y0: R.kind === 'meeting' ? 0.1 : 0.95, y1: R.kind === 'meeting' ? 2.6 : 2.25 });
   }
-  openWall('x', -12, O.x1, O.fz0, O.fz1, holes.map(o => ({ ...o })));
+  openWall('x', -12, O.x1, O.fz0, O.fz1, holes.map(o => ({ ...o })), OM.paint);
   for (const x of [-6, 0, 8, 14]) wall(x - 0.06, x + 0.06, 0, H, O.z0, O.fz0);
   const fzm = (O.fz0 + O.fz1) / 2;
   for (const R of OF_ROOMS) {
@@ -5433,7 +5459,7 @@ function buildOffice() {
   }
   // ---- the lobby: a wall across with a wide way through, the lifts, reception ----
   wall(-12.12, -12, 0, H, O.z0, -3); wall(-12.12, -12, 0, H, 3, O.z1);
-  addStaticBox(-12.14, -12.12, 0.6, 2.6, 3.4, 8.2, OMT.accent);
+  addStaticBox(-12.14, -12.12, 0.6, 2.6, 3.4, 8.2, OM.accent, { tile: 1.6 });
   { const g = new THREE.PlaneGeometry(4.0, 1.0); g.rotateY(-Math.PI / 2); g.translate(-12.15, 1.75, 5.8); const m = new THREE.Mesh(g, OMT.logo); m.renderOrder = 1; mapAdd(m); }
   const lift = [], liftF = [];
   for (const z of [-5, -1.5, 2, 5.5]) {
@@ -5445,12 +5471,23 @@ function buildOffice() {
   const desk = [], oak = [], metal = [], dark = [], screen = [], white = [], fabric = [], sofa = [], sofa2 = [], pots = [], red = [], vend = [], board = [];
   const leaves = [];
   // a chair facing (fx, fz), solid to the knee so nobody walks through it
+  const CV = new THREE.Vector3(), CQ = new THREE.Quaternion(), CE = new THREE.Euler(), CM = new THREE.Matrix4(), CL = new THREE.Matrix4();
   const chair = (x, z, fx, fz) => {
+    if (OL) {
+      const yaw = Math.atan2(fx, fz) + (RNG() - 0.5) * 0.5, sw = CM.compose(CV.set(x, 0, z), CQ.setFromAxisAngle(U3, yaw), ONE).clone();
+      const P = (geo, mat, lx, ly, lz, rx = 0, ry = 0) => batchGeo(geo, mat, CL.multiplyMatrices(sw, CM.compose(CV.set(lx, ly, lz), CQ.setFromEuler(CE.set(rx, ry, 0, 'YXZ')), ONE)), true);
+      for (let k = 0; k < 5; k++) { const a = k * Math.PI * 0.4; P(CHAIR_GEO.leg, OM.base, Math.sin(a) * 0.15, 0.075, Math.cos(a) * 0.15, 0, a); P(CHAIR_GEO.wheel, OM.base, Math.sin(a) * 0.29, 0.03, Math.cos(a) * 0.29, 0, a); }
+      P(CHAIR_GEO.post, OM.chrome, 0, 0.27, 0); P(CHAIR_GEO.seat, OM.seat, 0, 0.48, 0.02);
+      P(CHAIR_GEO.spine, OM.base, 0, 0.68, -0.25, -0.1); P(CHAIR_GEO.back, OM.seat, 0, 0.9, -0.27, -0.12);
+      for (const sx of [-1, 1]) { P(CHAIR_GEO.armV, OM.base, sx * 0.25, 0.6, 0.0); P(CHAIR_GEO.armP, OM.base, sx * 0.25, 0.71, 0.02); }
+      ob(x - 0.27, x + 0.27, 0.9, z - 0.27, z + 0.27, 'chair'); return;
+    }
     dark.push([0.46, 0.07, 0.46, x, 0.47, z], [0.06, 0.4, 0.06, x, 0.25, z], [0.52, 0.03, 0.52, x, 0.05, z]);
     dark.push(fx ? [0.06, 0.5, 0.44, x - fx * 0.22, 0.78, z] : [0.44, 0.5, 0.06, x, 0.78, z - fz * 0.22]);
     ob(x - 0.25, x + 0.25, 0.9, z - 0.25, z + 0.25, 'chair');
   };
   const plant = (x, z, s = 1) => {
+    if (prop('potted_plant_02', x, z, RNG() * 6, { s: s * 1.45, kind: 'plant' })) return;
     pots.push([0.42 * s, 0.45 * s, 0.42 * s, x, 0.225 * s, z]); ob(x - 0.24 * s, x + 0.24 * s, 1.2 * s, z - 0.24 * s, z + 0.24 * s, 'plant');
     for (let k = 0; k < 5; k++) { const g = new THREE.IcosahedronGeometry((0.22 + RNG() * 0.12) * s, 1); g.translate(x + (RNG() - 0.5) * 0.3 * s, (0.75 + RNG() * 0.5) * s, z + (RNG() - 0.5) * 0.3 * s); leaves.push(g); }
   };
@@ -5462,6 +5499,12 @@ function buildOffice() {
       metal.push([0.04, 0.72, 0.7, dx - 0.64, 0.36, dz], [0.04, 0.72, 0.7, dx + 0.64, 0.36, dz]);
       screen.push([0.6, 0.36, 0.03, dx, 1.02, dz - s * 0.18]); dark.push([0.05, 0.14, 0.05, dx, 0.82, dz - s * 0.2], [0.2, 0.015, 0.18, dx, 0.755, dz - s * 0.2], [0.45, 0.02, 0.15, dx, 0.76, dz + s * 0.08]);
       chair(dx, cz + s * 1.15, 0, -s);
+      if (OL) { const r = RNG(), ry = (s > 0 ? Math.PI : 0) + (RNG() - 0.5) * 0.6, px = dx + (RNG() < 0.5 ? -0.42 : 0.42), pz = dz + s * 0.12;
+        if (r < 0.2) prop('office_notepads', px, pz, ry, { y: 0.752, s: 0.35, solid: false, cast: false });
+        else if (r < 0.38) prop('clipboard', px, pz, ry, { y: 0.752, solid: false, cast: false });
+        else if (r < 0.52) prop('binder_notebook', px, pz, ry, { y: 0.752, solid: false, cast: false });
+        else if (r < 0.66) prop('potted_plant_04', px, dz - s * 0.15, ry, { y: 0.752, s: 1.2, solid: false });
+        else if (r < 0.78) prop('stationery_supplies', px, dz - s * 0.12, ry, { y: 0.752, solid: false, cast: false }); }
     }
     fabric.push([4.24, 1.15, 0.05, cx, 0.575, cz], [0.05, 1.15, 1.6, cx - 2.12, 0.575, cz], [0.05, 1.15, 1.6, cx + 2.12, 0.575, cz]);
     ob(cx - 2.15, cx + 2.15, 1.15, cz - 0.8, cz + 0.8, 'desk');
@@ -5479,12 +5522,18 @@ function buildOffice() {
       ob(xm - 1.0, xm + 1.0, 0.77, zb + 1.15, zb + 2.05); chair(xm, zb + 0.75, 0, 1);
       chair(xm - 0.6, zb + 2.75, 0, -1); chair(xm + 0.6, zb + 2.75, 0, -1);
       metal.push([0.5, 1.3, 1.1, R.x1 - 0.31, 0.65, zb + 0.75]); ob(R.x1 - 0.56, R.x1 - 0.06, 1.3, zb + 0.2, zb + 1.3);
+      prop('desk_lamp_arm_01', xm + 0.72, zb + 1.85, Math.PI * 0.85, { y: 0.76, solid: false }); prop('binder_notebook', xm - 0.6, zb + 1.7, 0.3, { y: 0.76, solid: false, cast: false });
       plant(R.door - R.x0 > R.x1 - R.door ? R.x0 + 0.45 : R.x1 - 0.45, O.fz0 - 0.45);           // (in the front corner away from the door)
     } else if (R.kind === 'meeting') {
       oak.push([4.2, 0.05, 1.3, xm, 0.74, -11.3]); metal.push([0.1, 0.72, 0.8, xm - 1.6, 0.36, -11.3], [0.1, 0.72, 0.8, xm + 1.6, 0.36, -11.3]);
       ob(xm - 2.1, xm + 2.1, 0.77, -11.95, -10.65);
       for (const dx of [-1.4, 0, 1.4]) { chair(xm + dx, -12.35, 0, 1); chair(xm + dx, -10.25, 0, -1); }
       screen.push([2.0, 1.15, 0.05, xm, 1.55, O.z0 + 0.05]);
+      prop('projector_screen', R.x1 - 0.7, O.fz0 - 0.7, -Math.PI * 0.75, { solid: false });
+    } else if (OL) {
+      for (const z of [-13.45, -11.4]) { for (let x = R.x0 + 0.75; x < R.x1 - 0.5; x += 1.12) prop('steel_frame_shelves_01', x, z, z < -12 ? 0 : Math.PI, { s: 0.1, kind: 'furniture' }); }
+      for (const [x, z, r] of [[R.x0 + 0.6, -10.4, 0.2], [R.x0 + 1.1, -10.3, 1.1], [R.x1 - 0.8, -10.5, 0.4]]) prop('cardboard_box_01', x, z, r);
+      prop('plastic_crate_01', R.x0 + 2.4, -10.4, 0.5); prop('WetFloorSign_01', R.x1 - 1.6, -10.2, 2.4, { solid: false });
     } else {
       for (const z of [-13.4, -11.4]) { metal.push([5.6, 2.2, 0.6, (R.x0 + R.x1) / 2, 1.1, z]); ob(R.x0 + 0.2, R.x1 - 0.2, 2.2, z - 0.3, z + 0.3); }
     }
@@ -5493,7 +5542,7 @@ function buildOffice() {
   { const z = (O.bz0 + O.bz1) / 2, frontHoles = [{ a: -4.2 - OF.doorW / 2, b: -4.2 + OF.doorW / 2, y0: 0, y1: OF.doorH }];
     const panes = [[-11.9, -9.6], [-9.6, -7.3], [-7.3, -5.0]];
     for (const [a, b] of panes) frontHoles.push({ a, b, y0: 0.1, y1: 2.6 });
-    openWall('x', -12, -3, O.bz0, O.bz1, frontHoles);
+    openWall('x', -12, -3, O.bz0, O.bz1, frontHoles, OM.paint);
     for (const [a, b] of panes) makePane(a, b, z, 'x', 0.1, 2.6, frames);
     makeDoor(-4.2, z, 'x', 1, 'board', frames);
     wall(-3.12, -3, 0, H, O.bz1, O.z1);
@@ -5512,7 +5561,10 @@ function buildOffice() {
       oak.push([0.9, 0.04, 0.9, tx, 0.74, tz]); metal.push([0.06, 0.72, 0.06, tx, 0.36, tz], [0.55, 0.02, 0.55, tx, 0.01, tz]); ob(tx - 0.45, tx + 0.45, 0.76, tz - 0.45, tz + 0.45);
       chair(tx - 0.8, tz, 1, 0); chair(tx, tz - 0.8, 0, 1); chair(tx, tz + 0.8, 0, -1);
     }
-    plant(19.4, 7.7); }
+    plant(19.4, 7.7);
+    prop('vintage_microwave', 12.48, 12.6, Math.PI / 2, { y: 0.94, s: 0.55, solid: false }); prop('vintage_electric_kettle', 12.42, 11.5, Math.PI / 2, { y: 0.94, solid: false });
+    for (const z of [9.9, 10.6, 11.3]) prop('bar_chair_round_01', 14.3, z, RNG() * 6, { kind: 'chair' });
+    prop('CoffeeCart_01', 15.4, 13.35, Math.PI); prop('wall_clock', 12.14, 10.8, Math.PI / 2, { y: 2.5, solid: false }); }
   // the lounge by the windows (north) and the east end: sofas, low tables, plants; the printer by the store
   { const sofaAt = (x0, x1, z0, z1, back, mat) => { const L = mat === OMT.sofa ? sofa : sofa2;
       L.push([x1 - x0, 0.42, z1 - z0, (x0 + x1) / 2, 0.21, (z0 + z1) / 2]);
@@ -5520,7 +5572,8 @@ function buildOffice() {
       else if (back === 'e') L.push([0.2, 0.45, z1 - z0, x1 - 0.1, 0.645, (z0 + z1) / 2]); else L.push([0.2, 0.45, z1 - z0, x0 + 0.1, 0.645, (z0 + z1) / 2]);
       ob(x0, x1, 0.87, z0, z1, 'furniture'); };
     sofaAt(1.0, 3.4, 12.9, 13.75, 'n', OMT.sofa); sofaAt(5.6, 6.45, 10.4, 12.6, 'e', OMT.sofa2);
-    oak.push([1.2, 0.03, 0.7, 2.2, 0.42, 11.6]); metal.push([1.1, 0.4, 0.05, 2.2, 0.2, 11.6]); ob(1.6, 2.8, 0.45, 11.25, 11.95);
+    if (!prop('modern_coffee_table_01', 2.2, 11.6, Math.PI / 2)) { oak.push([1.2, 0.03, 0.7, 2.2, 0.42, 11.6]); metal.push([1.1, 0.4, 0.05, 2.2, 0.2, 11.6]); ob(1.6, 2.8, 0.45, 11.25, 11.95); }
+    prop('modern_arm_chair_01', 4.0, 11.2, -Math.PI / 2 - 0.4);
     plant(-2.4, 13.5); plant(8.0, 13.5, 1.2); plant(11.4, 8.0);
     sofaAt(17.6, 19.7, -6.0, -5.15, 's', OMT.sofa); sofaAt(18.85, 19.7, -4.2, -1.8, 'e', OMT.sofa2);
     oak.push([1.0, 0.03, 0.9, 17.9, 0.42, -3.3]); ob(17.4, 18.4, 0.45, -3.75, -2.85);
@@ -5532,14 +5585,21 @@ function buildOffice() {
     sofa.push([2.2, 0.42, 0.85, -16.0, 0.21, -9.6], [2.2, 0.45, 0.2, -16.0, 0.645, -10.0]); ob(-17.1, -14.9, 0.87, -10.1, -9.15);
     sofa.push([0.85, 0.42, 2.2, -18.8, 0.21, -7.4], [0.2, 0.45, 2.2, -19.2, 0.645, -7.4]); ob(-19.3, -18.35, 0.87, -8.5, -6.3);
     oak.push([1.0, 0.03, 0.8, -16.6, 0.42, -7.6]); ob(-17.1, -16.1, 0.45, -8.0, -7.2);
+    prop('mid_century_lounge_chair', -14.2, -7.4, -Math.PI / 2 - 0.5); prop('side_table_01', -14.3, -9.6, 0);
     plant(-19.5, 9.0, 1.2); plant(-19.5, -12.8, 1.2); plant(-12.6, 3.6); plant(-12.6, -3.6); }
+  // fittings: extinguishers by the walls, fire alarms on the columns, cameras up in the corners
+  for (const [x, z, r] of [[-11.75, -4.6, Math.PI / 2], [12.35, 7.75, Math.PI / 2], [O.x0 + 0.25, -9.2, Math.PI / 2], [-3.0, 9.6, -Math.PI / 2]]) prop('korean_fire_extinguisher_01', x, z, r, { kind: 'furniture' });
+  for (const [x, z, r] of [[-3.5, 0.31, 0], [3.5, -0.31, Math.PI], [10.8, 0.31, 0]]) prop('fire_alarm', x, z, r, { y: 1.35, solid: false, cast: false });
+  for (const [x, z, r] of [[O.x0 + 0.3, O.z1 - 0.3, Math.PI * 0.75], [-12.4, O.z0 + 0.3, -Math.PI * 0.25], [11.7, -9.0, -Math.PI * 0.75]]) prop('security_camera_01', x, z, r, { y: H - 0.45, solid: false, cast: false });
+  prop('wall_clock', -11.87, -6.2, Math.PI / 2, { y: 2.2, solid: false });
   // ---- everything merged by material ----
   mergedBoxes(frames, OMT.frame, true); mergedBoxes(mull, OMT.frame, true); mergedBoxes(extGlass, OMT.ext, false).renderOrder = 2;
-  mergedBoxes(lights, WMT.panelLit); mergedBoxes(cols, OMT.column, true, 2);
-  mergedBoxes(white, OMT.white, true); mergedBoxes(oak, OMT.oak, true); mergedBoxes(metal, WMT.metal, true); mergedBoxes(dark, WMT.dark, true);
-  mergedBoxes(screen, WMT.screen); mergedBoxes(fabric, OMT.fabric, true, 1); mergedBoxes(sofa, OMT.sofa, true); mergedBoxes(sofa2, OMT.sofa2, true);
+  mergedBoxes(lights, WMT.panelLit); mergedBoxes(cols, OM.conc, true, 2);
+  mergedBoxes(white, OM.white, true); mergedBoxes(oak, OM.veneer, true, OL ? 1.4 : 0); mergedBoxes(metal, WMT.metal, true); mergedBoxes(dark, WMT.dark, true);
+  mergedBoxes(screen, WMT.screen); mergedBoxes(fabric, OM.fabric, true, 1); mergedBoxes(sofa, OM.sofa, true, OL ? 0.9 : 0); mergedBoxes(sofa2, OM.sofa2, true, OL ? 0.9 : 0);
   mergedBoxes(pots, OMT.pot, true); if (leaves.length) mergedGeos(leaves, OMT.leaf, true); mergedBoxes(red, WMT.red, true); mergedBoxes(board, OMT.board, false);
-  mergedBoxes(lift, OMT.lift, false); mergedBoxes(liftF, OMT.frame, false);
+  mergedBoxes(lift, OM.brushed, false, OL ? 1 : 0); mergedBoxes(liftF, OMT.frame, false);
+  MAP.batch = false;
   navBuild(O.x0, O.x1, O.z0, O.z1);
 }
 // indoors the light is the room's: bright ceiling panels in rows, two walls of sky
@@ -5654,13 +5714,14 @@ const STR_MT = {
   lit: asMat({ color: '#2a2014', emissive: '#ffb45e', emissiveIntensity: 0.9 }),
   bin: asMat({ color: '#2f4a33', roughness: 0.55 }), binLid: asMat({ color: '#203324', roughness: 0.5 }),
 };
-let streetLoading = null, streetDone = false;
-function streetAssets() {
-  return streetLoading || (streetLoading = loadGlb('street-model.js', '__STREET_GLB', true).then(g => {
+let streetLoading = null, streetDone = false, officeLoading = null;
+// a packed library of Poly Haven props and ambientCG surfaces: each prop stood on the floor at its middle, in plain float geometry
+// (so it can be baked into a map's batches); each surface a map, a normal map and a roughness map
+function loadLib(file, global) {
+  return loadGlb(file, global, true).then(g => {
     const lib = { models: {}, tex: {} };
     for (const n of [...g.scene.children]) {
       if (n.name.startsWith('tex_')) { const m = n.material; for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; } lib.tex[n.name.slice(4)] = { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap }; continue; }
-      // stood on the floor at its middle; plain float geometry, so it can be baked into the street's batches
       n.position.set(0, 0, 0); n.updateMatrixWorld(true);
       const b = new THREE.Box3().setFromObject(n), c = b.getCenter(new THREE.Vector3());
       n.position.set(-c.x, -b.min.y, -c.z);
@@ -5668,7 +5729,7 @@ function streetAssets() {
       n.traverse(o => {
         if (!o.isMesh) return;
         const g0 = o.geometry, g1 = new THREE.BufferGeometry();
-        for (const name of ['position', 'normal', 'uv']) { const a = g0.attributes[name]; if (!a) continue; const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) f[i * a.itemSize + k] = a.getComponent ? a.getComponent(i, k) : [a.getX(i), a.getY(i), a.getZ(i)][k]; g1.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize)); }
+        for (const name of ['position', 'normal', 'uv']) { const a = g0.attributes[name]; if (!a) continue; const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) f[i * a.itemSize + k] = k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i); g1.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize)); }
         if (g0.index) g1.setIndex(g0.index.clone());
         if (!g1.attributes.normal) g1.computeVertexNormals();
         g1.userData.shared = true; o.geometry = g1;
@@ -5676,13 +5737,32 @@ function streetAssets() {
       });
       lib.models[n.name] = w;
     }
-    STREET.lib = lib; STREET.mats = null; return lib;
-  }).catch(e => { console.warn('street assets missing', e); streetLoading = null; return null; }));
+    return lib;
+  });
+}
+function streetAssets() {
+  return streetLoading || (streetLoading = loadLib('street-model.js', '__STREET_GLB').then(lib => { STREET.lib = lib; STREET.mats = null; return lib; })
+    .catch(e => { console.warn('street assets missing', e); streetLoading = null; return null; }));
+}
+function officeAssets() {
+  return officeLoading || (officeLoading = loadLib('office-model.js', '__OFFICE_GLB').then(lib => { OFFICE.lib = lib; OFFICE.mats = null; return lib; })
+    .catch(e => { console.warn('office assets missing', e); return null; }));
+}
+const libMat = (lib, tex, o = {}) => { const t = lib && lib.tex[tex]; return asMat(t ? { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1, ...o } : o); };
+// a library prop, baked into the map's batches; solid unless told otherwise (its footprint, turned); returns its box
+function libProp(lib, name, x, z, ry = 0, { y = 0, s = 1, solid = true, kind = 'furniture', cast = true, sy } = {}) {
+  const src = lib && lib.models[name]; if (!src) return null;
+  const root = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(U3, ry), new THREE.Vector3(s, sy || s, s));
+  src.updateMatrixWorld(true);
+  const bb = new THREE.Box3();
+  src.traverse(o => { if (!o.isMesh) return; const m = new THREE.Matrix4().multiplyMatrices(root, o.matrixWorld); batchGeo(o.geometry, o.material, m, cast); if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(m)); });
+  if (solid) addStaticBox(bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z, null, { kind });
+  return bb;
 }
 // the street's materials: real surfaces where they loaded, flat colour where they didn't
 function streetMats() {
   if (STREET.mats) return STREET.mats;
-  const L = STREET.lib, M = (tex, o = {}) => { const t = L && L.tex[tex]; return asMat(t ? { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1, ...o } : o); };
+  const L = STREET.lib, M = (tex, o) => libMat(L, tex, o);
   const siding = c => M('WoodSiding009', { color: c, normalScale: new THREE.Vector2(1.2, 1.2) });
   STREET.mats = {
     siding, brick: M('Bricks059', { color: '#c9bcb2' }),
@@ -5724,16 +5804,7 @@ function buildStreet() {
   const place = (geo, mat, x, y, z, rx = 0, ry = 0, cast = true) => batchGeo(geo, mat, M4.compose(V.set(x, y, z), Q.setFromEuler(E.set(rx, ry, 0, 'YXZ')), ONE), cast);
   const BOX = (w, h, d) => new THREE.BoxGeometry(w, h, d);
   const plane = (x0, x1, z0, z1, y, mat, tile) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); worldUV(g, tile); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; mapAdd(m); return m; };
-  // a Poly Haven prop, baked into the batches; solid unless told otherwise (its footprint, turned)
-  const prop = (name, x, z, ry = 0, { y = 0, s = 1, solid = true, kind = 'furniture', cast = true, sy } = {}) => {
-    const src = lib && lib.models[name]; if (!src) return null;
-    const root = new THREE.Matrix4().compose(V.set(x, y, z), Q.setFromAxisAngle(U3, ry), SC.set(s, sy || s, s));
-    src.updateMatrixWorld(true);
-    const bb = new THREE.Box3();
-    src.traverse(o => { if (!o.isMesh) return; const m = new THREE.Matrix4().multiplyMatrices(root, o.matrixWorld); batchGeo(o.geometry, o.material, m, cast); o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(m)); });
-    if (solid) addStaticBox(bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z, null, { kind });
-    return bb;
-  };
+  const prop = (name, x, z, ry, o) => libProp(lib, name, x, z, ry, o);
   const lists = {}, L = k => lists[k] || (lists[k] = []);
   // ---- the ground: lawns, the road with its kerbs, a pavement each side with its joints ----
   groundPlane(400, MS.grass, 3.2);
@@ -18003,7 +18074,7 @@ async function boot() {
   try {
     const opt = (f, g) => loadGlb(f, g, true).catch(e => { console.warn('model missing', f, e); return null; });
     const scanP = Promise.all(Object.keys(BODIES).map(k => loadScan(k).catch(e => { console.warn('scan missing', k, e); return null; })));
-    const [xbot, charG, moto, m4, g17, m37] = await Promise.all([loadGlb('xbot-model.js', '__XBOT_GLB'), opt('char-model.js', '__CHAR_GLB'), loadGlb('bike-model.js', '__BIKE_GLB', true),
+    const [xbot, , charG, moto, m4, g17, m37] = await Promise.all([loadGlb('xbot-model.js', '__XBOT_GLB'), officeAssets(), opt('char-model.js', '__CHAR_GLB'), loadGlb('bike-model.js', '__BIKE_GLB', true),
       opt('m4a1-model.js', '__M4A1_GLB'), opt('glock17-model.js', '__G17_GLB'), opt('m37-model.js', '__M37_GLB')]);
     const scans = await scanP;
     buildTemplate(xbot);
