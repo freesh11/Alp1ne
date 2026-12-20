@@ -11367,7 +11367,7 @@ function rail(parent, u0, u1, v, mat, w = 0.021) {
 function gripMarker(parent, pos, f, n, curl, opt = {}) {
   const o = new THREE.Object3D(); o.position.set(...pos);
   o.userData = { f: new THREE.Vector3(...f).normalize(), n: new THREE.Vector3(...n).normalize(), curl, home: o.position.clone(),
-    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, keep: opt.keep, wrap: opt.wrap, trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
+    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, palmK: opt.palmK, keep: opt.keep, wrap: opt.wrap, trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
   parent.add(o); return o;
 }
 // Finger poses: thumb = [oppose, curl1, curl2], others = [curl1, curl2, curl3, spread toward the thumb] (radians)
@@ -12254,6 +12254,9 @@ const _fc = { J: [0, 1, 2, 3].map(() => new THREE.Vector3()), X: [0, 1, 2].map((
 function closeFingers(A, fresh, mdl, keep, curl, obst) {
   const C = mdl.contact, inv = mdl.groupInv, F = _fc;
   A.hand.updateMatrixWorld(true);
+  // a handguard is a hollow shell round the barrel: a fingertip that slips through a gap in its rails reads as clear, so
+  // round a grip with an axis the whole inside counts as solid (a rod of the grip's radius along it, in the gun's frame)
+  const U = A.lastMarker && A.lastMarker.userData, rod = U && U.axis && U.r && !U.wrap ? { c: U.home.clone().addScaledVector(U.n, U.r), a: U.axis, r: U.r * 0.92 } : null;
   // the hand sits still on the gun nearly all the time (recoil moves both together): reuse the last fit until it shifts
   const moved = handMoved(A, mdl, 'fitRel', 0.0005) || (obst && handMoved(ARMS.R, mdl, 'fitRelO', 0.0005));
   if (!fresh && !moved && A.fitCurl === curl && A.fitObst === !!obst) {
@@ -12282,6 +12285,7 @@ function closeFingers(A, fresh, mdl, keep, curl, obst) {
       for (let s = Math.max(0, from); s <= to; s++) for (const t of s === 2 ? [0.45, 0.8] : [0.4, 0.75, 1]) {
         F.v.copy(F.P[s]).lerp(F.P[s + 1], t); F.l.copy(F.v).applyMatrix4(inv);
         let e = contactAt(C, F.l) - r * (s === 2 ? 0.95 : 1);
+        if (rod && fname !== 'thumb') { F.v.copy(F.l).sub(rod.c); const ee = F.v.addScaledVector(rod.a, -F.v.dot(rod.a)).length() - rod.r - r; if (ee < e) e = ee; F.v.copy(F.P[s]).lerp(F.P[s + 1], t); }
         if (obst && fname !== 'thumb') for (let o = 0; o < obst.length; o += 7) {      // (the thumbs lie together along the frame)                           // the other hand, as a set of capsules
           const ax = obst[o], ay = obst[o + 1], az = obst[o + 2], bx = obst[o + 3] - ax, by = obst[o + 4] - ay, bz = obst[o + 5] - az;
           const px = F.v.x - ax, py = F.v.y - ay, pz = F.v.z - az, L2 = bx * bx + by * by + bz * bz;
@@ -12453,6 +12457,7 @@ function realArms(root, arms) {
     }
     const ng = new THREE.BufferGeometry();
     for (const k in g.attributes) ng.setAttribute(k, g.attributes[k]);
+    if (glove) ng.setAttribute('position', thinFingers(o, g, arms));
     ng.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); ng.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     ng.setIndex(keep); ng.boundingSphere = g.boundingSphere;
     const m = new THREE.SkinnedMesh(ng, o.material); m.userData.armCut = true;
@@ -12461,6 +12466,74 @@ function realArms(root, arms) {
     o.parent.add(m); m.bind(new THREE.Skeleton(bones, inv), o.bindMatrix); n++;
   }
   return n > 0;
+}
+// The character's tactical gloves have fingers about 25 mm thick, a third fatter than a real gloved finger, so on a gun
+// they read as sausages and can't close round it. Each finger is drawn in toward its own centre line (at rest, where the
+// skin was bound), the tips a little less; skin shared with the palm moves by its finger share, so the knuckles blend.
+// The hands' finger-to-gun contact radii are then set to the thinner fingers, so they close onto the gun.
+function thinFingers(o, g, arms) {
+  const P = g.attributes.position.clone(), SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, bones = o.skeleton.bones;
+  const FN = /(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)([123])$/;
+  const byName = {}; for (const b of bones) byName[b.name] = b;
+  const seg = bones.map(b => {
+    const m = FN.exec(b.name), ch = m && byName[b.name.slice(0, -1) + (+m[3] + 1)]; if (!ch) return null;
+    const a = b.getWorldPosition(new THREE.Vector3());
+    return { S: m[1][0], f: m[2].toLowerCase(), j: +m[3], a, d: ch.getWorldPosition(new THREE.Vector3()).sub(a).normalize(), k: m[3] === '3' ? 0.86 : m[2] === 'Thumb' ? 0.8 : 0.74, off: new THREE.Vector3(), n: 0, r: [] };
+  });
+  const n = P.count, W = [], M = [], v = new THREE.Vector3(), q = new THREE.Vector3(), T = new THREE.Matrix4();
+  const perp = (s, p, out) => { out.copy(p).sub(s.a); return out.addScaledVector(s.d, -out.dot(s.d)); };
+  // each vertex where the skinning puts it (its rest vertex runs through its bones' bind, so take the same road back)
+  for (let i = 0; i < n; i++) {
+    const S = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    for (let k = 0; k < 4; k++) { const w = SW.getComponent(i, k); if (!w) continue; const b = SI.getComponent(i, k); T.multiplyMatrices(bones[b].matrixWorld, o.skeleton.boneInverses[b]); for (let e = 0; e < 16; e++) S.elements[e] += T.elements[e] * w; }
+    S.premultiply(o.bindMatrixInverse).multiply(o.bindMatrix).premultiply(o.matrixWorld); M.push(S);
+    W.push(new THREE.Vector3().fromBufferAttribute(P, i).applyMatrix4(S));
+  }
+  // where each finger's skin is centred (the bone needn't run down the middle of the glove)
+  for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { const s = seg[SI.getComponent(i, k)]; if (s && SW.getComponent(i, k) > 0.6) { s.off.add(perp(s, W[i], v)); s.n++; } }
+  for (const s of seg) if (s && s.n) s.off.multiplyScalar(1 / s.n);
+  // the back of the hand to the palm is ~45 mm through the glove (a gloved hand is ~32): pressed toward its middle too
+  const palm = {};
+  for (const [S, nm] of [['R', 'Right'], ['L', 'Left']]) {
+    const hb = byName[Object.keys(byName).find(k => k.endsWith(nm + 'Hand'))]; if (!hb) continue;
+    const pos = k => { const b = byName[Object.keys(byName).find(x => x.endsWith(nm + 'Hand' + k))]; return b && b.getWorldPosition(new THREE.Vector3()); };
+    const h = hb.getWorldPosition(new THREE.Vector3()), m1 = pos('Middle1'), i1 = pos('Index1'), p1 = pos('Pinky1'); if (!m1 || !i1 || !p1) continue;
+    const f = m1.clone().sub(h).normalize(), nrm = new THREE.Vector3().crossVectors(f, i1.clone().sub(p1)).normalize();
+    if (nrm.y > 0) nrm.negate();                                            // (toward the palm, as buildArms has it: palms down at rest)
+    palm[bones.indexOf(hb)] = { S, h, f, n: nrm, mid: 0, cnt: 0 };
+  }
+  for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { const p = palm[SI.getComponent(i, k)]; if (p && SW.getComponent(i, k) > 0.6) { p.mid += v.copy(W[i]).sub(p.h).dot(p.n); p.cnt++; } }
+  for (const k in palm) if (palm[k].cnt) palm[k].mid /= palm[k].cnt;
+  for (let i = 0; i < n; i++) {
+    q.set(0, 0, 0);
+    for (let k = 0; k < 4; k++) {
+      const p = palm[SI.getComponent(i, k)], w = SW.getComponent(i, k);
+      if (p && w) q.addScaledVector(p.n, -(v.copy(W[i]).sub(p.h).dot(p.n) - p.mid) * (1 - 0.72) * w);
+      const s = seg[SI.getComponent(i, k)]; if (!s || !w) continue;
+      perp(s, W[i], v).sub(s.off);                                         // from the finger's centre line out to this bit of skin
+      q.addScaledVector(v, -(1 - s.k) * w);
+      if (w > 0.6) s.r.push(v.length() * s.k);
+    }
+    W[i].add(q);
+  }
+  // where the palm's surface now is, off the hand bone, at the middle of the palm: the hand is placed on a grip by it
+  for (const k in palm) {
+    const p = palm[k], A = arms[p.S], c = p.h.clone().addScaledVector(p.f, A.palmL); let best = 0;
+    if (!p.cnt) continue;                                                    // (this glove isn't that hand)
+    for (let i = 0; i < n; i++) { const d = v.copy(W[i]).sub(c), a = d.dot(p.n); if (a > best && d.addScaledVector(p.n, -a).length() < 0.012) best = a; }
+    if (best > 0.005) A.palmT = best - 0.001;
+    // and out on the pads under the knuckles, where a hand cradles a handguard (thinner there)
+    c.copy(p.h).addScaledVector(p.f, A.palmL * 1.45); best = 0;
+    for (let i = 0; i < n; i++) { const d = v.copy(W[i]).sub(c), a = d.dot(p.n); if (a > best && d.addScaledVector(p.n, -a).length() < 0.012) best = a; }
+    A.palmTpads = best > 0.005 ? best - 0.001 : A.palmT;
+  }
+  for (let i = 0; i < n; i++) { W[i].applyMatrix4(M[i].invert()); P.setXYZ(i, W[i].x, W[i].y, W[i].z); }
+  // the contact radius of each finger: the thinned glove's middle thickness over its first two bones
+  for (const S of ['R', 'L']) for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+    const r = seg.filter(s => s && s.S === S && s.f === f && s.j < 3).flatMap(s => s.r).sort((a, b) => a - b);
+    const c = arms[S].contact && arms[S].contact[f]; if (c && r.length > 8) c.r = r[r.length >> 1];
+  }
+  return P;
 }
 // ---- your body in the world: look down and it's there, walking where you walk ----
 // What you see has its head and arms folded away (the arms you see are the ones on the gun);
@@ -12617,7 +12690,7 @@ function handAt(A, U, spin) {
     T.qs.setFromAxisAngle(T.ax, spin);
     T.P.sub(T.C).applyQuaternion(T.qs).add(T.C); T.f.applyQuaternion(T.qs); T.n.applyQuaternion(T.qs);
   }
-  T.Wt.copy(T.P).addScaledVector(T.n, -A.palmT).addScaledVector(T.f, -A.palmL);
+  T.Wt.copy(T.P).addScaledVector(T.n, -(U.palmK ? A.palmTpads || A.palmT : A.palmT)).addScaledVector(T.f, -A.palmL * (U.palmK || 1));   // (palmK: held further out, on the pads below the knuckles)
   // shoulder: start from the anchor, slide toward/away from the hand so it stays reachable
   const reach = A.a + A.b;
   T.Sp.copy(ARMS.anchor[A.side]);
@@ -12781,8 +12854,8 @@ const GUN_SPECS = {
     // measured: bore 18 mm up, rear aperture centre 81 mm up at 44 mm behind the trigger guard, grip raked ~27°
     flip: true, s: 1, o: [0, 0.002, 0.077],
     R: [[0.015, -0.052, 0.139], [0, -0.447, -0.894], [-1, 0, 0], { base: 'trigger', index: [-0.2, 0.25, 0.65, 0.6] }, { axis: [0, -0.894, 0.447], r: 0.015, spinLim: [-0.12, 0.12], keep: ['index'] }],
-    // support hand: palm on the lower left of the handguard, fingers wrapping under it and up the right side, thumb forward along the left
-    L: [[-0.0216, -0.006, -0.15], [0.6, -0.6, -0.5], [0.7, 0.7, 0], { base: 'under', thumb: [-0.1, 0.35, 0.25] }, { axis: [0, 0, 1], r: 0.036, spinLim: [-0.8, 0.8], spinW: 0.8 }],
+    // support hand: cradled from under the handguard on the pads below the knuckles, fingers wrapping up the right side, thumb forward along the left
+    L: [[-0.012, -0.0065, -0.16], [0.9, -0.14, -0.42], [0.15, 0.99, 0], { base: 'under', thumb: [0, -0.6, 0] }, { axis: [0, 0, 1], r: 0.024, spinLim: [-0.35, 0.35], spinW: 0.5, palmK: 1.45, keep: ['thumb'] }],
     sight: [0, 0.0827, 0.121], eye: 0.25, muzzle: [0, 0.0202, -0.363], hip: [0.13, -0.15, -0.37], hipRot: [0.02, 0.05, -0.06], magTarget: [-0.01, -0.2, 0.0],
     mag: ['magazine_Material', 'magazine_follower', 'magazine_round'], slide: ['bolt_Material'], slideBack: 0.085,
     charge: ['charging_handle'], rack: { at: [-0.012, 0.062, 0.152], f: [1, -0.25, 0.1], n: [0.1, -1, 0.25], pull: 0.075 },
@@ -12804,7 +12877,7 @@ const GUN_SPECS = {
   3: { // Ithaca Model 37 riot, 12 gauge (8sianDude)
     flip: false, s: 0.116, o: [0, -0.0497, -0.0546],
     R: [[0.022, -0.008, 0.196], [0, -0.7, -0.7], [-1, 0, 0], { base: 'trigger', index: [-0.2, 0.5, 0.2, 0.5] }, { axis: [0, -0.7, 0.7], r: 0.022, spinLim: [-0.12, 0.12], keep: ['index'] }],
-    L: [[-0.012, -0.027, -0.24], [0.6, -0.6, -0.5], [0.7, 0.7, 0], { base: 'under', thumb: [-0.1, 0.35, 0.25] }, { axis: [0, 0, 1], r: 0.027, spinLim: [-0.8, 0.8], spinW: 0.8 }],
+    L: [[-0.01, -0.0275, -0.24], [0.9, -0.14, -0.42], [0.15, 0.99, 0], { base: 'under', thumb: [0, -0.6, 0] }, { axis: [0, 0, 1], r: 0.023, spinLim: [-0.35, 0.35], spinW: 0.5, palmK: 1.45, keep: ['thumb'] }],
     sight: [0, 0.058, 0.0904], eye: 0.36, adsOff: [0.004, -0.028, 0], adsShoulderR: [0.17, -0.32, 0.08], muzzle: [0, 0.026, -0.515], hip: [0.13, -0.16, -0.4], hipRot: [0.02, 0.05, -0.06], shellTarget: [0.005, -0.03, 0.025],
     pump: ['Pump'],
   },
