@@ -6089,7 +6089,7 @@ function buildStreet() {
   MAP.batch = false;
   navBuild(-43, 43, -29, 29);
 }
-const NIGHT = { on: false, loop: 1, t: 0, tw: [], carry: null, wake: 0, grab: null, owned: { 6: true }, mem: [], hunter: null, objs: [], props: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false, step: 0, shots: 0 };
+const NIGHT = { on: false, loop: 1, t: 0, tw: [], carry: null, wake: 0, peekT: 0, owned: { 6: true }, hunter: null, objs: [], props: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false, step: 0, shots: 0 };
 const NIGHT_LEN = 240;                                                     // a loop: 11:56 to 12:00, a real minute a minute
 const NIGHT_MAT = new THREE.MeshPhysicalMaterial({ color: '#070606', roughness: 0.85, metalness: 0, specularIntensity: 0.22 });   // (it takes the torch like soot: hardly any shine, even close)
 // ---- the story: five nights on Alder Lane. You live at number 12. The thing in the street was never real. ----
@@ -6129,7 +6129,7 @@ const STORY = [
     texts: [[30, 'Mia: im outside your house. why is the door open'], [150, 'Mia: where are you']],
     voices: ['it sleeps here', 'you can end it', 'nobody is coming', 'stay here. stay here.'],
     out: 'It doesn\u2019t sleep there. You do. You\u2019ve been going there for weeks.\nThe streetlights are going out one by one. You can\u2019t remember the last time you ate.\nWhen you get home, it\u2019s already inside.' },
-  { title: 'Twelve', in: 'It\u2019s in your house.\nThe voices say there\u2019s only one way to make it stop. You have six rounds.\nIt\u2019s 11:56.', armed: true, finale: true, start: 'curb12', hunterAt: 'bed12',
+  { title: 'Twelve', in: 'It\u2019s in your house.\nThe voices say there\u2019s only one way to make it stop. You have six rounds.\nIt\u2019s 11:56.', armed: true, finale: true, start: 'curb12', peekIn: 12,
     goal: 'It\u2019s inside number 12. End it.',
     notes: [], texts: [[50, 'Mia: im calling someone. im sorry. i love you']],
     voices: ['shoot it', 'it\u2019s in the kitchen', 'do it', 'end it', 'now'] }
@@ -6231,97 +6231,96 @@ function nightStepProp() {
   const S = (CH().steps || [])[NIGHT.step]; if (!S || !S.prop) return;
   const p = nightAt(S.at), it = nightItem(S.prop, p); NIGHT.props.push(it.mesh); S.mesh = it.mesh;
 }
-// ---- the hunter (it isn't there: it throws no shadow) ----
+// ---- it (it isn't there: it throws no shadow). It doesn't come for you. It watches: it leans out from behind a corner or a door
+// frame at the edge of your sight, and when you look straight at it, or come near, it slips back out of sight. ----
+let NIGHT_FACE = null;
+function nightFaceMat() {
+  if (NIGHT_FACE) return NIGHT_FACE;
+  // nothing but its eyes: two pale, slightly mismatched lights in the dark where a face should be
+  const W = 256, H = 128, [c, x] = mkCanvas(W, H);
+  // each eye an arc: a thin pale crescent bowed up, like eyes squeezed by a smile you can't see
+  for (const [ex, ey, r, tilt] of [[82, 78, 34, 0.12], [176, 72, 37, -0.1]]) {
+    x.save(); x.translate(ex, ey); x.rotate(tilt);
+    x.lineCap = 'round'; x.strokeStyle = 'rgba(215,228,245,0.22)'; x.lineWidth = 26; x.beginPath(); x.arc(0, r * 0.55, r, Math.PI * 1.18, Math.PI * 1.82); x.stroke();   // glow
+    x.strokeStyle = 'rgba(248,251,255,1)'; x.lineWidth = 9; x.beginPath(); x.arc(0, r * 0.55, r, Math.PI * 1.2, Math.PI * 1.8); x.stroke();                      // the eye
+    x.restore();
+  }
+  return (NIGHT_FACE = new THREE.MeshBasicMaterial({ map: toTex(c), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, color: new THREE.Color().setRGB(1.6, 1.6, 1.6) }));
+}
 function nightHunter(at) {
-  const old = NIGHT.hunter; if (old) { const i = dummies.indexOf(old); if (i >= 0) dummies.splice(i, 1); if (!old.gone) old.dispose(); }
-  const far = at || nightSpot(player.pos.x, player.pos.z, 24, 60) || { x: 15, z: 10 };
-  const d = addDummy(far.x, far.z, far.yaw ?? Math.random() * 6, 'stand');
+  nightHunterGone();
+  const d = addDummy(at.x, at.z, at.yaw ?? 0, 'stand');
   d.vis.traverse(o => { if (o.isMesh) { o.material = NIGHT_MAT; o.castShadow = false; } });
   d.name = 'It'; d.pers = { N: 0, E: 0.1, A: 0.9, C: 1 }; d.speed = 1.4;
-  d.hunter = { state: 'patrol', goal: null, t: 0, checkT: 0, seen: false, lkp: null, heard: null, lookT: 0, stuckT: 0, lastP: { x: far.x, z: far.z }, downT: 0, said: 0 };
-  NIGHT.hunter = d;
+  d.hunter = { phase: 'peek', t: 0, seenT: 0, spotted: false, hide: at.hide, home: { x: at.x, z: at.z } };
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.2), nightFaceMat()); face.renderOrder = 2; scene.add(face); NIGHT.objs.push(face);
+  d.hunter.face = face; NIGHT.hunter = d;
   return d;
 }
-function hunterGoal(d) {
-  // somewhere to walk to: where it found you before, now and then; otherwise anywhere on the street
-  if (NIGHT.mem.length && Math.random() < 0.45) { const m = NIGHT.mem[Math.random() * NIGHT.mem.length | 0]; return { x: m.x + (Math.random() - 0.5) * 2, z: m.z + (Math.random() - 0.5) * 2 }; }
-  return nightSpot(d.root.x, d.root.z, 6, 22) || { x: d.root.x, z: d.root.z };
+function nightHunterGone() {
+  const d = NIGHT.hunter; if (!d) return;
+  const i = dummies.indexOf(d); if (i >= 0) dummies.splice(i, 1); if (!d.gone) d.dispose();
+  if (d.hunter && d.hunter.face) { const f = d.hunter.face; scene.remove(f); f.geometry.dispose(); NIGHT.objs.splice(NIGHT.objs.indexOf(f) >>> 0, 1); }
+  NIGHT.hunter = null;
 }
+// somewhere it can lean out from: in the corner of your eye, its head in clear view, its body behind the edge of something,
+// with a free spot just behind that edge to slip back into
+function peekSpot() {
+  const C = CH(), P = player.pos, eye = v3().set(P.x, P.y + EYE, P.z), fw = v3().set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+  const R = C.peekIn ? STREET.houses[C.peekIn].R : null; let best = null;
+  // the places to try: just round the corners of anything tall enough to hide behind (walls, door frames, houses, fences, cars)
+  const corners = [];
+  for (const b of STATICS) {
+    if (b.y1 < 1.7 || b.y0 > 0.5 || b.kind === 'ceiling') continue;
+    for (const [cx, cz, ox, oz] of [[b.x0, b.z0, -1, -1], [b.x1, b.z0, 1, -1], [b.x0, b.z1, -1, 1], [b.x1, b.z1, 1, 1]]) {
+      if (Math.abs(cx - P.x) > 18 || Math.abs(cz - P.z) > 18) continue;
+      for (const [mx, mz] of [[ox, 0], [0, oz]]) corners.push([cx + mx * 0.32 + ox * 0.04, cz + mz * 0.32 + oz * 0.04]);
+    }
+  }
+  for (let i = 0; i < 260 && corners.length; i++) {
+    let [x, z] = corners[Math.random() * corners.length | 0];
+    if (R && (x < R.x0 || x > R.x1 || z < R.z0 || z > R.z1)) continue;
+    const c = navCell(x, z); if (c < 0 || !NAV.free[c]) continue;
+    const dx = x - P.x, dz = z - P.z, dist = Math.hypot(dx, dz); if (dist < (R ? 2.5 : 4.5) || dist > 18) continue;
+    const ang = Math.acos(clamp((dx * fw.x + dz * fw.z) / dist, -1, 1)); if (ang < 0.2 || ang > 1.2) continue;   // (the corner of your eye, not dead ahead)
+    if (!clearLine(eye, v3().set(x, 1.62, z))) continue;
+    const sx = -dz / dist, sz = dx / dist; let side = 0;
+    for (const k of [1, -1]) if (!clearLine(eye, v3().set(x + sx * k * 0.28, 1.2, z + sz * k * 0.28))) side = k;   // (half of it behind the edge: a real peek)
+    const score = Math.abs(ang - 0.55) + Math.abs(dist - 9) * 0.05 + (side ? 0 : 0.6);
+    if (!best || score < best.score) best = { x, z, yaw: Math.atan2(-dx, -dz), hide: side ? { x: x + sx * side * 0.9, z: z + sz * side * 0.9 } : { x: x + dx / dist, z: z + dz / dist }, score };
+  }
+  return best;
+}
+function nightNoise(x, z, r) { if (NIGHT.on && !NIGHT.hunter) NIGHT.peekT = Math.max(0.5, NIGHT.peekT - r * 0.12); }   // (noise brings it sooner)
 function hunterGo(d, g, speed, dt) {
   const n = navToward(d, g.x, g.z), dist = Math.hypot(g.x - d.root.x, g.z - d.root.z);
-  if (dist < 0.45) { d.glide(0, 0, dt, 6); return true; }
+  if (dist < 0.3) { d.glide(0, 0, dt, 6); return true; }
   d.steer(n, Math.min(speed, d.maxSpeed()), dt);
   return false;
 }
-function hunterSees(d) {
-  if (player.dead) return false;
-  const P = player.pos, dx = P.x - d.root.x, dz = P.z - d.root.z, dist = Math.hypot(dx, dz);
-  const fwd = (dx * Math.sin(d.root.yaw) + dz * Math.cos(d.root.yaw)) / (dist || 1);
-  const sp = Math.hypot(player.vel.x, player.vel.z), crouch = player.crouch > 0.5;
-  // how far it can make you out: a torch carries down the street; in the dark it needs you close, closer still crouched,
-  // and crouched still in the dark it has to all but walk into you
-  let range = NIGHT.torchOn ? 20 : 8;
-  if (crouch) range *= 0.55;
-  if (crouch && !NIGHT.torchOn && sp < 0.4) range = 1.6;
-  if (dist > range || (fwd < 0.25 && dist > 1.4)) return false;
-  const tg = playerTargets(), eye = fromC(d.parts[J.head].body.position);
-  return clearLine(eye, tg.head) || clearLine(eye, tg.chest);
-}
-function nightNoise(x, z, r) {
-  const d = NIGHT.hunter; if (!NIGHT.on || !d || !d.alive || !d.hunter) return;
-  const dist = Math.hypot(x - d.root.x, z - d.root.z); if (dist > r) return;
-  const H = d.hunter, err = dist * 0.12;                                         // (far off it only knows roughly where)
-  if (H.state === 'chase') return;
-  H.heard = { x: x + (Math.random() - 0.5) * err, z: z + (Math.random() - 0.5) * err };
-  if (H.state !== 'search' || r > 10) { H.state = 'investigate'; H.t = 0; H.goal = H.heard; H.arrived = false; }
-}
 function hunterBrain(d, dt) {
-  const H = d.hunter, P = player.pos; H.t += dt; d.fear = 0; d.look = null;
-  if (NIGHT.cardT > 0 || NIGHT.won) { d.glide(0, 0, dt, 6); return; }            // (still while the night's card is up)
-  const boost = Math.min(0.6, (NIGHT.loop - 1) * 0.15);                          // a little quicker each time round
-  H.checkT -= dt;
-  if (H.checkT <= 0) { H.checkT = 0.18; H.seen = hunterSees(d); }
-  if (H.seen) { if (H.state !== 'chase') { H.state = 'chase'; nightStinger(); } H.lkp = { x: P.x, z: P.z }; H.t = 0; }
-  const dist = Math.hypot(P.x - d.root.x, P.z - d.root.z);
-  // caught
-  if (!player.dead && dist < 1.05 && H.seen) { nightCaught(d); return; }
-  // stuck on something: pick somewhere else
-  if (Math.hypot(d.root.x - H.lastP.x, d.root.z - H.lastP.z) > 0.6) { H.lastP = { x: d.root.x, z: d.root.z }; H.stuckT = 0; } else H.stuckT += dt;
-  if (H.stuckT > 4 && H.state !== 'chase') { H.state = 'patrol'; H.goal = hunterGoal(d); H.stuckT = 0; }
-  switch (H.state) {
-    case 'chase': {
-      if (H.seen) { d.turnTo(P.x, P.z, 4, dt); hunterGo(d, P, 3.5 + boost, dt); }
-      else { H.state = 'search'; H.t = 0; H.goal = H.lkp; NIGHT.mem.push({ x: H.lkp.x, z: H.lkp.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift(); }
-      break;
-    }
-    case 'investigate': case 'search': {
-      const fast = H.state === 'search' ? 2.4 + boost : 1.8 + boost;
-      if (H.goal && !H.arrived) { if (hunterGo(d, H.goal, fast, dt)) { H.arrived = true; H.t = 0; } }
-      else {
-        // there: stands and looks about, then (searching) checks a couple of spots nearby
-        d.glide(0, 0, dt, 6);
-        H.lookT -= dt; if (H.lookT <= 0) { H.lookT = 0.9 + Math.random() * 0.8; H.lookAt = d.root.yaw + (Math.random() - 0.5) * 3.4; }
-        d.turnTo(d.root.x + Math.sin(H.lookAt), d.root.z + Math.cos(H.lookAt), 1.8, dt);
-        if (H.t > (H.state === 'search' ? 4 : 3)) {
-          if (H.state === 'search' && (H.checks = (H.checks || 0) + 1) < 3) { H.goal = nightSpot(H.goal.x, H.goal.z, 2, 6, 20) || H.goal; H.arrived = false; H.t = 0; }
-          else { H.state = 'patrol'; H.goal = hunterGoal(d); H.arrived = false; H.checks = 0; }
-        }
-      }
-      break;
-    }
-    default: {
-      if (!H.goal) H.goal = hunterGoal(d);
-      if (hunterGo(d, H.goal, 1.3 + boost, dt)) { H.goal = null; H.state = 'look'; H.t = 0; }
-      break;
-    }
-    case 'look': {
-      d.glide(0, 0, dt, 6);
-      H.lookT -= dt; if (H.lookT <= 0) { H.lookT = 1 + Math.random(); H.lookAt = d.root.yaw + (Math.random() - 0.5) * 2.5; }
-      d.turnTo(d.root.x + Math.sin(H.lookAt), d.root.z + Math.cos(H.lookAt), 1.5, dt);
-      if (H.t > 2 + Math.random() * 2) H.state = 'patrol';
-    }
+  const H = d.hunter; H.t += dt; d.fear = 0; d.look = null;
+  if (NIGHT.cardT > 0 || NIGHT.won) { d.glide(0, 0, dt, 6); return; }
+  if (H.phase === 'duck') { if (hunterGo(d, H.hide, 2.6, dt) || H.t > 0.6) H.phase = 'gone'; return; }
+  d.glide(0, 0, dt, 6); d.turnTo(player.pos.x, player.pos.z, 3, dt);                  // (still, and watching you)
+}
+// each frame: when it comes, whether you've seen it, when it goes
+function peekTick(dt, live) {
+  const d = NIGHT.hunter, P = player.pos;
+  if (!d) { if (live && (NIGHT.peekT -= dt) <= 0) { const at = peekSpot(); if (at) nightHunter(at); else NIGHT.peekT = 1.5; } return 0; }
+  const H = d.hunter, face = H.face, hb = d.parts[J.head].body.position;
+  face.visible = d.alive && d.state === 'stand';
+  if (face.visible) { const gl = Math.random() < 0.06 ? (Math.random() - 0.5) * 0.08 : 0; face.position.set(hb.x + Math.sin(d.root.yaw) * 0.13 + Math.cos(d.root.yaw) * gl, hb.y + 0.03, hb.z + Math.cos(d.root.yaw) * 0.13 - Math.sin(d.root.yaw) * gl); face.rotation.set(0, d.root.yaw, 0); face.scale.set(gl ? 1.6 : 1, gl ? 0.6 : 1, 1); face.material.opacity = Math.random() < 0.04 ? 0.15 : 1; }
+  if (!d.alive) { if ((H.deadT = (H.deadT || 0) + dt) > 8) { nightHunterGone(); NIGHT.peekT = 12; } return 0; }
+  if (H.phase === 'gone') { nightHunterGone(); NIGHT.peekT = [16, 14, 12, 11, 7][NIGHT.ch] + Math.random() * 8; return 0; }
+  const eye = v3().set(P.x, P.y + EYE, P.z), to = v3().set(hb.x - eye.x, hb.y - eye.y, hb.z - eye.z), dist = to.length();
+  const cp = Math.cos(player.pitch), look = to.normalize().dot(v3().set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp)), inView = look > 0.82 && clearLine(eye, v3().set(hb.x, hb.y, hb.z));
+  if (H.phase === 'peek') {
+    H.seenT = look > 0.985 && inView ? H.seenT + dt : Math.max(0, H.seenT - dt * 0.5);
+    if (H.seenT > 0.35 && !H.spotted) { H.spotted = true; nightStinger(); }                                 // (you've seen it)
+    if ((H.spotted && H.seenT > 0.8) || Math.hypot(d.root.x - P.x, d.root.z - P.z) < 4 || H.t > 14) { H.phase = 'duck'; H.t = 0; if (!CH().silent) nightStep(d); }
   }
-  if (H.state !== 'search' && H.state !== 'investigate') H.arrived = false;
+  return inView ? clamp(1 - dist / 20, 0.25, 1) * (H.spotted ? 1 : 0.6) : 0;
 }
 // ---- sound: its footsteps from where it is, your heart, the scare, the bell, the sirens ----
 function nightTone(f, dur, vol, type = 'sine', pan = 0, f2) {
@@ -6373,29 +6372,18 @@ function nightAmbTick(dt) {
   }
 }
 function nightSirens() { for (let k = 0; k < 6; k++) setTimeout(() => { nightTone(620, 0.7, 0.05, 'sine', -0.4, 900); setTimeout(() => nightTone(900, 0.7, 0.05, 'sine', 0.4, 620), 700); }, k * 1400); }
-// ---- caught, the bell, again ----
-function nightCaught(d) {
-  if (NIGHT.grab) return;
-  NIGHT.grab = { d, t: 0 }; nightStinger(); nightEl('nFear').style.opacity = '1';
-}
-function nightDown(d) {
-  nightTone(120, 0.5, 0.6, 'square', 0, 40); nightBlack(1, 2.6);
-  NIGHT.mem.push({ x: player.pos.x, z: player.pos.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift();
-  const dir = v3().set(player.pos.x - d.root.x, 0, player.pos.z - d.root.z).normalize();
-  playerDown(d, 'chest', dir);
-  downEl.firstElementChild.textContent = 'Caught'; nightEl('downWho').textContent = 'It found you.';
-}
+// ---- the bell, again ----
 function nightLoop(why) {
-  // (from the respawn after being caught, or the bell): everything back as it was at 11:56, except what it learned
-  const C = CH(); NIGHT.loop++; NIGHT.t = 0; NIGHT.grab = null;
+  // (the bell): everything back as it was at 11:56
+  const C = CH(); NIGHT.loop++; NIGHT.t = 0;
   nightSteps(); NIGHT.wake = 2.4; nightBlack(1, 0); requestAnimationFrame(() => nightBlack(0, 2.8));
   ammo[2] = C.armed ? 6 : NIGHT.rounds || 0;
   const st = C.start ? nightAt(C.start) : START;
   player.pos.set(st.x, groundY(st.x, st.z), st.z); player.vel.set(0, 0, 0); player.yaw = C.start ? Math.PI : START.yaw; player.pitch = -0.12;
-  for (const d of dummies) d.dispose(); dummies.length = 0; NIGHT.hunter = null; flClear();   // (your body from last time, its blood: gone at 11:56)
-  nightHunter(C.hunterAt ? nightAt(C.hunterAt) : undefined);
+  nightHunterGone(); for (const d of dummies) d.dispose(); dummies.length = 0; flClear();   // (whatever fell last time, its blood: gone at 11:56)
+  NIGHT.peekT = 7 + Math.random() * 5;
   nightTorch(true);
-  if (why !== 'start') nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'You wake up on the floor. 11:56 again.', 4.5);
+  if (why !== 'start') nightSay('Twelve. It starts again.', 4.5);
 }
 function nightWin() {
   NIGHT.won = true; nightEl('nNote').hidden = true;
@@ -6452,7 +6440,7 @@ function startNight(ch = nightSaved()) {
   for (const o of NIGHT.objs) nightDrop(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   NIGHT.ch = clamp(ch | 0, 0, STORY.length - 1); NIGHT.reading = null; nightEl('nNote').hidden = true;
   GUARD.arm(); healthyAfter(150);
-  NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.owned = { 6: true }; NIGHT.items = []; NIGHT.shots = 0; NIGHT.textI = 0; NIGHT.voiceT = 14;
+  NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.won = false; NIGHT.owned = { 6: true }; NIGHT.items = []; NIGHT.shots = 0; NIGHT.textI = 0; NIGHT.voiceT = 14;
   document.body.classList.add('night');
   if (MAP.id !== 'street') buildMap('street');
   seedMap();
@@ -6482,21 +6470,13 @@ function nightEnd() {
   if (NIGHT.hunter) { NIGHT.hunter = null; }
   for (const d of dummies) d.dispose(); dummies.length = 0;
   NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
-  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nNote').hidden = true; nightEl('nFear').style.opacity = '0'; nightBlack(0, 0); NIGHT.grab = null; NIGHT.carry = null; NIGHT.tw.length = 0;
+  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nNote').hidden = true; nightEl('nFear').style.opacity = '0'; nightBlack(0, 0); NIGHT.carry = null; NIGHT.tw.length = 0;
   if (playing) openMenu();
 }
 function nightTick(dt) {
   if (!NIGHT.on) return;
   const P = player, d = NIGHT.hunter, C = CH();
   if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightHide('nEnd'); nightSay(C.goal, 6); }
-  // being caught: a quarter second face to face with it before you go down
-  if (NIGHT.grab && !P.dead) {
-    const G = NIGHT.grab, h = G.d.parts[J.head].body.position, eye = camera.getWorldPosition(v3());
-    const dx = h.x - eye.x, dz = h.z - eye.z, want = Math.atan2(-dx, -dz), pw = Math.atan2(h.y - eye.y, Math.hypot(dx, dz));
-    let dy = want - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    P.yaw += dy * Math.min(1, dt * 18); P.pitch += (pw - P.pitch) * Math.min(1, dt * 18); P.vel.set(0, P.vel.y, 0);
-    if ((G.t += dt) > 0.38 && !P.dead) nightDown(G.d);
-  }
   // waking: from the floor, looking up, to standing
   if (NIGHT.wake > 0 && !(NIGHT.cardT > 0) && !P.dead) { NIGHT.wake -= dt; const k = 1 - Math.max(0, NIGHT.wake) / 2.4, e = 1 - (1 - k) ** 3; P.pitch = 0.95 + (-0.1 - 0.95) * e; }
   // things in motion: picked up, set down, carried
@@ -6526,22 +6506,18 @@ function nightTick(dt) {
   const tx = C.texts[NIGHT.textI]; if (live && tx && NIGHT.t >= tx[0]) { NIGHT.textI++; nightText(tx[1]); }
   if (live && (NIGHT.voiceT -= dt) <= 0) {
     NIGHT.voiceT = 16 + Math.random() * 20;
-    const chase = d && d.alive && d.hunter && d.hunter.state === 'chase', pool = chase ? ['run', 'RUN', 'it\u2019s right there', 'faster'] : [...C.voices, ...NIGHT_VOICES];
+    const seen = d && d.alive && d.hunter.spotted, pool = seen ? ['don\u2019t look at it', 'it sees you', 'it\u2019s still there', 'it was always there'] : [...C.voices, ...NIGHT_VOICES];
     nightVoice(pool[Math.random() * pool.length | 0]);
   }
   // your noise: footsteps carry further the faster you go
   const sp = Math.hypot(P.vel.x, P.vel.z);
   NIGHT.noiseT -= dt;
   if (NIGHT.noiseT <= 0 && P.onGround && sp > 0.5) { NIGHT.noiseT = 0.4; nightNoise(P.pos.x, P.pos.z, P.crouch > 0.5 ? 1.2 : sp > 4.5 ? 13 : 5.5); }
-  // it: footsteps; on the last night, down is the end; any other night it's back a while later
-  if (d) {
-    if (C.finale && !d.alive && !NIGHT.won) nightFinale();
-    if (!C.silent && d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
-    if (!d.alive || d.state !== 'stand') { d.hunter.downT += dt; if (d.hunter.downT > 25 && !d.alive && !NIGHT.won) { nightSay('It\u2019s back.', 3); nightHunter(); } } else d.hunter.downT = 0;
-  }
-  // fear: how near it is (and whether it has you), as a heartbeat and the edges of the picture closing in
-  const dist = d && d.alive ? Math.hypot(d.root.x - P.pos.x, d.root.z - P.pos.z) : 99;
-  const want = clamp(1 - dist / 14, 0, 1) * 0.8 + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
+  // it: watching from somewhere; on the last night, down is the end
+  if (d && C.finale && !d.alive && !NIGHT.won) nightFinale();
+  const watched = peekTick(dt, live);
+  // fear: it in sight, as a heartbeat and the edges of the picture closing in
+  const want = watched;
   NIGHT.fear += (clamp(want, 0, 1) - NIGHT.fear) * Math.min(1, dt * 1.5);
   nightEl('nFear').style.opacity = (NIGHT.fear * 0.85).toFixed(3);
   NIGHT.heartT -= dt;
