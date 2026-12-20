@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <meta charset="utf-8">
 <title>Ragdoll City</title>
-<meta name="claude:search" content="A first-person browser physics shooter in a walled sandbox yard. Every person is an active ragdoll that staggers, catches its fall, tumbles and fights on the ground when shot. Characters made in the companion model maker can be brought into the crowd.">
+<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@700;900&family=Noto+Serif+JP:wght@700;900&display=swap">
@@ -369,12 +369,161 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
   </div>
   <div class="rotate" id="rotate">Turn your phone sideways for a wider view</div>
 
+<!-- ================= in/twelve: the title screen you open on ================= -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,500;1,300&family=Special+Elite&display=swap" rel="stylesheet">
+<style>
+#in12{position:fixed;inset:0;z-index:9000;background:#050404;color:#e8e1d6;overflow:hidden;font:16px/1.5 'Cormorant Garamond',Georgia,serif;transition:opacity .8s;-webkit-tap-highlight-color:transparent}
+#in12.gone{opacity:0;pointer-events:none}
+#in12 *{box-sizing:border-box;min-width:0}
+#in12 .scene{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 2.6s ease-out}
+#in12.lit .scene{opacity:1}
+#in12 .dim{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+#in12 .vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 46%,transparent 30%,rgba(0,0,0,.55) 68%,rgba(0,0,0,.92) 100%)}
+#in12 .grain{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.12}
+#in12 .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+/* the opening: black, a prompt, the clock */
+#in12 .gate{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;cursor:pointer;transition:opacity .6s}
+#in12 .gate p{margin:0;font:18px/1.6 'Special Elite','Courier New',monospace;color:#b8afa3}
+#in12 .gate .hint{font-size:14px;color:#6f675e;margin-top:10px}
+#in12 .gate .press{animation:in12breathe 2.8s ease-in-out infinite}
+#in12 .clock{position:absolute;inset:0;display:grid;place-items:center;font:clamp(28px,6vw,56px)/1 'Special Elite','Courier New',monospace;color:#d9d0c3;letter-spacing:.06em;pointer-events:none;opacity:0;transition:opacity .4s}
+#in12 .clock.on{opacity:1}
+#in12 .clock.red{color:#b3121a}
+/* the title and the menu */
+#in12 .front{position:absolute;inset:0;display:grid;grid-template-rows:1fr auto;padding:max(28px,env(safe-area-inset-top)) max(6vw,20px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(6vw,20px,env(safe-area-inset-left));pointer-events:none}
+#in12 h1{margin:0;align-self:center;justify-self:center;font:300 clamp(64px,13vw,168px)/1 'Cormorant Garamond',Georgia,serif;letter-spacing:.02em;color:#ece4d8;text-shadow:0 0 28px rgba(0,0,0,.9);opacity:0;transform:translateY(-6vh);transition:opacity 2.2s}
+#in12.titled h1{opacity:1}
+#in12 h1 i{font-style:normal;color:#b3121a;margin:0 .04em}
+#in12 h1 span{display:inline-block}
+#in12 nav{display:flex;flex-direction:column;align-items:flex-start;gap:2px;opacity:0;transition:opacity 1.4s;pointer-events:none}
+#in12.menu nav{opacity:1;pointer-events:auto}
+#in12 nav button{appearance:none;background:none;border:0;color:#cfc6b9;font:500 clamp(20px,2.6vw,28px)/1.2 'Cormorant Garamond',Georgia,serif;padding:8px 4px;min-height:44px;cursor:pointer;position:relative;text-align:left;transition:color .25s,transform .25s}
+#in12 nav button::before{content:'';position:absolute;left:-18px;top:50%;width:8px;height:1px;background:#b3121a;opacity:0;transition:opacity .25s,left .25s}
+#in12 nav button:hover,#in12 nav button:focus-visible{color:#fff;transform:translateX(6px);outline:none}
+#in12 nav button:hover::before,#in12 nav button:focus-visible::before{opacity:1;left:-14px}
+#in12 nav .back{margin-top:14px;font:15px/1.3 'Special Elite','Courier New',monospace;color:#8b8277}
+#in12 nav .back:hover,#in12 nav .back:focus-visible{color:#d9d0c3}
+#in12 .note{position:absolute;left:50%;bottom:22%;transform:translateX(-50%);width:min(520px,calc(100% - 40px));text-align:center;font:17px/1.5 'Special Elite','Courier New',monospace;color:#d9d0c3;opacity:0;transition:opacity .6s;pointer-events:none}
+#in12 .note.on{opacity:1}
+#in12 .note small{display:block;margin-top:8px;font-size:14px;color:#7d756b}
+/* options / settings */
+#in12 .sheet{position:absolute;top:0;right:0;bottom:0;width:min(420px,100%);background:rgba(8,6,6,.94);border-left:1px solid #2a2220;padding:max(28px,env(safe-area-inset-top)) 28px 28px;transform:translateX(100%);transition:transform .45s ease;overflow-y:auto}
+#in12 .sheet.open{transform:none}
+#in12 .sheet h2{margin:0 0 18px;font:300 38px/1.05 'Cormorant Garamond',Georgia,serif;color:#ece4d8;text-transform:none;letter-spacing:0}
+#in12 .row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid #1e1817;font:17px/1.3 'Cormorant Garamond',Georgia,serif}
+#in12 .row small{display:block;font-size:14px;color:#857c71}
+#in12 .seg{display:flex;gap:4px;flex-wrap:wrap}
+#in12 .seg button,#in12 .tog,#in12 .close{appearance:none;background:#141010;border:1px solid #3a2e2b;color:#cfc6b9;font:14px/1 'Special Elite','Courier New',monospace;padding:0 12px;min-height:44px;cursor:pointer}
+#in12 .seg button[aria-pressed=true],#in12 .tog[aria-pressed=true]{background:#3b0a0d;border-color:#b3121a;color:#fff}
+#in12 .tog{min-width:64px}
+#in12 input[type=range]{width:150px;accent-color:#b3121a}
+#in12 .close{margin-top:22px}
+#in12 button:focus-visible{outline:2px solid #b3121a;outline-offset:2px}
+#in12 .bulb{transition:opacity .05s}
+@keyframes in12breathe{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes in12seep{0%,100%{opacity:.55}50%{opacity:.9}}
+#in12 .seep{animation:in12seep 5s ease-in-out infinite}
+@media (max-width:600px){#in12 h1{transform:translateY(-10vh)}#in12 .note{bottom:40%}}
+@media (prefers-reduced-motion:reduce){#in12 .gate .press,#in12 .seep{animation:none}#in12 .scene,#in12 h1,#in12 nav{transition:none}}
+.in12back{font-size:13px!important}
+</style>
+<div id="in12" role="dialog" aria-label="in/twelve">
+  <!-- room twelve, at the end of the hall -->
+  <svg class="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="i12wallL" x1="0" x2="1"><stop offset="0" stop-color="#0b0807"/><stop offset="1" stop-color="#2b211c"/></linearGradient>
+      <linearGradient id="i12wallR" x1="1" x2="0"><stop offset="0" stop-color="#070505"/><stop offset="1" stop-color="#2b211c"/></linearGradient>
+      <linearGradient id="i12floor" y1="1" y2="0"><stop offset="0" stop-color="#060404"/><stop offset="1" stop-color="#241a16"/></linearGradient>
+      <linearGradient id="i12ceil" y1="0" y2="1"><stop offset="0" stop-color="#030202"/><stop offset="1" stop-color="#1a1310"/></linearGradient>
+      <linearGradient id="i12runner" y1="1" y2="0"><stop offset="0" stop-color="#1c0506"/><stop offset="1" stop-color="#4a0f10"/></linearGradient>
+      <linearGradient id="i12door" x1="0" x2="1"><stop offset="0" stop-color="#2a1c15"/><stop offset="1" stop-color="#3d2a1f"/></linearGradient>
+      <radialGradient id="i12glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".55"/><stop offset=".35" stop-color="#c98a4a" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <radialGradient id="i12pool" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#c9925a" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <radialGradient id="i12red" cx=".5" cy="1" r=".9"><stop offset="0" stop-color="#d1141c" stop-opacity=".75"/><stop offset="1" stop-color="#d1141c" stop-opacity="0"/></radialGradient>
+      <radialGradient id="i12fog" cx=".5" cy=".55" r=".5"><stop offset="0" stop-color="#3a2c26" stop-opacity=".55"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect width="1600" height="900" fill="#040303"/>
+    <!-- ceiling, walls, floor in one-point perspective to the end wall -->
+    <polygon points="0,0 1600,0 950,330 650,330" fill="url(#i12ceil)"/>
+    <polygon points="0,0 650,330 650,600 0,900" fill="url(#i12wallL)"/>
+    <polygon points="1600,0 950,330 950,600 1600,900" fill="url(#i12wallR)"/>
+    <polygon points="0,900 650,600 950,600 1600,900" fill="url(#i12floor)"/>
+    <polygon points="520,900 760,600 840,600 1080,900" fill="url(#i12runner)" opacity=".85"/>
+    <!-- wainscot and skirting running to the end -->
+    <g stroke="#3a2b22" stroke-width="2" fill="none" opacity=".7">
+      <line x1="0" y1="560" x2="650" y2="497"/><line x1="1600" y1="560" x2="950" y2="497"/>
+      <line x1="0" y1="860" x2="650" y2="590"/><line x1="1600" y1="860" x2="950" y2="590"/>
+    </g>
+    <!-- side doors, nearer ones bigger -->
+    <g fill="#1a120e" stroke="#33251c" stroke-width="2">
+      <polygon points="90,220 230,268 230,830 90,880"/><polygon points="420,384 498,404 498,664 420,688"/><polygon points="582,436 616,444 616,620 582,630"/>
+      <polygon points="1510,220 1370,268 1370,830 1510,880"/><polygon points="1180,384 1102,404 1102,664 1180,688"/><polygon points="1018,436 984,444 984,620 1018,630"/>
+    </g>
+    <g fill="#8a6a3c" opacity=".7"><circle cx="210" cy="560" r="5"/><circle cx="1390" cy="560" r="5"/><circle cx="488" cy="540" r="3"/><circle cx="1112" cy="540" r="3"/></g>
+    <!-- the end wall and room twelve -->
+    <rect x="650" y="330" width="300" height="270" fill="#1d1511"/>
+    <rect x="650" y="330" width="300" height="270" fill="url(#i12fog)"/>
+    <rect x="742" y="392" width="116" height="208" fill="#0a0606"/>
+    <polygon points="742,392 846,398 846,596 742,600" fill="url(#i12door)"/>
+    <polygon class="seep" points="846,398 858,392 858,600 846,596" fill="#9e1016"/>
+    <rect class="seep" x="742" y="598" width="116" height="4" fill="#c4161e"/>
+    <ellipse class="seep" cx="800" cy="604" rx="120" ry="16" fill="url(#i12red)"/>
+    <g fill="#b08a4c"><rect x="782" y="430" width="30" height="20" rx="2" opacity=".85"/></g>
+    <text x="797" y="446" text-anchor="middle" font-family="Cormorant Garamond,Georgia,serif" font-size="16" fill="#1a120e">12</text>
+    <circle cx="836" cy="500" r="3.5" fill="#b08a4c"/>
+    <!-- a bulb on a cord halfway down the hall -->
+    <g class="bulb">
+      <line x1="800" y1="0" x2="800" y2="196" stroke="#0f0b09" stroke-width="2"/>
+      <ellipse cx="800" cy="640" rx="330" ry="70" fill="url(#i12pool)"/>
+      <circle cx="800" cy="210" r="230" fill="url(#i12glow)"/>
+      <rect x="793" y="192" width="14" height="10" fill="#2a2520"/>
+      <ellipse cx="800" cy="212" rx="10" ry="13" fill="#ffe2b0"/>
+    </g>
+  </svg>
+  <div class="dim" aria-hidden="true"></div>
+  <canvas class="grain" width="480" height="270" aria-hidden="true"></canvas>
+  <div class="vig" aria-hidden="true"></div>
+  <div class="flash" aria-hidden="true"></div>
+
+  <div class="clock" aria-hidden="true"></div>
+  <div class="front">
+    <h1 aria-label="in/twelve"><span>i</span><span>n</span><i>/</i><span>t</span><span>w</span><span>e</span><span>l</span><span>v</span><span>e</span></h1>
+    <nav aria-label="Main menu">
+      <button type="button" id="i12Play">Play</button>
+      <button type="button" id="i12Options">Options</button>
+      <button type="button" id="i12Settings">Settings</button>
+      <button type="button" id="i12Back" class="back">Go back to Ragdoll City</button>
+    </nav>
+  </div>
+  <p class="note" id="i12Note" role="status"></p>
+
+  <section class="sheet" id="i12OptSheet" aria-label="Options" hidden>
+    <h2>Options</h2>
+    <div class="row"><span>Reduce flashing<small>Gentler light flicker, no white flash</small></span><button type="button" class="tog" id="i12Flash" aria-pressed="false">Off</button></div>
+    <div class="row"><span>Film grain</span><input type="range" id="i12Grain" min="0" max="100" value="45" aria-label="Film grain"></div>
+    <div class="row"><span>Skip the intro<small>Open straight on the menu</small></span><button type="button" class="tog" id="i12Skip" aria-pressed="false">Off</button></div>
+    <button type="button" class="close" data-close>Close</button>
+  </section>
+  <section class="sheet" id="i12SetSheet" aria-label="Settings" hidden>
+    <h2>Settings</h2>
+    <div class="row"><span>Graphics</span><div class="seg" id="i12Gfx"></div></div>
+    <div class="row"><span>Menu sound</span><input type="range" id="i12Vol" min="0" max="100" value="70" aria-label="Menu sound volume"></div>
+    <div class="row"><span>Game sound</span><button type="button" class="tog" id="i12GameSound" aria-pressed="true">On</button></div>
+    <div class="row"><span>Full screen</span><button type="button" class="tog" id="i12Full" aria-pressed="false">Off</button></div>
+    <button type="button" class="close" data-close>Close</button>
+  </section>
+
+  <div class="gate" id="i12Gate"><div><p class="press">press anywhere</p><p class="hint">headphones recommended</p></div></div>
+</div>
+
   <div class="menu" id="overlay">
     <div class="menu-panel" role="dialog" aria-labelledby="gameTitle">
       <div class="brand">
         <span class="eyebrow">Active-ragdoll sandbox</span>
         <h1 id="gameTitle">Ragdoll City</h1>
         <span class="build"><span class="alpha">Alpha</span>Version 0.35 · still in development</span>
+        <button class="opt in12back" type="button" id="in12Back">Back to in/twelve</button>
       </div>
       <div class="play">
         <button class="go" id="go" type="button" disabled>Loading the world…</button>
@@ -463,6 +612,208 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     </div>
   </div>
 </div>
+
+<script>
+// ================= in/twelve: the title screen =================
+// Black, "press anywhere" (sound needs a tap to start), a clock ticking at 11:59, one toll at twelve, the hall lights up
+// and the title comes in. Any key or tap during it skips to the menu. "Go back to Ragdoll City" hands over to the
+// sandbox's own menu underneath; its "in/twelve" button brings this back.
+{
+  const $ = s => document.querySelector(s), root = $('#in12');
+  const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('in12-' + k)); localStorage.setItem('in12-' + k, JSON.stringify(v)); } catch (e) { return null; } };
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const opt = { flash: store('flash') ?? reducedMotion, grain: store('grain') ?? 45, skip: !!store('skip'), vol: store('vol') ?? 70 };
+  let stage = 'gate', timers = [];
+  const later = (ms, f) => timers.push(setTimeout(f, ms));
+
+  // ---- sound, all made here: a low drone and wind, a clock, a bell, small knocks for the buttons ----
+  let ac = null, out = null, droneG = null, ticking = null;
+  function audio() {
+    if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    out = ac.createGain(); out.gain.value = opt.vol / 100; out.connect(ac.destination);
+    droneG = ac.createGain(); droneG.gain.value = 0; droneG.connect(out);
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160; lp.Q.value = 3; lp.connect(droneG);
+    for (const f of [43.65, 44.1, 65.4]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ac.createGain(); g.gain.value = f > 60 ? 0.25 : 0.5; o.connect(g).connect(lp); o.start(); }
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 0.06; lg.gain.value = 70; lfo.connect(lg).connect(lp.frequency); lfo.start();
+    // wind through the building
+    const n = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate), d = n.getChannelData(0); let b = 0;
+    for (let i = 0; i < d.length; i++) { b = 0.985 * b + 0.015 * (Math.random() * 2 - 1); d[i] = b * 6; }
+    const ns = ac.createBufferSource(); ns.buffer = n; ns.loop = true; const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380; bp.Q.value = 0.7;
+    const wg = ac.createGain(); wg.gain.value = 0.18; ns.connect(bp).connect(wg).connect(droneG); ns.start();
+    const wl = ac.createOscillator(), wlg = ac.createGain(); wl.frequency.value = 0.11; wlg.gain.value = 160; wl.connect(wlg).connect(bp.frequency); wl.start();
+  }
+  function noiseHit(t, dur, freq, type, vol) {
+    const n = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate), d = n.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    const s = ac.createBufferSource(); s.buffer = n; const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = 4;
+    const g = ac.createGain(); g.gain.value = vol; s.connect(f).connect(g).connect(out); s.start(t);
+  }
+  function tick(tock) { if (ac) noiseHit(ac.currentTime, 0.03, tock ? 1900 : 2600, 'bandpass', 0.9); }
+  function thump(f = 62, vol = 0.5, dur = 0.35) {
+    if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.setValueAtTime(f * 1.8, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.08);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function bell() {
+    if (!ac) return; const t = ac.currentTime;
+    // a church bell's partials: hum, prime, minor third, fifth, nominal (each dies away at its own rate)
+    [[98, 7, 0.35], [196, 5, 0.3], [233, 4, 0.18], [294, 3.2, 0.14], [392, 2.6, 0.12], [523, 1.8, 0.07], [662, 1.2, 0.05]].forEach(([f, dec, v]) => {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f * (1 + (Math.random() - 0.5) * 0.004);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + dec);
+      o.connect(g).connect(out); o.start(t); o.stop(t + dec + 0.1);
+    });
+    noiseHit(t, 0.12, 900, 'lowpass', 0.6);
+  }
+  function rattle() { if (!ac) return; const t = ac.currentTime; [0, 0.11, 0.19, 0.34, 0.41, 0.58].forEach((dt, i) => noiseHit(t + dt, 0.07, 420 + i * 30, 'lowpass', 0.9)); thump(48, 0.35, 0.5); }
+  function buzz(dur) {
+    if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'square'; o.frequency.value = 120;
+    g.gain.setValueAtTime(0.02, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); o.connect(g).connect(out); o.start(t); o.stop(t + dur);
+  }
+  const droneTo = (v, s) => { if (droneG) { droneG.gain.cancelScheduledValues(ac.currentTime); droneG.gain.setTargetAtTime(v, ac.currentTime, s); } };
+
+  // ---- film grain, a small canvas redrawn a dozen times a second ----
+  const gc = $('#in12 .grain'), gx = gc.getContext('2d'), gimg = gx.createImageData(gc.width, gc.height);
+  let gLast = 0;
+  function grain(now) {
+    if (root.hidden) return;
+    requestAnimationFrame(grain);
+    if (now - gLast < 80) return; gLast = now;
+    const p = gimg.data; for (let i = 0; i < p.length; i += 4) { const v = Math.random() * 255 | 0; p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; }
+    gx.putImageData(gimg, 0, 0);
+  }
+  const setGrain = () => { gc.style.opacity = String(opt.grain / 100 * 0.18); };
+
+  // ---- the bulb: steady, then every so often it stutters ----
+  const bulb = $('#in12 .bulb'), dim = $('#in12 .dim');
+  function flicker() {
+    if (root.hidden) return;
+    later(4000 + Math.random() * 9000, () => {
+      if (stage === 'menu' || stage === 'note') {
+        const n = 2 + (Math.random() * 4 | 0); let t = 0;
+        for (let i = 0; i < n; i++) {
+          const off = 40 + Math.random() * 110;
+          later(t, () => { bulb.style.opacity = opt.flash ? '0.6' : String(0.05 + Math.random() * 0.25); dim.style.opacity = opt.flash ? '0.12' : '0.45'; buzz(off / 1000); });
+          later(t + off, () => { bulb.style.opacity = '1'; dim.style.opacity = '0'; });
+          t += off + 30 + Math.random() * 160;
+        }
+      }
+      flicker();
+    });
+  }
+  // a letter of the title now and then goes out for a moment
+  function letters() {
+    if (root.hidden) return;
+    later(1500 + Math.random() * 3500, () => {
+      const ls = root.querySelectorAll('h1 span'), l = ls[Math.random() * ls.length | 0];
+      if (stage === 'menu' && l) { l.style.opacity = opt.flash ? '0.6' : '0.08'; later(70 + Math.random() * 140, () => { l.style.opacity = ''; }); }
+      letters();
+    });
+  }
+
+  // ---- the opening ----
+  const gate = $('#i12Gate'), clock = $('#in12 .clock'), flash = $('#in12 .flash');
+  function showMenu(instant) {
+    timers.forEach(clearTimeout); timers = []; clearInterval(ticking);
+    gate.style.opacity = '0'; gate.style.pointerEvents = 'none'; clock.classList.remove('on');
+    root.classList.add('lit', 'titled', 'menu'); stage = 'menu';
+    if (instant) for (const el of root.querySelectorAll('.scene, h1, nav')) { el.style.transition = 'none'; requestAnimationFrame(() => { el.style.transition = ''; }); }
+    droneTo(0.55, 1.5); flicker(); letters();
+    later(50, () => $('#i12Play').focus({ preventScroll: true }));
+  }
+  function intro() {
+    audio(); stage = 'intro';
+    gate.style.opacity = '0'; gate.style.pointerEvents = 'none';
+    droneTo(0.35, 2);
+    let tk = 0; ticking = setInterval(() => tick(tk++ % 2), 1000); tick(0);
+    const text = '11:59 pm';
+    later(500, () => { clock.classList.add('on'); [...text].forEach((ch, i) => later(i * 90, () => { clock.textContent = text.slice(0, i + 1); })); });
+    later(3300, () => { clock.textContent = '12:00 am'; clock.classList.add('red'); clearInterval(ticking); });
+    later(3700, () => {
+      bell(); clock.classList.remove('on');
+      if (!opt.flash) { flash.style.transition = 'none'; flash.style.opacity = '0.85'; requestAnimationFrame(() => { flash.style.transition = 'opacity .9s'; flash.style.opacity = '0'; }); }
+      root.classList.add('lit'); droneTo(0.55, 3);
+    });
+    later(5200, () => root.classList.add('titled'));
+    later(6900, () => showMenu(false));
+  }
+  gate.addEventListener('click', () => { if (stage === 'gate') intro(); });
+  root.addEventListener('pointerdown', e => { if (stage === 'intro' && !e.target.closest('#i12Gate')) showMenu(true); });
+
+  // ---- the menu ----
+  const note = $('#i12Note');
+  function say(html, ms) { note.innerHTML = html; note.classList.add('on'); stage = 'note'; later(ms, () => { note.classList.remove('on'); if (stage === 'note') stage = 'menu'; }); }
+  $('#i12Play').addEventListener('click', () => {
+    rattle();
+    say('The door to room twelve won’t open.<small>in/twelve is still being built. This is its title screen for now.</small>', 4200);
+  });
+  const sheets = { opt: $('#i12OptSheet'), set: $('#i12SetSheet') };
+  let openSheet = null;
+  function sheet(k) {
+    for (const [n, s] of Object.entries(sheets)) { if (n === k) { s.hidden = false; requestAnimationFrame(() => s.classList.add('open')); } else { s.classList.remove('open'); later(450, () => { if (openSheet !== n) s.hidden = true; }); } }
+    openSheet = k; thump(70, 0.25, 0.25);
+    if (k) later(60, () => sheets[k].querySelector('button, input').focus({ preventScroll: true }));
+    else $('#i12Play').focus({ preventScroll: true });
+  }
+  $('#i12Options').addEventListener('click', () => sheet('opt'));
+  $('#i12Settings').addEventListener('click', () => { syncSettings(); sheet('set'); });
+  root.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => sheet(null)));
+  root.querySelectorAll('nav button').forEach(b => { b.addEventListener('pointerenter', () => thump(58, 0.18, 0.22)); b.addEventListener('focus', () => { if (stage === 'menu') thump(58, 0.12, 0.2); }); });
+
+  // options (this screen's own) and settings (shared with the game underneath: its own buttons do the work)
+  const tog = (b, on) => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'On' : 'Off'; };
+  const flashB = $('#i12Flash'), skipB = $('#i12Skip'), grainR = $('#i12Grain'), volR = $('#i12Vol');
+  tog(flashB, opt.flash); tog(skipB, opt.skip); grainR.value = opt.grain; volR.value = opt.vol; setGrain();
+  flashB.addEventListener('click', () => { opt.flash = !opt.flash; store('flash', opt.flash); tog(flashB, opt.flash); });
+  skipB.addEventListener('click', () => { opt.skip = !opt.skip; store('skip', opt.skip); tog(skipB, opt.skip); });
+  grainR.addEventListener('input', () => { opt.grain = +grainR.value; store('grain', opt.grain); setGrain(); });
+  volR.addEventListener('input', () => { opt.vol = +volR.value; store('vol', opt.vol); if (out) out.gain.value = opt.vol / 100; });
+  const gfx = $('#i12Gfx'), gameGfx = [...document.querySelectorAll('#overlay [data-gfx]')];
+  gfx.innerHTML = gameGfx.map(b => `<button type="button" data-g="${b.dataset.gfx}" aria-pressed="false">${b.textContent}</button>`).join('');
+  gfx.addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (!b) return; const src = gameGfx.find(x => x.dataset.gfx === b.dataset.g); if (src) src.click(); syncSettings(); });
+  const gameSound = document.getElementById('optSound'), gameFull = document.getElementById('optFull');
+  $('#i12GameSound').addEventListener('click', () => { if (gameSound) gameSound.click(); syncSettings(); });
+  $('#i12Full').addEventListener('click', () => { if (gameFull) gameFull.click(); else if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); setTimeout(syncSettings, 300); });
+  function syncSettings() {
+    for (const b of gfx.children) { const src = gameGfx.find(x => x.dataset.gfx === b.dataset.g); b.setAttribute('aria-pressed', src ? src.getAttribute('aria-pressed') : 'false'); }
+    tog($('#i12GameSound'), !gameSound || gameSound.getAttribute('aria-pressed') !== 'false');
+    tog($('#i12Full'), !!document.fullscreenElement || (gameFull && gameFull.getAttribute('aria-pressed') === 'true'));
+  }
+
+  // ---- over to Ragdoll City, and back ----
+  function leave() {
+    thump(52, 0.4, 0.6); droneTo(0, 0.4); sheet(null); stage = 'gone';
+    root.classList.add('gone');
+    setTimeout(() => { root.hidden = true; timers.forEach(clearTimeout); timers = []; if (ac) ac.suspend(); }, 850);
+  }
+  function come() {
+    root.hidden = false; requestAnimationFrame(() => root.classList.remove('gone'));
+    if (document.pointerLockElement) document.exitPointerLock();
+    audio(); requestAnimationFrame(grain); showMenu(true);
+  }
+  $('#i12Back').addEventListener('click', leave);
+  const rcBack = document.getElementById('in12Back');
+  if (rcBack) rcBack.addEventListener('click', come);
+
+  // keys: while this screen is up, the game underneath hears nothing
+  window.addEventListener('keydown', e => {
+    if (root.hidden) return;
+    e.stopImmediatePropagation();
+    if (stage === 'gate' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); intro(); }
+    else if (stage === 'intro') showMenu(true);
+    else if (e.key === 'Escape' && openSheet) sheet(null);
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !openSheet) {
+      const bs = [...root.querySelectorAll('nav button')], i = bs.indexOf(document.activeElement);
+      bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1) + (i < 0 ? 1 : 0)) % bs.length].focus(); e.preventDefault();
+    }
+  }, true);
+  window.addEventListener('keyup', e => { if (!root.hidden) e.stopImmediatePropagation(); }, true);
+
+  requestAnimationFrame(grain);
+  // skipping the intro still needs one tap first, for the sound
+  if (opt.skip) gate.addEventListener('click', () => { audio(); showMenu(true); }, { capture: true, once: true });
+}
+</script>
 
 <script type="importmap">
 { "imports": {
