@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <meta charset="utf-8">
 <title>Ragdoll City</title>
-<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. Play starts the first night: a dark office floor with a torch, where something hunts you by sound and sight while you look for a keycard to the lift. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
+<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. Play starts a five-night story on a dark office floor: something hunts you by sound and sight while you look for a keycard to the lift, and the pages you find reveal what happened in room 12, ending in a choice. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@700;900&family=Noto+Serif+JP:wght@700;900&display=swap">
@@ -133,7 +133,10 @@ body.night .nfear { display: block; position: absolute; inset: 0; pointer-events
 body.night .nend:not([hidden]) { display: grid; position: absolute; inset: 0; place-content: center; text-align: center; gap: 12px; background: rgba(0, 0, 0, 0.92); color: #e8e1d6; animation: nendIn 2.5s ease both; }
 .nend b { font: 300 clamp(56px, 10vw, 120px)/1 'Cormorant Garamond', Georgia, serif; }
 .nend i { font-style: normal; color: #b3121a; }
-.nend span { font: 16px/1.5 'Special Elite', 'Courier New', monospace; color: #a39a8e; }
+.nend span { font: 16px/1.6 'Special Elite', 'Courier New', monospace; color: #a39a8e; max-width: min(34em, calc(100vw - 48px)); margin: 0 auto; white-space: pre-line; }
+.nend small { font: 13px/1 'Special Elite', 'Courier New', monospace; letter-spacing: 0.3em; text-transform: uppercase; color: #b3121a; }
+.nnote { display: none; }
+body.night .nnote:not([hidden]) { display: block; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%) rotate(-1.2deg); width: min(400px, calc(100% - 48px)); padding: 24px 26px; background: #cfc7b6; color: #29241e; font: 15px/1.6 'Special Elite', 'Courier New', monospace; white-space: pre-line; box-shadow: 0 12px 40px #000; pointer-events: none; }
 @keyframes nendIn { from { opacity: 0; } to { opacity: 1; } }
 .tb.jump { width: 50px; height: 50px; font-size: 10.5px; right: calc(46px + var(--sr)); bottom: 137px; }
 .tb.reload { width: 50px; height: 50px; font-size: 10px; right: calc(207px + var(--sr)); bottom: 37px; }
@@ -348,7 +351,7 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
     <div class="speedo hudtext" id="speedo" hidden><b id="speedNum">0</b>km/h</div>
     <div class="prompt" id="prompt" hidden></div>
     <div class="nfear" id="nFear"></div><div class="nclock" id="nClock"></div><p class="nmsg" id="nMsg" role="status"></p>
-    <div class="nend" id="nEnd" hidden><b>in<i>/</i>twelve</b><span>The first night is over. More of the building is coming.</span></div>
+    <div class="nend" id="nEnd" hidden></div><div class="nnote" id="nNote" role="status" hidden></div>
     <div class="money hudtext" id="money" hidden><b>$300</b></div>
     <canvas class="minimap" id="minimap" hidden aria-label="Map: konbini (green bag) and gun shops (red pistol)"></canvas>
     <div class="robbar" id="robBar" hidden><i></i></div>
@@ -5634,6 +5637,43 @@ const ECON = { money: 300, owned: { 6: true }, rob: null, flashT: 0 };
 const NIGHT = { on: false, loop: 1, t: 0, owned: { 6: true }, mem: [], hunter: null, objs: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false };
 const NIGHT_LEN = 240;                                                     // a loop: 11:56 to 12:00, a real minute a minute
 const NIGHT_MAT = new THREE.MeshStandardMaterial({ color: '#0b0a0a', roughness: 0.95, metalness: 0 });
+// ---- the story: five nights on floor 31, each its own chapter; the lift ends one and starts the next ----
+const STORY = [
+  { title: 'Overtime', in: 'Northline Logistics, floor 31.\nYou fell asleep at your desk again. The lights are off, the lifts are locked, and the clock says 11:56.\nYou are not the only one still here.',
+    goal: 'Find a keycard. Get to the lift. Don\u2019t let it hear you.',
+    notes: ['FACILITIES\nWhoever keeps booking meeting room 12: stop.\nIt has been locked since Friday the 19th of December.\nThe key is with security. Nobody goes in.',
+      'From: HR\nTo: everyone on floor 31\n\nDana Ilse hasn\u2019t been in touch since Friday the 19th. If you were on the floor after hours that night, please speak to building security.'],
+    out: 'The doors close. The numbers count down.\n30. 20. 12.\nThe doors open on floor 31.' },
+  { title: 'Floor 31, again', in: 'The lift brought you back. Or it never moved.\nYour chair is still warm. The clock says 11:56.',
+    goal: 'Another keycard. Another lift. It\u2019s quicker tonight.',
+    notes: ['SECURITY LOG, FRI 19 DEC\n11:52 pm  Two badges on 31: ILSE, D. and one too smudged to read.\n11:56 pm  Floor 31 cameras offline.\n12:00 am  Cameras back. One badge leaves the building.',
+      'If you\u2019re reading this, you\u2019ve done this before.\nDon\u2019t run. It hears running.\nDon\u2019t go near room 12.\n\n\u2014 you'],
+    out: 'Down.\nThe doors open on floor 31.\nYour desk lamp is on. You never turned it on.' },
+  { title: 'Dead battery', in: 'Your torch is dying.\nYou don\u2019t remember buying it. You don\u2019t remember the last time you went home.', flicker: true,
+    goal: 'The torch keeps cutting out. Keycard. Lift. Stay out of its sight.',
+    notes: ['A sticky note, folded in half:\n\nI know what you did with the shipment numbers.\nTell Hale tonight or I will.\nRoom 12, before midnight.\n\u2014 D.',
+      'Your desk calendar.\nFriday 19 December is circled three times:\n\u201cstay late. talk to Dana. fix it.\u201d\nEvery day after it is blank.'],
+    out: 'This time the lift goes down.\nIt stops between floors for a long time.\nThen it goes back up.' },
+  { title: 'Quiet', in: 'You can\u2019t hear its footsteps anymore.\nThat doesn\u2019t mean it has stopped walking.', silent: true,
+    goal: 'You can\u2019t hear it now. Watch the dark. Keycard. Lift.',
+    notes: ['MISSING\nDana Ilse, 27.\nLast seen at Northline Logistics, floor 31, on the night of 19 December.\nShe was wearing a grey coat.',
+      'A statement in your handwriting, never handed in:\n\nI left at 11:50. I didn\u2019t see her.\nI left at 11:50. I didn\u2019t see her.\nI left at 11:50. I didn\u2019t see her.\nI didn\u2019t leave.'],
+    out: 'In the lift\u2019s mirror someone is standing right behind you, close enough to touch.\nWhen you turn round there\u2019s no one.\nIt was wearing your coat.' },
+  { title: 'Twelve', in: 'Meeting room 12 is open.\nIt has stopped chasing you. Now it only follows, and watches, the way you watched her.', passive: true, gunNear: true,
+    goal: 'It won\u2019t chase you now. Find the keycard. Decide what to do about it.',
+    notes: ['Your handwriting, pressed hard enough to tear the paper:\n\nIt has my coat. My badge. My walk.\nIt isn\u2019t hunting me.\nIt\u2019s me, at 11:56, on my way to room 12.',
+      'Room 12.\nA chair on its side. A grey coat on the carpet.\nThe blinds are still drawn.\nYou already know what\u2019s behind the table.'],
+    out: 'You don\u2019t run, and you don\u2019t shoot.\nFor the first time the lift goes all the way down.\nThere are blue lights outside. You tell them everything.\n\nIt\u2019s 12:01.',
+    bad: 'It falls without a sound, and its face is your face.\nSomewhere a bell rings twelve times.\n\nYou fell asleep at your desk again.' }
+];
+const STORY_NUM = ['Night one', 'Night two', 'Night three', 'Night four', 'The last night'];
+const CH = () => STORY[NIGHT.ch || 0];
+const nightSaved = v => { try { if (v === undefined) return +localStorage.getItem('in12-ch') || 0; localStorage.setItem('in12-ch', v); } catch (e) { return 0; } };
+function nightCard(kicker, title, text, secs) {
+  const e = nightEl('nEnd'); e.innerHTML = '<small>' + kicker + '</small><b>' + title + '</b><span></span>'; e.lastChild.textContent = text;
+  e.hidden = false; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; NIGHT.cardT = secs || 0;
+}
+function nightRead(it) { const e = nightEl('nNote'); e.textContent = it.text; e.hidden = false; NIGHT.reading = it; sound('mag', 0.25); }
 const nightEls = {};
 function nightEl(id) { return nightEls[id] || (nightEls[id] = document.getElementById(id)); }
 function nightSay(text, secs = 4) { const m = nightEl('nMsg'); m.textContent = text; m.classList.add('on'); NIGHT.msgT = secs; }
@@ -5693,6 +5733,8 @@ function nightItem(kind, p) {
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.003, 0.008), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.2, 3, 0.6) }));
     led.position.set(0.03, 0.002, 0.016); g.add(card, led);
     const glow = new THREE.PointLight('#40ff90', 0.08, 0.9, 2); glow.position.y = 0.05; g.add(glow);
+  } else if (kind === 'note') {
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.002, 0.297), new THREE.MeshStandardMaterial({ color: '#e8e2d4', emissive: '#1c1a15', roughness: 0.9 })));
   } else {
     const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); }
   }
@@ -5747,6 +5789,7 @@ function hunterBrain(d, dt) {
   const H = d.hunter, P = player.pos; H.t += dt; d.fear = 0; d.look = null;
   const boost = Math.min(0.6, (NIGHT.loop - 1) * 0.15);                          // a little quicker each night
   H.checkT -= dt;
+  if (CH().passive) { d.turnTo(P.x, P.z, 2, dt); if (Math.hypot(P.x - d.root.x, P.z - d.root.z) > 3.5) hunterGo(d, P, 1.1, dt); else d.glide(0, 0, dt, 6); return; }   // (the last night: it follows and watches, nothing more)
   if (H.checkT <= 0) { H.checkT = 0.18; H.seen = hunterSees(d); }
   if (H.seen) { if (H.state !== 'chase') { H.state = 'chase'; nightStinger(); } H.lkp = { x: P.x, z: P.z }; H.t = 0; }
   const dist = Math.hypot(P.x - d.root.x, P.z - d.root.z);
@@ -5823,54 +5866,61 @@ function nightLoop(why) {
   player.pos.set(START.x, groundY(START.x, START.z), START.z); player.vel.set(0, 0, 0); player.yaw = START.yaw; player.pitch = -0.12;
   nightHunter();
   nightTorch(true);
-  nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'Night ' + NIGHT.loop + '. It knows where it found you.', 4.5);
+  if (why !== 'start') nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'Again. It knows where it found you.', 4.5);
 }
 function nightWin() {
-  NIGHT.won = true; nightSay('The lift doors close.', 6);
+  const last = NIGHT.ch >= STORY.length - 1;
+  NIGHT.won = true; nightEl('nNote').hidden = true;
   nightTone(660, 1.2, 0.15); setTimeout(() => nightTone(523, 1.6, 0.15), 600);
-  nightEl('nEnd').hidden = false;
-  setTimeout(() => { nightEnd(); if (window.in12Return) window.in12Return(); }, 6500);
+  nightCard(last ? 'The end' : 'The lift', last ? 'in<i>/</i>twelve' : CH().title, CH().out);
+  nightSaved(last ? 0 : NIGHT.ch + 1);
+  setTimeout(() => { if (!NIGHT.on) return; if (last) { nightEnd(); if (window.in12Return) window.in12Return(); } else startNight(NIGHT.ch + 1); }, 11000);
 }
 // ---- what's under your hand: the card, the gun, the lift ----
 function nightNear() {
   const P = player.pos;
-  for (const it of NIGHT.items) if (!it.taken && Math.hypot(it.x - P.x, it.z - P.z) < 1.25) return it;
+  for (const it of NIGHT.items) if (!it.taken && Math.hypot(it.x - P.x, it.z - P.z) < (it.kind === 'note' ? 1.1 : 1.25)) return it;
   if (P.x < OFC.x0 + 1.6 && Math.abs(P.z) < 6.5) return { kind: 'lift' };
   return null;
 }
 function nightPrompt() {
   const n = nightNear(); if (!n) return null;
   const k = touchMode ? 'Tap Use to ' : '<kbd>E</kbd> ';
-  return n.kind === 'card' ? k + 'take the keycard' : n.kind === 'gun' ? k + 'take the pistol' : NIGHT.haveCard ? k + 'call the lift' : 'The lift needs a keycard';
+  return n.kind === 'note' ? k + 'read the page' : n.kind === 'card' ? k + 'take the keycard' : n.kind === 'gun' ? k + 'take the pistol' : NIGHT.haveCard ? k + 'call the lift' : 'The lift needs a keycard';
 }
 function nightUse() {
   const n = nightNear(); if (!n) return false;
-  if (n.kind === 'card') { n.taken = true; n.mesh.visible = false; NIGHT.haveCard = true; sound('mag', 0.5); nightSay('A keycard. The lift is back by the lobby.', 3.5); }
+  if (n.kind === 'note') { if (NIGHT.reading === n) { nightEl('nNote').hidden = true; NIGHT.reading = null; } else nightRead(n); }
+  else if (n.kind === 'card') { n.taken = true; n.mesh.visible = false; NIGHT.haveCard = true; sound('mag', 0.5); nightSay('A keycard. The lift is back by the lobby.', 3.5); }
   else if (n.kind === 'gun') { n.taken = true; n.mesh.visible = false; NIGHT.owned[2] = true; ammo[2] = 3; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Three rounds. Every shot will bring it.', 3.5); }
   else if (NIGHT.haveCard && !NIGHT.won) nightWin();
   else { sound('click'); return true; }
   return true;
 }
 // ---- start, every frame, end ----
-function startNight() {
+function startNight(ch = nightSaved()) {
   if (!ready) return false;
+  const was = NIGHT.on;
+  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0;
+  NIGHT.ch = clamp(ch | 0, 0, STORY.length - 1); NIGHT.reading = null; nightEl('nNote').hidden = true;
   GUARD.arm(); healthyAfter(150);
   NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.haveCard = false; NIGHT.owned = { 6: true }; NIGHT.items = [];
-  document.body.classList.add('night'); nightEl('nEnd').hidden = true;
+  document.body.classList.add('night');
   if (MAP.id !== 'office') buildMap('office');
   seedMap();
-  for (const d of dummies) d.dispose(); dummies.length = 0;
+  for (const d of dummies) d.dispose(); dummies.length = 0; NIGHT.hunter = null;
   // half the doors pulled to: you hear them before you see what's behind them
   for (const d of WH_DOORS) if (Math.random() < 0.5) { d.want = 0; d.a = 0; d.pivot.rotation.y = d.base || 0; }
   ammo[2] = 0; updateWeaponButtons(); vm.w = 6; vm.switchTo = 0; vm.raise = 1;
   ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === 6));
   nightLights(true);
-  const card = nightSpot(START.x, START.z, 22, 60), gun = nightSpot(START.x, START.z, 10, 22);
+  const C = CH(), card = nightSpot(START.x, START.z, 22, 60), gun = C.gunNear ? nightSpot(START.x, START.z, 4, 9) : nightSpot(START.x, START.z, 10, 22);
   if (card) NIGHT.items.push(NIGHT.card = nightItem('card', card));
   if (gun) NIGHT.items.push(nightItem('gun', gun));
+  C.notes.forEach((text, i) => { const p = nightSpot(START.x, START.z, 6 + i * 12, 18 + i * 14); if (p) NIGHT.items.push(Object.assign(nightItem('note', p), { text })); });
   NIGHT.loop = 0; nightLoop('start'); NIGHT.loop = 1;
-  nightSay('11:56 pm. Find a keycard. Get to the lift. Don\u2019t let it hear you.', 6);
-  hasGame = true; lock();
+  nightCard(STORY_NUM[NIGHT.ch], C.title, C.in, 7);
+  hasGame = true; if (!was) lock();
   return true;
 }
 function nightEnd() {
@@ -5881,13 +5931,16 @@ function nightEnd() {
   if (NIGHT.hunter) { NIGHT.hunter = null; }
   for (const d of dummies) d.dispose(); dummies.length = 0;
   NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
-  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nFear').style.opacity = '0';
+  nightEl('nMsg').classList.remove('on'); nightEl('nEnd').hidden = true; nightEl('nNote').hidden = true; nightEl('nFear').style.opacity = '0';
   if (playing) openMenu();
 }
 function nightTick(dt) {
   if (!NIGHT.on) return;
   const P = player, d = NIGHT.hunter;
-  if (!NIGHT.won && !P.dead) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
+  if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightEl('nEnd').hidden = true; nightSay(CH().goal, 6); }
+  if (!NIGHT.won && !P.dead && !(NIGHT.cardT > 0)) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
+  if (NIGHT.reading && Math.hypot(NIGHT.reading.x - P.pos.x, NIGHT.reading.z - P.pos.z) > 2) { nightEl('nNote').hidden = true; NIGHT.reading = null; }
+  if (NIGHT.torch && CH().flicker) NIGHT.torch.visible = NIGHT.torchOn && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);   // (a dying battery: out for a couple of seconds now and then)
   // the clock
   const mins = Math.min(4, Math.floor(NIGHT.t / 60)), secs = Math.floor(NIGHT.t % 60);
   nightEl('nClock').textContent = NIGHT.t >= NIGHT_LEN ? '12:00 am' : '11' + (secs % 2 ? '\u2009' : ':') + '5' + (6 + mins) + ' pm';
@@ -5898,17 +5951,18 @@ function nightTick(dt) {
   if (NIGHT.noiseT <= 0 && P.onGround && sp > 0.5) { NIGHT.noiseT = 0.4; nightNoise(P.pos.x, P.pos.z, P.crouch > 0.5 ? 1.2 : sp > 4.5 ? 13 : 5.5); }
   // it: footsteps, and gone a while after it's put down
   if (d) {
-    if (d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
+    if (CH().passive && !d.alive && !NIGHT.won) { NIGHT.won = true; nightBell(); nightCard('11:56 pm', 'Again', CH().bad); nightSaved(0); setTimeout(() => { if (NIGHT.on) startNight(0); }, 12000); }
+    if (!CH().silent && d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
     if (!d.alive || d.state !== 'stand') { d.hunter.downT += dt; if (d.hunter.downT > 25 && !d.alive) { nightSay('It\u2019s gone.', 3); nightHunter(); } } else d.hunter.downT = 0;
   }
   // fear: how near it is (and whether it has you), as a heartbeat and the edges of the picture closing in
   const dist = d && d.alive ? Math.hypot(d.root.x - P.pos.x, d.root.z - P.pos.z) : 99;
-  const want = clamp(1 - dist / 14, 0, 1) * 0.8 + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
+  const want = clamp(1 - dist / 14, 0, 1) * (CH().passive ? 0.5 : 0.8) + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
   NIGHT.fear += (clamp(want, 0, 1) - NIGHT.fear) * Math.min(1, dt * 1.5);
   nightEl('nFear').style.opacity = (NIGHT.fear * 0.85).toFixed(3);
   NIGHT.heartT -= dt;
   if (NIGHT.fear > 0.12 && NIGHT.heartT <= 0) { NIGHT.heartT = 1.15 - NIGHT.fear * 0.75; nightHeart(NIGHT.fear); }
-  if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torchOn ? 0.9 : 0;
+  if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torch && NIGHT.torch.visible ? 0.9 : 0;
   // messages fade
   if (NIGHT.msgT > 0 && (NIGHT.msgT -= dt) <= 0) nightEl('nMsg').classList.remove('on');
 }
