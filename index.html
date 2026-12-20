@@ -225,6 +225,12 @@ body.tools-open .stats, body.tools-open .log { visibility: hidden; }
 .seg > span { font: 500 11px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0 8px 0 6px; }
 .seg button, .opt { font: 600 13.5px/1 var(--font-ui); padding: 8px 11px; border-radius: 6px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: rgba(242,194,48,0.18); color: var(--accent); }
+.swatask { width: min(400px, calc(100% - 32px)); box-sizing: border-box; padding: 24px 24px 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); font: 400 14.5px/1.5 var(--font-ui); box-shadow: 0 24px 60px rgba(0,0,0,0.55); }
+.swatask::backdrop { background: rgba(6,7,9,0.6); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.swatask h2 { margin: 6px 0 8px; font: 800 30px/1 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; color: var(--accent); }
+.swatask p { margin: 0 0 18px; color: var(--muted); }
+.swatask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.swatask .opt { padding: 12px 16px; font-size: 15px; }
 .opt { border: 1px solid var(--line); }
 .opt[aria-pressed="false"] { color: var(--muted); }
 a.opt { display: inline-block; text-decoration: none; }
@@ -547,6 +553,12 @@ body.is-touch .keys, body.is-touch .menu kbd { display: none; }
   <div class="gate" id="i12Gate"><div><p class="press">press anywhere</p><p class="hint">headphones recommended</p></div></div>
 </div>
 
+  <dialog class="swatask" id="swatAsk" aria-labelledby="swatAskH" aria-describedby="swatAskP">
+    <span class="eyebrow">Office &middot; floor 31</span>
+    <h2 id="swatAskH">SWAT team?</h2>
+    <p id="swatAskP">With SWAT on, a shot fired on the floor brings a four-man team up in the lifts 15 seconds later. They clear the floor room by room, and they shoot back.</p>
+    <div class="swatask-row"><button class="go" type="button" data-swat="1">SWAT on</button><button class="opt" type="button" data-swat="0">No SWAT</button></div>
+  </dialog>
   <div class="menu" id="overlay">
     <div class="menu-panel" role="dialog" aria-labelledby="gameTitle">
       <div class="brand">
@@ -876,6 +888,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { randomLook, loadLooks, saveLooks, decodeLooks, dressMesh, paintByBone, STORAGE_KEY, BODIES, loadScan } from './character.js';
 
 // ================= constants =================
@@ -1106,6 +1119,7 @@ function applyQuality(level, save) {
   const sm = hi ? 4096 : 2048;
   SH_EXT = ultra ? 72 : 46; Object.assign(sun.shadow.camera, { left: -SH_EXT, right: SH_EXT, top: SH_EXT, bottom: -SH_EXT }); sun.shadow.camera.updateProjectionMatrix();
   if (sun.shadow.mapSize.x !== sm) { sun.shadow.mapSize.set(sm, sm); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  if (MAP.id === 'office') officeLightLevel();
   if (composer && hi && gtao && gtao.builtFor !== level) { try { composer.dispose(); gtao.dispose(); } catch (e) { } composer = null; gtao = null; }   // (High and Ultra each build their own)
   if (hi && !composer) { try { buildComposer(); } catch (e) { console.warn('ambient occlusion unavailable', e); composer = null; } }
   if (save) { GFX.auto = false; try { localStorage.setItem('ragdoll-city-gfx', level); } catch (e) { /* ignore */ } }
@@ -5403,7 +5417,7 @@ function officeMats() {
   const M = (t, o) => libMat(L, t, o);
   return (OFFICE.mats = {
     carpet: M('Fabric030', { color: '#8a9099' }), marble: M('Marble012', { color: '#ece9e4' }), ktile: M('Tiles040', { color: '#d9d7d2' }),
-    paint: M('Plaster001', { color: '#e6e2da' }), ceil: M('OfficeCeiling001', { color: '#e8e6e0', emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.18 }),
+    paint: M('Plaster001', { color: '#e6e2da' }), ceil: M('OfficeCeiling001', { color: '#e8e6e0', emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.34 }),
     conc: M('Concrete034', { color: '#d2cdc5' }), veneer: M('Wood049', { color: '#d8c8b4' }), walnut: M('Wood066'), accent: M('Wood066', { color: '#b89c84' }),
     fabric: M('Fabric030', { color: '#8d929a' }), sofa: M('Fabric023', { color: '#6a7f9a' }), sofa2: M('Fabric030', { color: '#b9b0a2' }),
     brushed: M('Metal009', { color: '#c9cdd1', metalness: 0.9 }), white: asMat({ color: '#eeece8', roughness: 0.35 }),
@@ -5418,6 +5432,28 @@ const CHAIR_GEO = (() => {
   for (const k in g) g[k].userData.shared = true;
   return g;
 })();
+// The office's light. Every ceiling panel throws a soft pool on the floor under it (one instanced, additive mesh: cheap everywhere);
+// on High and Ultra a panel in every other row and column is a real area light too, so desks, people and the marble catch
+// the light (and its reflections) from the actual panels above them. The fill from the room (officeEnv) is dimmer and cooler
+// than it was, so the panels read as the light, the windows as daylight.
+const OF_AREA = [];
+let OF_POOL_TEX = null, RECT_INIT = false;
+function officeLight(H) {
+  OF_AREA.length = 0;
+  if (!OF_POOL_TEX) { const [c, x] = mkCanvas(128); const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 128); OF_POOL_TEX = toTex(c); }
+  const spots = []; for (let x = OFC.x0 + 1.5; x < OFC.x1; x += 3) for (let z = OFC.z0 + 1.5; z < OFC.z1; z += 3) spots.push([x, z]);
+  const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.4, 3.8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: OF_POOL_TEX, color: new THREE.Color().setRGB(0.22, 0.205, 0.18), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), spots.length);
+  const o = new THREE.Object3D(); spots.forEach(([x, z], i) => { o.position.set(x, 0.014, z); o.updateMatrix(); pool.setMatrixAt(i, o.matrix); });
+  pool.renderOrder = 1; mapAdd(pool);
+  if (TOUCH) return;
+  if (!RECT_INIT) { RectAreaLightUniformsLib.init(); RECT_INIT = true; }
+  for (const [x, z] of spots) {
+    if (Math.round((x - OFC.x0 - 1.5) / 3) % 2 || Math.round((z - OFC.z0 - 1.5) / 3) % 2) continue;
+    const l = new THREE.RectAreaLight('#fff1dc', 45, 0.6, 1.2); l.position.set(x, H - 0.04, z); l.lookAt(x, 0, z); mapAdd(l); OF_AREA.push(l);
+  }
+  officeLightLevel();
+}
+function officeLightLevel() { const on = GFX.level !== 'balanced'; for (const l of OF_AREA) l.visible = on; }   // (switching quality rebuilds the shaders once; that's a settings change, not play)
 function buildOffice() {
   MAP.name = 'Office'; MAP.fog = 0.0032; ARENA = 21.5;
   const O = OFC, H = O.h, T = 0.3;
@@ -5614,6 +5650,7 @@ function buildOffice() {
   mergedBoxes(screen, WMT.screen); mergedBoxes(fabric, OM.fabric, true, 1); mergedBoxes(sofa, OM.sofa, true, OL ? 0.9 : 0); mergedBoxes(sofa2, OM.sofa2, true, OL ? 0.9 : 0);
   mergedBoxes(pots, OMT.pot, true); if (leaves.length) mergedGeos(leaves, OMT.leaf, true); mergedBoxes(red, WMT.red, true); mergedBoxes(board, OMT.board, false);
   mergedBoxes(lift, OM.brushed, false, OL ? 1 : 0); mergedBoxes(liftF, OMT.frame, false);
+  officeLight(H);
   MAP.batch = false;
   navBuild(O.x0, O.x1, O.z0, O.z1);
 }
@@ -5622,9 +5659,9 @@ let OF_ENV = null;
 function officeEnv() {
   if (OF_ENV) return OF_ENV;
   const s = new THREE.Scene(), B = (w, h, d, x, y, z, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide })); m.position.set(x, y, z); s.add(m); return m; };
-  B(40, 3.2, 28, 0, 1.0, 0, new THREE.Color().setRGB(0.42, 0.41, 0.39));
+  B(40, 3.2, 28, 0, 1.0, 0, new THREE.Color().setRGB(0.3, 0.3, 0.31));
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 28), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.12, 0.13, 0.15) })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.58; s.add(floor);
-  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(9, 8.8, 8.4) }), skyM = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.6, 3.0, 3.6), side: THREE.DoubleSide });
+  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(8.6, 8.1, 7.3) }), skyM = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.6, 3.0, 3.6), side: THREE.DoubleSide });
   for (let x = -18.5; x < 20; x += 3) for (let z = -12.5; z < 14; z += 3) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.2), lamp); m.rotation.x = Math.PI / 2; m.position.set(x, 2.55, z); s.add(m); }
   { const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.9), skyM); m.position.set(0, 1.25, 13.9); s.add(m); }
   { const m = new THREE.Mesh(new THREE.PlaneGeometry(28, 1.9), skyM); m.rotation.y = Math.PI / 2; m.position.set(19.9, 1.25, 0); s.add(m); }
@@ -16651,6 +16688,7 @@ function clearPolice() {
 //   · their plates stop a bullet to the chest, and pistol rounds and pellets to the belly: aim for the head, arms and legs
 const SWAT = { team: null, dispatchT: -1, lastShot: -99, waves: 0, flashes: [] };
 const SWAT_DELAY = 15;
+let SWAT_ON = (() => { try { return localStorage.getItem('rc-swat') !== '0'; } catch (e) { return true; } })();   // (asked each time the office is started; Continue keeps the last answer)
 const SWAT_KIT = (() => {
   const olive = new THREE.MeshStandardMaterial({ color: '#2b2f2a', roughness: 0.75 }), black = new THREE.MeshStandardMaterial({ color: '#141516', roughness: 0.5, metalness: 0.25 });
   const vestM = new THREE.MeshStandardMaterial({ color: '#23262a', roughness: 0.85 });
@@ -16682,7 +16720,7 @@ function swatRooms() {
 }
 const inRoom = (R, x, z) => x > R.x0 && x < R.x1 && z > R.z0 && z < R.z1;
 function swatReport() {
-  if (player.dead) return;
+  if (player.dead || !SWAT_ON) return;
   SWAT.lastShot = simTime;
   const T = SWAT.team;
   if (T) { if (!T.lkp || simTime - T.lkp.t > 2) T.heard = { x: player.pos.x + (Math.random() - 0.5) * 3, z: player.pos.z + (Math.random() - 0.5) * 3, t: simTime }; }
@@ -17739,7 +17777,7 @@ function hud(now) {
       ? '<li class="tip">You have $300 and your fists. AMMO &amp; ARMS is across the street: look at a gun on the wall and press E to buy it.</li><li class="tip">QUIK MART and CORNER STORE each have $1,000 in the till — hold still at the register. The alarm calls the police.</li>'
       : MAP.id === 'city'
       ? '<li class="tip">The motorcycle is at the kerb in front of you. People jump out of its way if they see it coming.</li><li class="tip">Gunfire makes people run and hide — and five seconds later a patrol car is on its way.</li>'
-      : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li><li class="tip">A shot fired up here brings a SWAT team up in the lifts 15 seconds later. They clear the floor room by room. Keep shooting, or point a gun at one of them, and they shoot back. Switch to your fists (6) and they cuff you instead. Their plates stop chest shots, so aim for the head and limbs.</li>'
+      : MAP.id === 'office' ? '<li class="tip">Doors open with E (people open them as they come through). The glass inside is real: see through it, or shoot it out.</li><li class="tip">The tower glass outside is the strong kind: it stops a bullet.</li>' + (SWAT_ON ? '<li class="tip">A shot fired up here brings a SWAT team up in the lifts 15 seconds later. They clear the floor room by room. Keep shooting, or point a gun at one of them, and they shoot back. Switch to your fists (6) and they cuff you instead. Their plates stop chest shots, so aim for the head and limbs.</li>' : '<li class="tip">SWAT is off: nobody comes up when you shoot. Pick the office again to turn it on.</li>')
       : MAP.id === 'warehouse' ? '<li class="tip">The office doors open with E; the stairs beside them go up to the mezzanine walkway.</li><li class="tip">Office windows are real glass: see through them, or shoot them out.</li><li class="tip">The motorcycle is by the loading dock.</li>'
       : '<li class="tip">The motorcycle is parked behind you. Dummies on the tower take the stairs when they run.</li><li class="tip">A bullet can’t knock anyone down: they flinch, then decide (or their body decides) whether to fall.</li>';
     return;
@@ -17826,7 +17864,19 @@ function continueGame() {
   hasGame = true; lock();
 }
 goBtn.addEventListener('click', e => { e.stopPropagation(); continueGame(); });
-document.querySelectorAll('.map').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); startMap(b.dataset.map); }));
+// the office asks first whether a shot should bring SWAT up; the answer starts the map (so the click still takes the mouse)
+const swatAsk = document.getElementById('swatAsk');
+document.querySelectorAll('.map').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation();
+  if (b.dataset.map !== 'office' || !swatAsk.showModal) { startMap(b.dataset.map); return; }
+  swatAsk.showModal(); swatAsk.querySelector(`[data-swat="${SWAT_ON ? 1 : 0}"]`).focus();
+}));
+swatAsk.addEventListener('click', e => { if (e.target === swatAsk) swatAsk.close(); });             // (a click outside: never mind)
+swatAsk.querySelectorAll('[data-swat]').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation(); SWAT_ON = b.dataset.swat === '1';
+  try { localStorage.setItem('rc-swat', SWAT_ON ? '1' : '0'); } catch (er) { /* ignore */ }
+  swatAsk.close(); if (!SWAT_ON) clearSwat(); startMap('office');
+}));
 document.querySelectorAll('[data-gfx]').forEach(b => b.addEventListener('click', () => applyQuality(b.dataset.gfx, true)));
 // ---- characters from the model maker: who's in the crowd, and importing codes from another browser ----
 function charInfo() {
