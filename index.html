@@ -994,6 +994,11 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, 1, 0.06, 900);
 scene.add(camera);
 const muzzleLight = new THREE.PointLight('#ffcf7a', 0, 6, 2);
+// an explosion's flash: one light kept for it, so the number of lights in the scene never changes (that recompiles everything)
+const BLAST_LIGHT = new THREE.PointLight('#ffb347', 0, 6, 2); scene.add(BLAST_LIGHT);
+// the holes bullets leave in walls: one instanced mesh, the oldest reused
+const WALL_HOLES = new THREE.InstancedMesh(new THREE.CircleGeometry(0.014, 10), new THREE.MeshBasicMaterial({ color: '#1d1c1a', polygonOffset: true, polygonOffsetFactor: -2 }), 60);
+WALL_HOLES.count = 0; WALL_HOLES.frustumCulled = false; WALL_HOLES.next = 0; scene.add(WALL_HOLES);
 camera.add(muzzleLight); muzzleLight.position.set(0.2, -0.1, -0.8);
 
 // ---- daylight: a physical sky with the sun in it. The sky lights and reflects everything; the sun throws the shadows. ----
@@ -1072,13 +1077,22 @@ const GUARD = window.__guard || { safe: false, deep: false, ok() {}, arm() {}, s
 if (GUARD.safe) { GFX.level = 'balanced'; GFX.auto = false; }                // (a safe start: the light graphics setting)
 let composer = null, gtao = null;
 function buildComposer() {
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2()), ultra = GFX.level === 'ultra';
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(size.x, size.y) });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
   gtao = new GTAOPass(scene, camera, size.x, size.y);
-  gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.5, thickness: 1.0, scale: 1.0, samples: 12, distanceFallOff: 1.0, screenSpaceRadius: false });
-  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
+  // the occlusion reads the depth the frame was just drawn with (the composer draws the scene into its second target) and
+  // works its normals out from that, instead of drawing the whole scene over again for normals: half the draw calls.
+  // (GTAOPass's own way to be given a depth texture is broken in this three.js, so it's wired up by hand)
+  { const dt = composer.renderTarget2.depthTexture;
+    gtao.depthTexture = dt; gtao.normalTexture = null; gtao._renderGBuffer = false; gtao.normalRenderTarget.setSize(1, 1);
+    for (const m of [gtao.gtaoMaterial, gtao.pdMaterial]) { m.defines.NORMAL_VECTOR_TYPE = 0; m.defines.DEPTH_SWIZZLING = 'x'; m.uniforms.tDepth.value = dt; m.uniforms.tNormal.value = null; m.needsUpdate = true; } }
+  const aoScale = ultra ? 1 : 0.5;                                                // (High works it out at half size and blurs it up)
+  gtao.setSize = function (w, h) { GTAOPass.prototype.setSize.call(this, Math.max(1, Math.round(w * aoScale)), Math.max(1, Math.round(h * aoScale))); this.normalRenderTarget.setSize(1, 1); };
+  gtao.setSize(size.x, size.y); gtao.builtFor = GFX.level;
+  gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.5, thickness: 1.0, scale: 1.0, samples: ultra ? 16 : 8, distanceFallOff: 1.0, screenSpaceRadius: false });
+  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: ultra ? 5 : 4, rings: 2, samples: ultra ? 12 : 8 });
   gtao.blendIntensity = 0.85;
   composer.addPass(gtao);
   try { TK.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.55, 0.92); TK.bloom.enabled = MAP.id === 'world'; if (TK.todApplied) TK.bloom.strength = TK_TOD[TK.todApplied].bloom; composer.addPass(TK.bloom); } catch (e) { TK.bloom = null; }
@@ -1088,10 +1102,11 @@ function applyQuality(level, save) {
   GFX.level = level;
   const ultra = level === 'ultra', hi = level === 'high' || ultra;
   const dpr = window.devicePixelRatio || 1;
-  renderer.setPixelRatio(Math.min(dpr, TOUCH ? (hi ? 1.25 : 1) : (ultra ? 2 : hi ? 1.5 : 1)));
+  renderer.setPixelRatio(Math.min(dpr, TOUCH ? (hi ? 1.25 : 1) : (ultra ? 1.5 : hi ? 1.25 : 1)));   // (past this a sharper picture costs far more than it shows)
   const sm = hi ? 4096 : 2048;
   SH_EXT = ultra ? 72 : 46; Object.assign(sun.shadow.camera, { left: -SH_EXT, right: SH_EXT, top: SH_EXT, bottom: -SH_EXT }); sun.shadow.camera.updateProjectionMatrix();
   if (sun.shadow.mapSize.x !== sm) { sun.shadow.mapSize.set(sm, sm); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  if (composer && hi && gtao && gtao.builtFor !== level) { try { composer.dispose(); gtao.dispose(); } catch (e) { } composer = null; gtao = null; }   // (High and Ultra each build their own)
   if (hi && !composer) { try { buildComposer(); } catch (e) { console.warn('ambient occlusion unavailable', e); composer = null; } }
   if (save) { GFX.auto = false; try { localStorage.setItem('ragdoll-city-gfx', level); } catch (e) { /* ignore */ } }
   if (typeof resize === 'function') resize();
@@ -6130,7 +6145,7 @@ function nightLights(on) {
     NIGHT_BASE = null;
   }
 }
-function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (on) NIGHT.torchFx = 0.3; if (NIGHT.torch) NIGHT.torch.visible = on; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
+function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (on) NIGHT.torchFx = 0.3; if (NIGHT.torch) NIGHT.torch.intensity = on ? NIGHT.torchI : 0; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
 // ---- places on the street: somewhere free and reachable, so far from (fromX, fromZ); or somewhere inside one house ----
 function nightSpot(fromX, fromZ, minD, maxD, tries = 60) {
   navFlood(fromX, fromZ);
@@ -6150,6 +6165,7 @@ function nightSpotIn(r) {
 }
 const nightAt = a => STREET.spots[a] || nightSpotIn(STREET.houses[+a.slice(1)].R);   // ('h14': anywhere inside number 14)
 // ---- the things you can pick up, read or carry ----
+function nightDrop(o) { scene.remove(o); if (!o.userData.shared) o.traverse(m => { if (m.isMesh && !m.geometry.userData.shared) { m.geometry.dispose(); if (m.material !== OMT.white && !Object.values(STR_MT).includes(m.material)) m.material.dispose(); } }); }
 function nightItem(kind, p) {
   const g = new THREE.Group();
   if (kind === 'note') g.add(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.002, 0.297), new THREE.MeshStandardMaterial({ color: '#e8e2d4', emissive: '#1c1a15', roughness: 0.9 })));
@@ -6161,12 +6177,13 @@ function nightItem(kind, p) {
   }
   else if (kind === 'plate') { const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.025, 20), OMT.white); p2.position.y = 0.0125; g.add(p2); }
   else { const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); } }
+  if (kind === 'gun') g.userData.shared = true;
   g.position.set(p.x, p.y || 0.012, p.z); g.rotation.y = Math.random() * 6; scene.add(g); NIGHT.objs.push(g);
   return { kind, mesh: g, x: p.x, z: p.z, taken: false };
 }
 // the night's steps back to the start (after the bell or being caught): its props where they began
 function nightSteps() {
-  for (const m of NIGHT.props) scene.remove(m); NIGHT.props.length = 0; NIGHT.carry = null; NIGHT.tw.length = 0;
+  for (const m of NIGHT.props) { nightDrop(m); const i = NIGHT.objs.indexOf(m); if (i >= 0) NIGHT.objs.splice(i, 1); } NIGHT.props.length = 0; NIGHT.carry = null; NIGHT.tw.length = 0;
   NIGHT.step = 0; NIGHT.stalled = false; nightStepProp();
 }
 function nightStepProp() {
@@ -6305,7 +6322,7 @@ function nightAmbTick(dt) {
   const inside = Object.values(STREET.houses).some(h => P.x > h.R.x0 && P.x < h.R.x1 && P.z > h.R.z0 && P.z < h.R.z1);
   A.lp.frequency.setTargetAtTime(inside ? 260 : 700, t, 0.4);
   A.wind.gain.setTargetAtTime((inside ? 0.025 : 0.05) + 0.03 * Math.max(0, Math.sin(NIGHT.t * 0.21) * Math.sin(NIGHT.t * 0.07 + 1)), t, 0.8);
-  let near = 99; for (const l of STREET.lamps) if (l.visible && l.intensity > 0) near = Math.min(near, Math.hypot(l.position.x - P.x, l.position.z - P.z));
+  let near = 99; for (const l of STREET.lamps) if (l.userData.lit && l.intensity > 0) near = Math.min(near, Math.hypot(l.position.x - P.x, l.position.z - P.z));
   A.hg.gain.setTargetAtTime(inside ? 0 : 0.03 / (1 + near * near / 5), t, 0.05);
   const rate = CH().silent ? 0 : [1, 0.8, 0.5, 0, 0.15][NIGHT.ch];
   if (rate && (A.chirpT -= dt) <= 0) {
@@ -6334,6 +6351,7 @@ function nightLoop(why) {
   ammo[2] = C.armed ? 6 : NIGHT.rounds || 0;
   const st = C.start ? nightAt(C.start) : START;
   player.pos.set(st.x, groundY(st.x, st.z), st.z); player.vel.set(0, 0, 0); player.yaw = C.start ? Math.PI : START.yaw; player.pitch = -0.12;
+  for (const d of dummies) d.dispose(); dummies.length = 0; NIGHT.hunter = null; flClear();   // (your body from last time, its blood: gone at 11:56)
   nightHunter(C.hunterAt ? nightAt(C.hunterAt) : undefined);
   nightTorch(true);
   if (why !== 'start') nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'You wake up on the floor. 11:56 again.', 4.5);
@@ -6390,7 +6408,7 @@ function nightUse() {
 function startNight(ch = nightSaved()) {
   if (!ready) return false;
   const was = NIGHT.on;
-  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
+  for (const o of NIGHT.objs) nightDrop(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   NIGHT.ch = clamp(ch | 0, 0, STORY.length - 1); NIGHT.reading = null; nightEl('nNote').hidden = true;
   GUARD.arm(); healthyAfter(150);
   NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.owned = { 6: true }; NIGHT.items = []; NIGHT.shots = 0; NIGHT.textI = 0; NIGHT.voiceT = 14;
@@ -6405,8 +6423,8 @@ function startNight(ch = nightSaved()) {
   nightLights(true); initAudio(); nightAmbience(true);
   // the street gets darker every night: fewer windows lit, fewer streetlights, a weaker torch
   STR_MT.lit.emissiveIntensity = [0.9, 0.7, 0.45, 0.2, 0.05][NIGHT.ch];
-  STREET.lamps.forEach((l, k) => { l.visible = k < [3, 3, 2, 2, 1][NIGHT.ch]; });
-  NIGHT.torch.intensity = 70 * (1 - NIGHT.ch * 0.08);
+  STREET.lamps.forEach((l, k) => { const on = k < [3, 3, 2, 2, 1][NIGHT.ch]; l.intensity = on ? l.userData.on : 0; l.userData.lit = on; l.children[0].visible = on; });
+  NIGHT.torchI = NIGHT.torch.intensity = 70 * (1 - NIGHT.ch * 0.08);
   if (C.gun) NIGHT.items.push(nightItem('gun', nightAt(C.gun)));
   for (const n of C.notes) NIGHT.items.push(Object.assign(nightItem('note', nightAt(n.at)), { text: n.text }));
   NIGHT.loop = 0; nightLoop('start'); NIGHT.loop = 1;
@@ -6419,7 +6437,7 @@ function nightEnd() {
   NIGHT.on = false; document.body.classList.remove('night');
   nightLights(false); nightAmbience(false);
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { }
-  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
+  for (const o of NIGHT.objs) nightDrop(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   if (NIGHT.hunter) { NIGHT.hunter = null; }
   for (const d of dummies) d.dispose(); dummies.length = 0;
   NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
@@ -6455,10 +6473,10 @@ function nightTick(dt) {
     let vis = NIGHT.torchOn;
     if (NIGHT.torchFx > 0) { NIGHT.torchFx -= dt; vis = vis && Math.random() > 0.45; }                          // (it stutters on)
     if (C.flicker) vis = vis && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);                                   // (a dying battery: out for a couple of seconds now and then)
-    NIGHT.torch.visible = vis;
+    NIGHT.torch.intensity = vis ? NIGHT.torchI : 0;
   }
   if (STREET.tv) STREET.tv.intensity = 0.8 + Math.random() * 0.8;                                             // (the television, always on)
-  if (STREET.lamps[0]) STREET.lamps[0].intensity = Math.random() < 0.06 ? 0 : STREET.lamps[0].userData.on;        // (the one by your house never quite works)
+  if (STREET.lamps[0] && STREET.lamps[0].userData.lit) STREET.lamps[0].intensity = Math.random() < 0.06 ? 0 : STREET.lamps[0].userData.on;        // (the one by your house never quite works)
   // the clock
   const mins = Math.min(4, Math.floor(NIGHT.t / 60)), secs = Math.floor(NIGHT.t % 60);
   nightEl('nClock').textContent = NIGHT.t >= NIGHT_LEN ? '12:00 am' : '11' + (secs % 2 ? '\u2009' : ':') + '5' + (6 + mins) + ' pm';
@@ -6487,7 +6505,7 @@ function nightTick(dt) {
   nightEl('nFear').style.opacity = (NIGHT.fear * 0.85).toFixed(3);
   NIGHT.heartT -= dt;
   if (NIGHT.fear > 0.12 && NIGHT.heartT <= 0) { NIGHT.heartT = 1.15 - NIGHT.fear * 0.75; nightHeart(NIGHT.fear); }
-  if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torch && NIGHT.torch.visible ? 0.9 : 0;
+  if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torch && NIGHT.torch.intensity > 0 ? 0.9 : 0;
   nightAmbTick(dt);
   // messages fade
   if (NIGHT.msgT > 0 && (NIGHT.msgT -= dt) <= 0) nightEl('nMsg').classList.remove('on');
@@ -6701,6 +6719,7 @@ function clearMap() {
     MAP.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });
   }
   for (const sh of WH_SHARDS) scene.remove(sh.m); WH_SHARDS.length = 0;
+  WALL_HOLES.count = 0; WALL_HOLES.next = 0;
   STREAM.clear();
   for (const st of STORES) { st.rows = null; st.register = null; st.clerkAt = null; st.clerk = null; }
   STATICS.length = 0; SGRID.clear(); SIDEWALK_NODES.length = 0; CROSSINGS.length = 0; lampPoles.length = 0; treeSpots.length = 0;
@@ -11227,11 +11246,10 @@ function spawnTracer(a, b) {
 const flashGeo = new THREE.SphereGeometry(1, 20, 14);
 const scorchMat = new THREE.MeshBasicMaterial({ map: smokeTex, color: '#000000', transparent: true, opacity: 0.6, depthWrite: false });
 const scorches = [];
-const wallHoles = [];
 function spawnBlast(p, R) {
   const m = new THREE.Mesh(flashGeo, new THREE.MeshBasicMaterial({ color: '#ffcc66', transparent: true, opacity: 0.9, depthWrite: false }));
   m.position.copy(p); scene.add(m);
-  const light = new THREE.PointLight('#ffb347', 60, R * 3, 2); light.position.copy(p).add(new THREE.Vector3(0, 0.5, 0)); scene.add(light);
+  const light = BLAST_LIGHT; light.intensity = 60; light.distance = R * 3; light.position.copy(p).add(new THREE.Vector3(0, 0.5, 0));
   fx.push({ obj: m, light, t: 0, life: 0.35, flash: true, R });
   for (let i = 0; i < 12; i++) {
     const a = Math.random() * Math.PI * 2, r = Math.random() * R * 0.35;
@@ -12270,7 +12288,7 @@ function clearBlood() {
 function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
     const f = fx[i]; f.t += dt; const k = f.t / f.life;
-    if (k >= 1) { scene.remove(f.obj); if (f.light) scene.remove(f.light); f.obj.material.dispose(); if (f.tracer) f.obj.geometry.dispose(); fx.splice(i, 1); continue; }
+    if (k >= 1) { scene.remove(f.obj); if (f.light) f.light.intensity = 0; f.obj.material.dispose(); if (f.tracer) f.obj.geometry.dispose(); fx.splice(i, 1); continue; }
     if (f.tracer) f.obj.material.opacity = 1 - k;
     else if (f.flash) { f.obj.scale.setScalar(f.R * (0.15 + 0.45 * Math.min(1, k * 2.5))); f.obj.material.opacity = 0.9 * (1 - k); f.light.intensity = 60 * (1 - k); }
     else { f.obj.position.y += f.rise * dt; f.obj.position.x += f.vx * dt; f.obj.position.z += f.vz * dt; f.obj.scale.setScalar(f.size * (0.3 + 0.7 * Math.sqrt(k))); f.obj.material.opacity = f.a * (1 - k); }
@@ -14314,7 +14332,7 @@ function caseShape(K) {
 }
 function ejectBrass(kind, mdl) {
   const K = BRASS_KIND[kind]; if (!K) return; caseShape(K);
-  const m = new THREE.Mesh(K.geo, K.mat); m.castShadow = true;
+  const m = new THREE.Mesh(K.geo, K.mat); m.castShadow = false;
   // from the gun's port (in front of your eyes) into the world
   mdl.group.updateMatrixWorld(true);
   const p = (kind === 'rifle' && mdl.brassPort ? mdl.brassPort.clone() : new THREE.Vector3(...K.port)).applyMatrix4(mdl.group.matrixWorld);
@@ -15173,13 +15191,12 @@ function shootBullet0(from, dir, W, opt = {}) {
   spawnPuff(wp.x, wp.y, wp.z, '#c9c1b2', 0.45, 0.55, 0.35);
   if (ud.kind === 'crate') { wb.applyImpulse(toC(dir.clone().multiplyScalar(30 * (W.push || 1))), toC(wp).vsub(wb.position)); wb.wakeUp(); }
   else if (ud.kind === 'static' && wn.lengthSq() > 0) {
-    const h = new THREE.Mesh(holeWallGeo, matHole);
-    h.position.copy(wp).addScaledVector(wn, 0.003); h.lookAt(h.position.clone().add(wn)); scene.add(h);
-    wallHoles.push(h); if (wallHoles.length > 60) scene.remove(wallHoles.shift());
+    const h = _holeO; h.position.copy(wp).addScaledVector(wn, 0.003); h.lookAt(h.position.clone().add(wn)); h.updateMatrix();
+    WALL_HOLES.setMatrixAt(WALL_HOLES.next, h.matrix); WALL_HOLES.next = (WALL_HOLES.next + 1) % 60; WALL_HOLES.count = Math.min(60, WALL_HOLES.count + 1); WALL_HOLES.instanceMatrix.needsUpdate = true;
   }
   return wp;
 }
-const holeWallGeo = new THREE.CircleGeometry(0.014, 10);
+const _holeO = new THREE.Object3D();
 function fire() {
   const W = WEAPONS[vm.w], mdl = models[vm.w];
   if (player.dead || vm.reload || vm.raise < 1 || vm.pump > 0) return false;
