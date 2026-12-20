@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <meta charset="utf-8">
 <title>Ragdoll City</title>
-<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. Play starts a five-night story on a dark office floor: something hunts you by sound and sight while you look for a keycard to the lift, and the pages you find reveal what happened in room 12, ending in a choice. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
+<meta name="claude:search" content="in/twelve, a horror game title screen: a dark hotel corridor lit by one flickering bulb, a red glow under door twelve, a ticking clock and a bell at midnight, with Play, Options and Settings. Play starts a five-night psychological horror story about depression and schizophrenia on Alder Lane, a street at night: something only you can see hunts you by sound and sight while you try to get through each night's small tasks, with whispered voices, texts from your sister and pages to find. A button leads to Ragdoll City, a first-person browser physics shooter where every person is an active ragdoll that staggers, falls and fights when shot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@800&family=Barlow+Semi+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@700;900&family=Noto+Serif+JP:wght@700;900&display=swap">
@@ -124,11 +124,12 @@ body.is-touch .weapons { display: flex; }
 /* in/twelve's night: no sandbox read-outs, just the clock, what you notice, and fear at the edges */
 .tb.light { width: 50px; height: 50px; font-size: 10.5px; right: calc(170px + var(--sr)); bottom: 108px; display: none; }
 body.night .tb.light { display: grid; }
-body.night #stats, body.night #log, body.night .weapons, body.night #tTools, body.night #readout { display: none !important; }
+body.night #stats, body.night #log, body.night .weapons, body.night #tTools, body.night #readout, body.night #bodyCard { display: none !important; }
 .nclock, .nmsg, .nfear, .nend { display: none; }
 body.night .nclock { display: block; position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font: 15px/1 'Special Elite', 'Courier New', monospace; color: rgba(225, 215, 200, 0.75); letter-spacing: 0.05em; pointer-events: none; }
 body.night .nmsg { display: block; position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); width: min(560px, calc(100% - 40px)); margin: 0; text-align: center; font: 17px/1.5 'Special Elite', 'Courier New', monospace; color: #e4dccf; text-shadow: 0 1px 6px #000; opacity: 0; transition: opacity 0.8s; pointer-events: none; }
 body.night .nmsg.on { opacity: 1; }
+body.night .nmsg.voice { font-style: italic; color: #c9a9a4; letter-spacing: 0.06em; }
 body.night .nfear { display: block; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(20, 0, 0, 0.6) 75%, rgba(0, 0, 0, 0.95) 100%); }
 body.night .nend:not([hidden]) { display: grid; position: absolute; inset: 0; place-content: center; text-align: center; gap: 12px; background: rgba(0, 0, 0, 0.92); color: #e8e1d6; animation: nendIn 2.5s ease both; }
 .nend b { font: 300 clamp(56px, 10vw, 120px)/1 'Cormorant Garamond', Georgia, serif; }
@@ -5214,7 +5215,7 @@ function breakGlass(pane, at, dir) {
 function breakGlassNear(p, r) { for (const pane of WH_PANES) if (!pane.broken && Math.hypot(pane.mesh.position.x - p.x, pane.mesh.position.z - p.z) < r + (pane.b - pane.a) / 2) breakGlass(pane, p, pane.ax === 'x' ? new THREE.Vector3(0, 0, pane.mesh.position.z - p.z) : new THREE.Vector3(pane.mesh.position.x - p.x, 0, 0)); }
 // E (or the touch button) opens and shuts the door you're facing
 function nearDoor() {
-  if ((MAP.id !== 'warehouse' && MAP.id !== 'office') || player.dead || (bike && bike.rider) || DRIVE.car) return null;
+  if ((MAP.id !== 'warehouse' && MAP.id !== 'office' && MAP.id !== 'street') || player.dead || (bike && bike.rider) || DRIVE.car) return null;
   const f = v3(); camera.getWorldDirection(f);
   let best = null, bs = 1e9;
   for (const d of WH_DOORS) {
@@ -5236,12 +5237,12 @@ function useKey() {
   toggleRide();
 }
 function warehouseTick(dt) {
-  if (MAP.id !== 'warehouse' && MAP.id !== 'office') return;
+  if (MAP.id !== 'warehouse' && MAP.id !== 'office' && MAP.id !== 'street') return;
   for (const d of WH_DOORS) {
     const target = d.want ? 1.5 : 0;
     if (d.a !== target) { d.a += clamp(target - d.a, -dt * 2.4, dt * 2.4); d.pivot.rotation.y = (d.base || 0) + (d.swing || -1) * d.a; }
     // someone walking up to a shut door opens it
-    if (!d.want && MAP.id === 'office') for (const o of dummies) if (o.alive && (o.state === 'stand' || o.state === 'crawl') && Math.hypot(o.root.x - d.x, o.root.z - d.z) < 1.15) { d.want = 1; sound('thud', 0.2); break; }
+    if (!d.want && MAP.id !== 'warehouse') for (const o of dummies) if (o.alive && (o.state === 'stand' || o.state === 'crawl') && Math.hypot(o.root.x - d.x, o.root.z - d.z) < 1.15) { d.want = 1; sound('thud', 0.2); break; }
     // the doorway is shut while the leaf is across it
     if (d.a < 0.35) dynAdd(d); else dynRemove(d);
   }
@@ -5634,77 +5635,225 @@ const ECON = { money: 300, owned: { 6: true }, rob: null, flashT: 0 };
 // (a torch is seen from across the floor; crouched still in the dark you're almost invisible). It walks while it hunts
 // and runs when it sees you. Caught, or still there when the bell goes at twelve, and the night starts again: the card
 // back where it was, and it remembers where it found you and where you hid.
-const NIGHT = { on: false, loop: 1, t: 0, owned: { 6: true }, mem: [], hunter: null, objs: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false };
+// ================= map: Alder Lane (in/twelve): one street at night, eight houses, four you can go into =================
+// north side even (8, 10, 12, 14), south side odd (9, 11, 13, 15); you live at 12, Mrs. Okafor at 14, the Hollands at 13, 15 is empty
+const STREET = { houses: {}, spots: {}, lamps: [], tex: {} };
+const STR_MT = {
+  siding: ['#cfc6b4', '#9fb0b8', '#d8d4cc', '#a59a8a', '#b9ad96', '#8f9a8c', '#c9bba7', '#aab2b5'].map(c => asMat({ map: OF_TEX.paint, color: c, roughness: 0.85 })),
+  shingle: asMat({ color: '#3b3734', roughness: 0.92 }),
+  ceil: asMat({ color: '#d9d6cf', roughness: 0.9 }),
+  floor: asMat({ color: '#6e5238', roughness: 0.6 }),
+  win: asMat({ color: '#0d1014', roughness: 0.15, metalness: 0.3 }),
+  lit: asMat({ color: '#2a2014', emissive: '#ffb45e', emissiveIntensity: 0.9 }),
+  fence: asMat({ color: '#cfc9bc', roughness: 0.8 }),
+  bed: asMat({ color: '#e7e3da', roughness: 0.9 }), blanket: asMat({ color: '#4a5a6e', roughness: 0.95 }),
+  box: asMat({ color: '#a8875e', roughness: 0.9 }),
+  bin: asMat({ color: '#2f4a33', roughness: 0.7 }),
+  stripe: asMat({ color: '#c8c2b8', roughness: 0.6 }),
+};
+function streetSign(key, w, h, draw) {
+  if (!STREET.tex[key]) { const [c, x] = mkCanvas(w, h); draw(x); STREET.tex[key] = new THREE.MeshStandardMaterial({ map: toTex(c), emissive: '#ffffff', emissiveMap: toTex(c), emissiveIntensity: 0.3, roughness: 0.6 }); }
+  return STREET.tex[key];
+}
+function buildStreet() {
+  MAP.name = 'Alder Lane'; MAP.fog = 0.004; ARENA = 43;
+  Object.assign(START, { x: 8.5, z: 14.6, yaw: 0, bx: 420, bz: 420, byaw: 0 });                 // (in your living room, facing the front door)
+  WH_DOORS.length = 0; WH_PANES.length = 0; WH_SHARDS.length = 0; STREET.houses = {}; STREET.spots = {}; STREET.lamps = [];
+  const plane = (x0, x1, z0, z1, y, mat, tile) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); worldUV(g, tile); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; mapAdd(m); return m; };
+  const frames = [], paintY = [], wins = [], lits = [], fence = [], white = [], oak = [], dark = [], metal = [], screen = [], sofa = [], bedL = [], blanket = [], boxes = [], stripe = [];
+  // ---- the ground: lawns, the road, a pavement each side ----
+  groundPlane(400, MT.grass, 3);
+  plane(-70, 70, -4, 4, 0.003, MT.asphalt, 8);
+  plane(-70, 70, 4, 6, 0.005, MT.pave, 3); plane(-70, 70, -6, -4, 0.005, MT.pave, 3);
+  for (let x = -66; x < 66; x += 6) paintY.push([3, 0.01, 0.14, x, 0.006, 0]);
+  // ---- the houses ----
+  const W = 5.5, D = 9, HH = OFC.h, T = 0.2;
+  const HOUSES = [[8, -30, 1], [10, -10, 1], [12, 10, 1, 'home'], [14, 30, 1, 'okafor'], [9, -30, -1], [11, -10, -1], [13, 10, -1, 'hollands'], [15, 30, -1, 'empty']];
+  HOUSES.forEach(([n, hx, s, kind], k) => {
+    const Z = v => s * (12 + v), X = u => hx + u;                                  // (u across the house, v from the front wall back)
+    const zr = (v0, v1) => [Math.min(Z(v0), Z(v1)), Math.max(Z(v0), Z(v1))];
+    const box = (u0, u1, v0, v1, y0, y1, mat, opts = { kind: 'building', tile: 2 }) => { const [z0, z1] = zr(v0, v1); return addStaticBox(X(u0), X(u1), y0, y1, z0, z1, mat, opts); };
+    const vis = (list, u0, u1, v0, v1, y0, y1) => { const [z0, z1] = zr(v0, v1); list.push([u1 - u0, y1 - y0, z1 - z0, X((u0 + u1) / 2), (y0 + y1) / 2, (z0 + z1) / 2]); };
+    const ob = (u0, u1, v0, v1, y1, kind = 'furniture') => box(u0, u1, v0, v1, 0, y1, null, { kind });
+    const sid = STR_MT.siding[k], face = kind ? -T : 0;
+    // a gable roof, ridge along the street
+    { const sh = new THREE.Shape(); sh.moveTo(-D / 2 - 0.5, 0); sh.lineTo(D / 2 + 0.5, 0); sh.lineTo(0, 2.2); sh.closePath();
+      const g = new THREE.ExtrudeGeometry(sh, { depth: 2 * W + 0.8, bevelEnabled: false }); g.rotateY(Math.PI / 2); g.translate(hx - W - 0.4, HH + 0.25, Z(D / 2));
+      const m = new THREE.Mesh(g, STR_MT.shingle); m.castShadow = true; mapAdd(m); }
+    // the number by the door
+    { const g = new THREE.PlaneGeometry(0.4, 0.2); if (s > 0) g.rotateY(Math.PI); g.translate(X(-0.55), 2.0, Z(face) - s * 0.012);
+      mapAdd(new THREE.Mesh(g, streetSign('n' + n, 128, 64, x => { x.fillStyle = '#1b1a18'; x.fillRect(0, 0, 128, 64); x.fillStyle = '#d9cfb8'; x.font = 'bold 44px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 64, 34); }))); }
+    // the yard: a path to the door, a driveway, a fence to the next lot, a tree
+    { const [z0, z1] = zr(-6, face); plane(X(-2.1), X(-0.9), z0, z1, 0.004, MT.cast, 2); }
+    { const [z0, z1] = zr(-6, 8); plane(X(6.5), X(9.5), z0, z1, 0.004, MT.cast, 2); }
+    if (!kind && RNG() < 0.6) addCar(X(8), Z(2.5), 0);
+    for (const u of hx > -30 ? [-10] : []) { vis(fence, u - 0.04, u + 0.04, -2, 16, 0, 1.2); box(u - 0.04, u + 0.04, -2, 16, 0, 1.2, null, { kind: 'fence' }); }
+    if (RNG() < 0.8) addTree(X(-7 + RNG() * 2), Z(-3 + RNG() * 2)); addTree(X(-4 + RNG() * 8), Z(13 + RNG() * 2));
+    STREET.spots['curb' + n] = { x: X(-1.5), z: s * 5 };
+    if (!kind) {
+      // someone else's house: shut up for the night, a window or two still lit
+      box(-W, W, 0, D, 0, HH + 0.25, sid);
+      for (const [a, b] of [[-4.6, -2.6], [2.2, 4.4]]) vis(RNG() < 0.5 ? lits : wins, a, b, -0.06, 0, 0.9, 2.2);
+      for (const [a, b] of [[-4, -1.6], [1.6, 4]]) vis(RNG() < 0.4 ? lits : wins, a, b, D, D + 0.06, 0.9, 2.2);
+      vis(dark, -2, -1, -0.06, 0, 0, 2.1);
+      return;
+    }
+    // ---- a house you can go into: a living room and kitchen at the front, a bedroom and a back room behind ----
+    const R = { x0: X(-W), x1: X(W), z0: zr(0, D)[0], z1: zr(0, D)[1] };
+    STREET.houses[n] = { R, s, hx };
+    plane(R.x0, R.x1, R.z0, R.z1, 0.004, STR_MT.floor, 1.2);
+    { const [z0, z1] = zr(0, 4.94); plane(X(1.06), X(W), z0, z1, 0.005, WMT.vinyl, 1.2); }
+    const [fz0, fz1] = zr(-T, 0), [bz0, bz1] = zr(D, D + T);
+    openWall('x', X(-W - T), X(W + T), fz0, fz1, [{ a: X(-2), b: X(-1), y0: 0, y1: OF.doorH }, { a: X(-4.6), b: X(-2.6), y0: 0.9, y1: 2.2 }, { a: X(2.2), b: X(4.4), y0: 0.9, y1: 2.2 }], sid);
+    openWall('x', X(-W - T), X(W + T), bz0, bz1, [{ a: X(-4), b: X(-1.6), y0: 0.9, y1: 2.2 }, { a: X(1.6), b: X(4), y0: 0.9, y1: 2.2 }], sid);
+    box(-W - T, -W, 0, D, 0, HH, sid); box(W, W + T, 0, D, 0, HH, sid);
+    box(-W - T, W + T, -T, D + T, HH, HH + 0.25, STR_MT.ceil, { kind: 'ceiling' });
+    { const [a, b] = zr(2, 3.2), [z0, z1] = zr(0, 4.94); openWall('z', z0, z1, X(0.94), X(1.06), [{ a, b, y0: 0, y1: OF.doorH }]); }
+    { const [z0, z1] = zr(4.94, 5.06); openWall('x', X(-W), X(W), z0, z1, [{ a: X(-3), b: X(-2), y0: 0, y1: OF.doorH }, { a: X(2.25), b: X(3.25), y0: 0, y1: OF.doorH }]); }
+    box(-0.06, 0.06, 5.06, D, 0, HH, OMT.paint);
+    makeDoor(X(-1.5), Z(-T / 2), 'x', s, 'front', frames);
+    makeDoor(X(-2.5), Z(5), 'x', s, 'room', frames); makeDoor(X(2.75), Z(5), 'x', s, 'room', frames);
+    for (const [a, b] of [[-4.6, -2.6], [2.2, 4.4]]) makePane(X(a), X(b), Z(-T / 2), 'x', 0.9, 2.2, frames);
+    for (const [a, b] of [[-4, -1.6], [1.6, 4]]) makePane(X(a), X(b), Z(D + T / 2), 'x', 0.9, 2.2, frames);
+    Object.assign(STREET.spots, { ['door' + n]: { x: X(-1.5), z: Z(1.0) }, ['porch' + n]: { x: X(-1.5), z: Z(-1.1) }, ['bin' + n]: { x: X(W + 1.0), z: Z(1.5) },
+      ['table' + n]: { x: X(3), z: Z(2.2), y: 0.77 }, ['bed' + n]: { x: X(-3.0), z: Z(6.6) }, ['desk' + n]: { x: X(4.5), z: Z(7.5) } });
+    if (kind === 'empty') {
+      // number 15: nothing left but boxes, a mattress on the bedroom floor, and a sign in the yard
+      vis(bedL, -5.35, -3.6, 5.4, 7.4, 0, 0.18); vis(blanket, -5.3, -3.65, 5.9, 7.35, 0.18, 0.24);
+      for (const [u, v] of [[3, 1.2], [3.6, 1.3], [4.4, 7.8], [-4.6, 1]]) { vis(boxes, u - 0.3, u + 0.3, v - 0.25, v + 0.25, 0, 0.45); ob(u - 0.3, u + 0.3, v - 0.25, v + 0.25, 0.45); }
+      metal.push([0.08, 1.2, 0.08, X(-6), 0.6, Z(-4)]);
+      const g = new THREE.PlaneGeometry(0.9, 0.6); if (s > 0) g.rotateY(Math.PI); g.translate(X(-6), 1.05, Z(-4) - s * 0.05);
+      mapAdd(new THREE.Mesh(g, streetSign('sale', 192, 128, x => { x.fillStyle = '#e8e2d4'; x.fillRect(0, 0, 192, 128); x.fillStyle = '#8e1b1b'; x.fillRect(0, 0, 192, 34); x.fillStyle = '#f4efe6'; x.font = 'bold 26px Helvetica, Arial, sans-serif'; x.textAlign = 'center'; x.fillText('FOR SALE', 96, 26); x.fillStyle = '#2a2622'; x.font = '20px Helvetica, Arial, sans-serif'; x.fillText('Alder Homes', 96, 74); x.fillText('3 bed \u00b7 vacant', 96, 104); })));
+      return;
+    }
+    // living room: a sofa, a low table, the television
+    vis(sofa, -5.4, -4.5, 1.2, 3.6, 0, 0.42); vis(sofa, -5.4, -5.2, 1.2, 3.6, 0.42, 0.87); ob(-5.4, -4.5, 1.2, 3.6, 0.87);
+    vis(oak, -3.9, -3.1, 1.8, 3.0, 0.38, 0.42); ob(-3.9, -3.1, 1.8, 3.0, 0.42);
+    vis(dark, 0.3, 0.88, 3.5, 4.8, 0, 0.5); vis(screen, 0.78, 0.84, 3.6, 4.7, 0.6, 1.25); ob(0.3, 0.88, 3.5, 4.8, 0.5);
+    // kitchen: counters down the side, the fridge, a table
+    vis(white, 4.9, 5.5, 0.3, 4.6, 0, 0.9); vis(oak, 4.85, 5.5, 0.3, 4.6, 0.9, 0.94); ob(4.85, 5.5, 0.3, 4.6, 0.94);
+    vis(metal, 1.2, 1.9, 4.15, 4.9, 0, 1.9); ob(1.2, 1.9, 4.15, 4.9, 1.9);
+    vis(oak, 2.4, 3.6, 1.6, 2.8, 0.72, 0.76); vis(metal, 2.9, 3.1, 2.1, 2.3, 0, 0.72); ob(2.4, 3.6, 1.6, 2.8, 0.76);
+    // bedroom: the bed, a wardrobe
+    vis(oak, -5.4, -3.6, 5.3, 7.5, 0, 0.35); vis(bedL, -5.35, -3.65, 5.35, 7.45, 0.35, 0.55); vis(blanket, -5.35, -3.65, 6.1, 7.45, 0.55, 0.6); ob(-5.4, -3.6, 5.3, 7.5, 0.6);
+    vis(oak, -1.3, -0.15, 8.3, 8.94, 0, 2.0); ob(-1.3, -0.15, 8.3, 8.94, 2.0);
+    // the back room: a desk and a screen
+    vis(oak, 3.6, 5.4, 8.2, 8.9, 0.72, 0.76); vis(metal, 3.65, 3.7, 8.25, 8.85, 0, 0.72); vis(metal, 5.3, 5.35, 8.25, 8.85, 0, 0.72); vis(screen, 4.2, 4.8, 8.6, 8.66, 0.8, 1.15); ob(3.6, 5.4, 8.2, 8.9, 0.76);
+    if (kind === 'home') {
+      // the one lamp you leave on
+      const l = new THREE.PointLight('#ffb764', 2.2, 7, 2); l.position.set(X(-4.9), 1.55, Z(0.6)); mapAdd(l);
+      vis(metal, -5.0, -4.8, 0.5, 0.7, 0, 1.45); white.push([0.32, 0.28, 0.32, X(-4.9), 1.55, Z(0.6)]);
+    }
+  });
+  // ---- the back fences, the ends of the street, streetlights, parked cars, trees on the verge ----
+  for (const s of [1, -1]) {
+    fence.push([80, 1.8, 0.08, 0, 0.9, s * 28]); addStaticBox(-40, 40, 0, 1.8, Math.min(s * 28, s * 28.08), Math.max(s * 28, s * 28.08), null, { kind: 'fence' });
+    for (const x of [-40, 40]) { fence.push([0.08, 1.8, 22, x, 0.9, s * 17]); addStaticBox(x - 0.04, x + 0.04, 0, 1.8, Math.min(s * 6, s * 28), Math.max(s * 6, s * 28), null, { kind: 'fence' }); }
+    // the road's closed past the last houses: a barrier you can't get round
+    for (let z = -5.6; z < 5.8; z += 0.8) stripe.push([0.2, 1.0, 0.7, s * 42, 0.5, z]);
+    addStaticBox(s * 42 - 0.1, s * 42 + 0.1, 0, 2.5, -29, 29, null, { kind: 'fence' });
+  }
+  for (const [x, s, lit] of [[16, 1, true], [-20, 1, true], [0, -1, true], [-36, -1, false], [36, -1, false], [24, -1, false]]) {
+    const z = s * 5.7; addLamp(x, z, s > 0 ? Math.PI : 0);
+    if (!lit) continue;
+    const l = new THREE.PointLight('#ffb15a', 110, 26, 1.6); l.position.set(x, 5.3, z - s * 1.2); l.userData.on = 110;
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.22), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(4, 2.4, 1.1) })); glow.position.y = 0.08; l.add(glow);
+    mapAdd(l); STREET.lamps.push(l);
+  }
+  addCar(-24, 2.6, Math.PI / 2); addCar(22, -2.6, -Math.PI / 2);
+  for (const x of [-36, -16, 4, 24]) for (const s of [1, -1]) if (RNG() < 0.85) addTree(x + RNG() * 2, s * 7.2);
+  // ---- everything merged by material ----
+  mergedBoxes(frames, OMT.frame, true); mergedBoxes(paintY, MT.paintY); mergedBoxes(wins, STR_MT.win); mergedBoxes(lits, STR_MT.lit); mergedBoxes(fence, STR_MT.fence, true);
+  mergedBoxes(white, OMT.white, true); mergedBoxes(oak, OMT.oak, true); mergedBoxes(metal, WMT.metal, true); mergedBoxes(dark, WMT.dark, true); mergedBoxes(screen, WMT.screen);
+  mergedBoxes(sofa, OMT.sofa, true); mergedBoxes(bedL, STR_MT.bed, true); mergedBoxes(blanket, STR_MT.blanket, true); mergedBoxes(boxes, STR_MT.box, true); mergedBoxes(stripe, STR_MT.stripe, true);
+  navBuild(-43, 43, -29, 29);
+}
+const NIGHT = { on: false, loop: 1, t: 0, owned: { 6: true }, mem: [], hunter: null, objs: [], props: [], msgT: 0, noiseT: 0, heartT: 0, fear: 0, stepT: 0, won: false, step: 0, shots: 0 };
 const NIGHT_LEN = 240;                                                     // a loop: 11:56 to 12:00, a real minute a minute
 const NIGHT_MAT = new THREE.MeshStandardMaterial({ color: '#0b0a0a', roughness: 0.95, metalness: 0 });
-// ---- the story: five nights on floor 31, each its own chapter; the lift ends one and starts the next ----
+// ---- the story: five nights on Alder Lane. You live at number 12. The thing in the street was never real. ----
+// steps: what the night asks of you, in order (at: a named spot on the street); notes: pages to find (at: a house); the last step ends the night
 const STORY = [
-  { title: 'Overtime', in: 'Northline Logistics, floor 31.\nYou fell asleep at your desk again. The lights are off, the lifts are locked, and the clock says 11:56.\nYou are not the only one still here.',
-    goal: 'Find a keycard. Get to the lift. Don\u2019t let it hear you.',
-    notes: ['FACILITIES\nWhoever keeps booking meeting room 12: stop.\nIt has been locked since Friday the 19th of December.\nThe key is with security. Nobody goes in.',
-      'From: HR\nTo: everyone on floor 31\n\nDana Ilse hasn\u2019t been in touch since Friday the 19th. If you were on the floor after hours that night, please speak to building security.'],
-    out: 'The doors close. The numbers count down.\n30. 20. 12.\nThe doors open on floor 31.' },
-  { title: 'Floor 31, again', in: 'The lift brought you back. Or it never moved.\nYour chair is still warm. The clock says 11:56.',
-    goal: 'Another keycard. Another lift. It\u2019s quicker tonight.',
-    notes: ['SECURITY LOG, FRI 19 DEC\n11:52 pm  Two badges on 31: ILSE, D. and one too smudged to read.\n11:56 pm  Floor 31 cameras offline.\n12:00 am  Cameras back. One badge leaves the building.',
-      'If you\u2019re reading this, you\u2019ve done this before.\nDon\u2019t run. It hears running.\nDon\u2019t go near room 12.\n\n\u2014 you'],
-    out: 'Down.\nThe doors open on floor 31.\nYour desk lamp is on. You never turned it on.' },
-  { title: 'Dead battery', in: 'Your torch is dying.\nYou don\u2019t remember buying it. You don\u2019t remember the last time you went home.', flicker: true,
-    goal: 'The torch keeps cutting out. Keycard. Lift. Stay out of its sight.',
-    notes: ['A sticky note, folded in half:\n\nI know what you did with the shipment numbers.\nTell Hale tonight or I will.\nRoom 12, before midnight.\n\u2014 D.',
-      'Your desk calendar.\nFriday 19 December is circled three times:\n\u201cstay late. talk to Dana. fix it.\u201d\nEvery day after it is blank.'],
-    out: 'This time the lift goes down.\nIt stops between floors for a long time.\nThen it goes back up.' },
-  { title: 'Quiet', in: 'You can\u2019t hear its footsteps anymore.\nThat doesn\u2019t mean it has stopped walking.', silent: true,
-    goal: 'You can\u2019t hear it now. Watch the dark. Keycard. Lift.',
-    notes: ['MISSING\nDana Ilse, 27.\nLast seen at Northline Logistics, floor 31, on the night of 19 December.\nShe was wearing a grey coat.',
-      'A statement in your handwriting, never handed in:\n\nI left at 11:50. I didn\u2019t see her.\nI left at 11:50. I didn\u2019t see her.\nI left at 11:50. I didn\u2019t see her.\nI didn\u2019t leave.'],
-    out: 'In the lift\u2019s mirror someone is standing right behind you, close enough to touch.\nWhen you turn round there\u2019s no one.\nIt was wearing your coat.' },
-  { title: 'Twelve', in: 'Meeting room 12 is open.\nIt has stopped chasing you. Now it only follows, and watches, the way you watched her.', passive: true, gunNear: true,
-    goal: 'It won\u2019t chase you now. Find the keycard. Decide what to do about it.',
-    notes: ['Your handwriting, pressed hard enough to tear the paper:\n\nIt has my coat. My badge. My walk.\nIt isn\u2019t hunting me.\nIt\u2019s me, at 11:56, on my way to room 12.',
-      'Room 12.\nA chair on its side. A grey coat on the carpet.\nThe blinds are still drawn.\nYou already know what\u2019s behind the table.'],
-    out: 'You don\u2019t run, and you don\u2019t shoot.\nFor the first time the lift goes all the way down.\nThere are blue lights outside. You tell them everything.\n\nIt\u2019s 12:01.',
-    bad: 'It falls without a sound, and its face is your face.\nSomewhere a bell rings twelve times.\n\nYou fell asleep at your desk again.' }
+  { title: 'Bin night', in: '12 Alder Lane.\nYou haven\u2019t left the house in nine days. The bins go out tonight, and you promised Mia you\u2019d do it.\nIt\u2019s 11:56. Something is standing in the street.',
+    goal: 'Take the bin out to the kerb. Then get back inside.',
+    steps: [{ at: 'bin12', prop: 'bin', prompt: 'take the bin', say: 'It\u2019s heavier than it should be. Everything is.' }, { at: 'curb12', leave: 'bin', prompt: 'leave the bin at the kerb', say: 'Done. Now get back inside.' }, { at: 'door12', prompt: 'go in and lock the door' }],
+    notes: [{ at: 'h12', text: 'A pharmacy bag on the counter, stapled shut.\n\nOne tablet at night.\nDo not stop taking suddenly.\n\nThe date on the label is from October.' },
+      { at: 'h12', text: 'A sticky note on the fridge, in Mia\u2019s writing:\n\nBins go out Thursday!!\nCall me. Please. I mean it.\n\u2014 M x' }],
+    texts: [[30, 'Mia: did u do the bins'], [110, 'Mia: you ok? you haven\u2019t answered in 2 weeks']],
+    voices: ['it saw you', 'don\u2019t go outside', 'they\u2019re watching from the windows', 'you can\u2019t even do this'],
+    out: 'You lock the door. Then check it. Then check it again.\nThe bin is at the kerb. That was all. That was the whole night.\nIt took everything you had.' },
+  { title: 'Mrs. Okafor', in: 'Mrs. Okafor at number 14 left you a plate of jollof three days ago. You still haven\u2019t taken the plate back.\nShe\u2019s always kind to you. The voices say that\u2019s how it gets in.',
+    goal: 'The plate is on your porch. Take it back to Mrs. Okafor\u2019s kitchen, next door at 14.',
+    steps: [{ at: 'porch12', prop: 'plate', prompt: 'pick up the plate' }, { at: 'table14', leave: 'plate', prompt: 'leave the plate on her table', say: 'Her house is warm. It smells like her cooking.' }, { at: 'door12', prompt: 'go home and lock the door' }],
+    gun: 'bed12',
+    notes: [{ at: 'h14', text: 'A notepad by Mrs. Okafor\u2019s phone:\n\nThe young man at 12. Lights on all night.\nTalks to someone in the garden, but there\u2019s nobody there.\nCall his sister? Number on the fridge.' },
+      { at: 'h14', text: 'A photo on her fridge: you and Mia at her barbecue, two summers ago.\nYou\u2019re laughing.\nYou don\u2019t remember what that felt like.' },
+      { at: 'h12', text: 'Real things cast shadows.\nIt doesn\u2019t.\nCheck. Always check.' }],
+    texts: [[40, 'Mia: mrs okafor says she hasn\u2019t seen you'], [130, 'Mia: im coming saturday. no arguing']],
+    voices: ['she let it in', 'don\u2019t touch anything', 'it\u2019s in her garden', 'she\u2019s lying to you'],
+    out: 'On the way home you saw it standing in her garden.\nThe moonlight went right through it, and it threw no shadow on the grass.\nYou\u2019ve stopped telling yourself that means something.' },
+  { title: 'Number 13', in: 'The voices are sure now. The Hollands at number 13 let it in. They watch you through their blinds.\nYou haven\u2019t slept in four days. You need to see for yourself.', flicker: true, armed: true, heavy: true,
+    goal: 'Your torch keeps cutting out. Search the Hollands\u2019 house, across the road at 13. Then go home.',
+    steps: [{ at: 'desk13', prompt: 'search the desk', say: 'They weren\u2019t watching you. They were worried about you.' }, { at: 'door12', prompt: 'go home and lock the door' }],
+    notes: [{ at: 'h13', text: 'A child\u2019s drawing on the fridge.\nA row of houses. In a window at number 12, a stick man, crying.\nNext to him, scribbled hard in black, something tall.\nUnderneath: THE SAD MAN AND HIS SHADOW.' },
+      { at: 'h13', text: 'An email, printed out:\n\nJen \u2014 I think we should call someone about the guy at 12. Not the police. Someone who can actually help.\nHe was standing in the road at 3am talking to nobody. He looked so scared.\n\u2014 Dave' }],
+    texts: [[60, 'Mia: please pick up'], [150, 'Mia: i love you. please pick up']],
+    voices: ['they let it in', 'they want you gone', 'don\u2019t read that', 'liar. liar.'],
+    out: 'They weren\u2019t watching you. They were worried about you.\nThe voices hate that. They get louder all the way home.\nYou didn\u2019t fire a shot. You don\u2019t know how much longer you can say that.' },
+  { title: 'For sale', in: 'Number 15 has been for sale since spring.\nThe voices say that\u2019s where it sleeps. Find where it sleeps, and you can end it.', silent: true, armed: true, heavy: true,
+    goal: 'You can\u2019t hear it now. Find where it sleeps, in the empty house at 15. Then go home.',
+    steps: [{ at: 'bed15', prompt: 'look at the mattress', say: 'Your sleeping bag. Your clothes. Your writing on the walls.' }, { at: 'door12', prompt: 'go home' }],
+    notes: [{ at: 'h15', text: 'On the wall, over and over, in your handwriting:\n\nIT CAN\u2019T FIND ME HERE\nIT CAN\u2019T FIND ME HERE\nIT CAN\u2019T FIND ME HERE\nIT CAN\u2019T FIND ME HERE' },
+      { at: 'h15', text: 'A leaflet from the doctor\u2019s, folded very small:\n\nHearing voices? Seeing things others don\u2019t?\nYou are not alone, and it is treatable.\nTalk to someone you trust.' }],
+    texts: [[30, 'Mia: im outside your house. why is the door open'], [150, 'Mia: where are you']],
+    voices: ['it sleeps here', 'you can end it', 'nobody is coming', 'stay here. stay here.'],
+    out: 'It doesn\u2019t sleep there. You do. You\u2019ve been going there for weeks.\nThe streetlights are going out one by one. You can\u2019t remember the last time you ate.\nWhen you get home, it\u2019s already inside.' },
+  { title: 'Twelve', in: 'It\u2019s in your house.\nThe voices say there\u2019s only one way to make it stop. You have six rounds.\nIt\u2019s 11:56.', armed: true, finale: true, start: 'curb12', hunterAt: 'bed12',
+    goal: 'It\u2019s inside number 12. End it.',
+    notes: [], texts: [[50, 'Mia: im calling someone. im sorry. i love you']],
+    voices: ['shoot it', 'it\u2019s in the kitchen', 'do it', 'end it', 'now'] }
 ];
 const STORY_NUM = ['Night one', 'Night two', 'Night three', 'Night four', 'The last night'];
+const NIGHT_VOICES = ['it\u2019s watching you', 'don\u2019t look at the windows', 'they know', 'stay inside', 'you can\u2019t do anything right', 'nobody is coming', 'it\u2019s behind you', 'turn around', 'they\u2019re talking about you'];
 const CH = () => STORY[NIGHT.ch || 0];
 const nightSaved = v => { try { if (v === undefined) return +localStorage.getItem('in12-ch') || 0; localStorage.setItem('in12-ch', v); } catch (e) { return 0; } };
+const nightEls = {};
+function nightEl(id) { return nightEls[id] || (nightEls[id] = document.getElementById(id)); }
+function nightSay(text, secs = 4) { const m = nightEl('nMsg'); m.textContent = text; m.classList.add('on'); m.classList.remove('voice'); NIGHT.msgT = secs; }
 function nightCard(kicker, title, text, secs) {
   const e = nightEl('nEnd'); e.innerHTML = '<small>' + kicker + '</small><b>' + title + '</b><span></span>'; e.lastChild.textContent = text;
   e.hidden = false; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; NIGHT.cardT = secs || 0;
 }
 function nightRead(it) { const e = nightEl('nNote'); e.textContent = it.text; e.hidden = false; NIGHT.reading = it; sound('mag', 0.25); }
-const nightEls = {};
-function nightEl(id) { return nightEls[id] || (nightEls[id] = document.getElementById(id)); }
-function nightSay(text, secs = 4) { const m = nightEl('nMsg'); m.textContent = text; m.classList.add('on'); NIGHT.msgT = secs; }
-// ---- the dark: no ceiling lights or bright room light, moonlight through the glass, a torch, one red exit sign ----
+// a whisper, spoken (where the browser can) and captioned
+function nightVoice(text) {
+  try { if (!muted && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(text); u.pitch = 0.1 + Math.random() * 0.3; u.rate = 0.7 + Math.random() * 0.2; u.volume = 0.5; speechSynthesis.cancel(); speechSynthesis.speak(u); } } catch (e) { }
+  nightSay('\u201c' + text + '\u201d', 3); nightEl('nMsg').classList.add('voice');
+}
+function nightText(text) { nightTone(1250, 0.07, 0.12, 'square'); setTimeout(() => nightTone(1250, 0.07, 0.12, 'square'), 140); nightSay(text, 5); }
+// ---- the dark: moonlight, a torch, the few streetlights still working ----
 let NIGHT_BASE = null;
 function nightLights(on) {
   const vmHemi = vmScene.children.find(o => o.isHemisphereLight);
   if (on) {
-    if (!NIGHT_BASE) NIGHT_BASE = { ceil: OMT.ceil ? OMT.ceil.emissiveIntensity : 0, vmS: vmSun.intensity, vmF: vmFill.intensity, env: scene.environment, exp: renderer.toneMappingExposure, sunI: sun.intensity, sunC: sun.color.clone(), fogC: scene.fog.color.clone(), fogD: scene.fog.density, panel: WMT.panelLit.color.clone(), vm: vmHemi ? vmHemi.intensity : 0 };
-    scene.environment = null; renderer.toneMappingExposure = 0.45;
-    sun.intensity = 0.22; sun.color.setRGB(0.55, 0.65, 0.95);
-    scene.fog.color.setRGB(0.008, 0.009, 0.012); scene.fog.density = 0.05;
+    if (!NIGHT_BASE) NIGHT_BASE = { ceil: OMT.ceil ? OMT.ceil.emissiveIntensity : 0, vmS: vmSun.intensity, vmF: vmFill.intensity, env: scene.environment, bg: scene.background, exp: renderer.toneMappingExposure, sunI: sun.intensity, sunC: sun.color.clone(), fogC: scene.fog.color.clone(), fogD: scene.fog.density, panel: WMT.panelLit.color.clone(), vm: vmHemi ? vmHemi.intensity : 0 };
+    scene.environment = null; scene.background = new THREE.Color().setRGB(0.004, 0.005, 0.008); renderer.toneMappingExposure = 0.45;
+    sun.intensity = 0.4; sun.color.setRGB(0.55, 0.65, 0.95);
+    scene.fog.color.setRGB(0.008, 0.009, 0.012); scene.fog.density = 0.045;
     WMT.panelLit.color.setRGB(0.05, 0.05, 0.05);
     if (vmHemi) vmHemi.intensity = 0.06;
     if (OMT.ceil) OMT.ceil.emissiveIntensity = 0; vmSun.intensity = 0.12; vmFill.intensity = 0.06; vmScene.environment = null;
     if (!NIGHT.torch) {
       const t = new THREE.SpotLight('#fff1d6', 70, 24, 0.34, 0.6, 1.3); t.castShadow = !TOUCH; t.shadow.mapSize.set(512, 512); t.shadow.bias = -0.0005;
-      t.position.set(0.18, -0.12, 0); camera.add(t); t.target.position.set(0.05, -0.75, -3); camera.add(t.target);
+      t.position.set(0.18, -0.12, 0); camera.add(t); t.target.position.set(0.05, -0.5, -3); camera.add(t.target);
       if (!camera.parent) scene.add(camera);
       const vt = new THREE.PointLight('#fff1d6', 0, 1.2, 2); vt.position.set(0.2, 0.05, -0.3); vmScene.add(vt);
       NIGHT.torch = t; NIGHT.vmTorch = vt;
     }
     NIGHT.torch.visible = true; NIGHT.torchOn = true;
-    // the exit sign over the lifts, and its red spill
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.4, 0.08, 0.06) }));
-    sign.position.set(OFC.x0 + 0.06, 2.45, 0.25); sign.rotation.y = Math.PI / 2; scene.add(sign);
-    const red = new THREE.PointLight('#ff2a1a', 1.6, 7, 2); red.position.set(OFC.x0 + 0.5, 2.2, 0.25); scene.add(red);
-    NIGHT.objs.push(sign, red);
   } else if (NIGHT_BASE) {
     const B = NIGHT_BASE;
-    scene.environment = MAP.id === 'office' ? officeEnv() : B.env; renderer.toneMappingExposure = B.exp; sun.intensity = B.sunI; sun.color.copy(B.sunC);
+    scene.environment = MAP.id === 'office' ? officeEnv() : B.env; scene.background = B.bg; renderer.toneMappingExposure = B.exp; sun.intensity = B.sunI; sun.color.copy(B.sunC);
     scene.fog.color.copy(B.fogC); scene.fog.density = B.fogD; WMT.panelLit.color.copy(B.panel); if (vmHemi) vmHemi.intensity = B.vm;
     if (OMT.ceil) OMT.ceil.emissiveIntensity = B.ceil; vmSun.intensity = B.vmS; vmFill.intensity = B.vmF; vmScene.environment = envTex;
     if (NIGHT.torch) { NIGHT.torch.visible = false; NIGHT.vmTorch.intensity = 0; }
@@ -5712,48 +5861,56 @@ function nightLights(on) {
   }
 }
 function nightTorch(on = !NIGHT.torchOn) { NIGHT.torchOn = on; if (NIGHT.torch) NIGHT.torch.visible = on; sound('click', 0.5); nightNoise(player.pos.x, player.pos.z, 1.5); }
-// ---- places on the floor: somewhere free and reachable, away from the lobby you start in ----
+// ---- places on the street: somewhere free and reachable, so far from (fromX, fromZ); or somewhere inside one house ----
 function nightSpot(fromX, fromZ, minD, maxD, tries = 60) {
   navFlood(fromX, fromZ);
-  let best = null;
+  const w = NAV.nx * NAV.cs, h = NAV.nz * NAV.cs; let best = null;
   for (let i = 0; i < tries; i++) {
-    const x = OFC.x0 + 1 + Math.random() * (OFC.x1 - OFC.x0 - 2), z = OFC.z0 + 1 + Math.random() * (OFC.z1 - OFC.z0 - 2), c = navCell(x, z);
-    if (c < 0 || !NAV.free[c] || !isFinite(NAV.dist[c]) || x < -12.5) continue;
+    const x = NAV.x0 + 1 + Math.random() * (w - 2), z = NAV.z0 + 1 + Math.random() * (h - 2), c = navCell(x, z);
+    if (c < 0 || !NAV.free[c] || !isFinite(NAV.dist[c])) continue;
     const d = NAV.dist[c] * NAV.cs;
     if (d >= minD && d <= maxD) return navXY(c);
     if (!best || Math.abs(d - (minD + maxD) / 2) < best.e) best = { e: Math.abs(d - (minD + maxD) / 2), p: navXY(c) };
   }
   return best && best.p;
 }
-// ---- the things you can pick up ----
+function nightSpotIn(r) {
+  for (let i = 0; i < 80; i++) { const c = navCell(r.x0 + 0.5 + Math.random() * (r.x1 - r.x0 - 1), r.z0 + 0.5 + Math.random() * (r.z1 - r.z0 - 1)); if (c >= 0 && NAV.free[c]) return navXY(c); }
+  return { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 };
+}
+const nightAt = a => STREET.spots[a] || nightSpotIn(STREET.houses[+a.slice(1)].R);   // ('h14': anywhere inside number 14)
+// ---- the things you can pick up, read or carry ----
 function nightItem(kind, p) {
   const g = new THREE.Group();
-  if (kind === 'card') {
-    const card = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.002, 0.054), new THREE.MeshStandardMaterial({ color: '#d8d4ca', roughness: 0.5 }));
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.003, 0.008), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.2, 3, 0.6) }));
-    led.position.set(0.03, 0.002, 0.016); g.add(card, led);
-    const glow = new THREE.PointLight('#40ff90', 0.08, 0.9, 2); glow.position.y = 0.05; g.add(glow);
-  } else if (kind === 'note') {
-    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.002, 0.297), new THREE.MeshStandardMaterial({ color: '#e8e2d4', emissive: '#1c1a15', roughness: 0.9 })));
-  } else {
-    const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); }
-  }
-  g.position.set(p.x, 0.012, p.z); g.rotation.y = Math.random() * 6; scene.add(g); NIGHT.objs.push(g);
+  if (kind === 'note') g.add(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.002, 0.297), new THREE.MeshStandardMaterial({ color: '#e8e2d4', emissive: '#1c1a15', roughness: 0.9 })));
+  else if (kind === 'bin') { const b = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.0, 0.72), STR_MT.bin); b.position.y = 0.5; b.castShadow = true; g.add(b); }
+  else if (kind === 'plate') { const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.025, 20), OMT.white); p2.position.y = 0.0125; g.add(p2); }
+  else { const src = models[2] && models[2].group; if (src) { const c = src.clone(true); c.traverse(o => { o.visible = true; }); c.scale.setScalar(1); c.rotation.set(0, Math.random() * 6, Math.PI / 2); c.position.y = 0.02; g.add(c); } }
+  g.position.set(p.x, p.y || 0.012, p.z); g.rotation.y = Math.random() * 6; scene.add(g); NIGHT.objs.push(g);
   return { kind, mesh: g, x: p.x, z: p.z, taken: false };
 }
-// ---- the hunter ----
+// the night's steps back to the start (after the bell or being caught): its props where they began
+function nightSteps() {
+  for (const m of NIGHT.props) scene.remove(m); NIGHT.props.length = 0;
+  NIGHT.step = 0; NIGHT.stalled = false; nightStepProp();
+}
+function nightStepProp() {
+  const S = (CH().steps || [])[NIGHT.step]; if (!S || !S.prop) return;
+  const p = nightAt(S.at), it = nightItem(S.prop, p); NIGHT.props.push(it.mesh); S.mesh = it.mesh;
+}
+// ---- the hunter (it isn't there: it throws no shadow) ----
 function nightHunter(at) {
   const old = NIGHT.hunter; if (old) { const i = dummies.indexOf(old); if (i >= 0) dummies.splice(i, 1); if (!old.gone) old.dispose(); }
   const far = at || nightSpot(player.pos.x, player.pos.z, 24, 60) || { x: 15, z: 10 };
   const d = addDummy(far.x, far.z, far.yaw ?? Math.random() * 6, 'stand');
-  d.vis.traverse(o => { if (o.isMesh) { o.material = NIGHT_MAT; o.castShadow = true; } });
+  d.vis.traverse(o => { if (o.isMesh) { o.material = NIGHT_MAT; o.castShadow = false; } });
   d.name = 'It'; d.pers = { N: 0, E: 0.1, A: 0.9, C: 1 }; d.speed = 1.4;
   d.hunter = { state: 'patrol', goal: null, t: 0, checkT: 0, seen: false, lkp: null, heard: null, lookT: 0, stuckT: 0, lastP: { x: far.x, z: far.z }, downT: 0, said: 0 };
   NIGHT.hunter = d;
   return d;
 }
 function hunterGoal(d) {
-  // somewhere to walk to: where it found you before, now and then; otherwise anywhere on the floor
+  // somewhere to walk to: where it found you before, now and then; otherwise anywhere on the street
   if (NIGHT.mem.length && Math.random() < 0.45) { const m = NIGHT.mem[Math.random() * NIGHT.mem.length | 0]; return { x: m.x + (Math.random() - 0.5) * 2, z: m.z + (Math.random() - 0.5) * 2 }; }
   return nightSpot(d.root.x, d.root.z, 6, 22) || { x: d.root.x, z: d.root.z };
 }
@@ -5768,7 +5925,7 @@ function hunterSees(d) {
   const P = player.pos, dx = P.x - d.root.x, dz = P.z - d.root.z, dist = Math.hypot(dx, dz);
   const fwd = (dx * Math.sin(d.root.yaw) + dz * Math.cos(d.root.yaw)) / (dist || 1);
   const sp = Math.hypot(player.vel.x, player.vel.z), crouch = player.crouch > 0.5;
-  // how far it can make you out: a torch carries across the floor; in the dark it needs you close, closer still crouched,
+  // how far it can make you out: a torch carries down the street; in the dark it needs you close, closer still crouched,
   // and crouched still in the dark it has to all but walk into you
   let range = NIGHT.torchOn ? 20 : 8;
   if (crouch) range *= 0.55;
@@ -5787,9 +5944,9 @@ function nightNoise(x, z, r) {
 }
 function hunterBrain(d, dt) {
   const H = d.hunter, P = player.pos; H.t += dt; d.fear = 0; d.look = null;
-  const boost = Math.min(0.6, (NIGHT.loop - 1) * 0.15);                          // a little quicker each night
+  if (NIGHT.cardT > 0 || NIGHT.won) { d.glide(0, 0, dt, 6); return; }            // (still while the night's card is up)
+  const boost = Math.min(0.6, (NIGHT.loop - 1) * 0.15);                          // a little quicker each time round
   H.checkT -= dt;
-  if (CH().passive) { d.turnTo(P.x, P.z, 2, dt); if (Math.hypot(P.x - d.root.x, P.z - d.root.z) > 3.5) hunterGo(d, P, 1.1, dt); else d.glide(0, 0, dt, 6); return; }   // (the last night: it follows and watches, nothing more)
   if (H.checkT <= 0) { H.checkT = 0.18; H.seen = hunterSees(d); }
   if (H.seen) { if (H.state !== 'chase') { H.state = 'chase'; nightStinger(); } H.lkp = { x: P.x, z: P.z }; H.t = 0; }
   const dist = Math.hypot(P.x - d.root.x, P.z - d.root.z);
@@ -5833,7 +5990,7 @@ function hunterBrain(d, dt) {
   }
   if (H.state !== 'search' && H.state !== 'investigate') H.arrived = false;
 }
-// ---- sound: its footsteps from where it is, your heart, the scare, the bell ----
+// ---- sound: its footsteps from where it is, your heart, the scare, the bell, the sirens ----
 function nightTone(f, dur, vol, type = 'sine', pan = 0, f2) {
   if (!actx || muted) return;
   const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain(); o.type = type;
@@ -5850,7 +6007,8 @@ function nightStep(d) {
 function nightHeart(f) { nightTone(55, 0.12, 0.25 + 0.45 * f, 'sine', 0, 38); setTimeout(() => nightTone(50, 0.14, 0.18 + 0.35 * f, 'sine', 0, 34), 170); }
 function nightStinger() { nightTone(880, 0.9, 0.12, 'sawtooth', 0, 220); nightTone(932, 0.9, 0.1, 'sawtooth', 0, 233); nightTone(46, 1.4, 0.5, 'sine', 0, 30); }
 function nightBell() { [[98, 7, 0.35], [196, 5, 0.3], [233, 4, 0.18], [294, 3.2, 0.14], [392, 2.6, 0.12], [523, 1.8, 0.07]].forEach(([f, dec, v]) => nightTone(f, dec, v)); }
-// ---- caught, the bell, the next night ----
+function nightSirens() { for (let k = 0; k < 6; k++) setTimeout(() => { nightTone(620, 0.7, 0.05, 'sine', -0.4, 900); setTimeout(() => nightTone(900, 0.7, 0.05, 'sine', 0.4, 620), 700); }, k * 1400); }
+// ---- caught, the bell, again ----
 function nightCaught(d) {
   nightStinger(); nightTone(120, 0.5, 0.6, 'square', 0, 40);
   NIGHT.mem.push({ x: player.pos.x, z: player.pos.z }); if (NIGHT.mem.length > 8) NIGHT.mem.shift();
@@ -5860,66 +6018,82 @@ function nightCaught(d) {
 }
 function nightLoop(why) {
   // (from the respawn after being caught, or the bell): everything back as it was at 11:56, except what it learned
-  NIGHT.loop++; NIGHT.t = 0;
-  for (const it of NIGHT.items) { if (it.kind === 'card') { it.taken = false; it.mesh.visible = true; } }
-  NIGHT.haveCard = false; ammo[2] = NIGHT.rounds || 0;
-  player.pos.set(START.x, groundY(START.x, START.z), START.z); player.vel.set(0, 0, 0); player.yaw = START.yaw; player.pitch = -0.12;
-  nightHunter();
+  const C = CH(); NIGHT.loop++; NIGHT.t = 0;
+  nightSteps();
+  ammo[2] = C.armed ? 6 : NIGHT.rounds || 0;
+  const st = C.start ? nightAt(C.start) : START;
+  player.pos.set(st.x, groundY(st.x, st.z), st.z); player.vel.set(0, 0, 0); player.yaw = C.start ? Math.PI : START.yaw; player.pitch = -0.12;
+  nightHunter(C.hunterAt ? nightAt(C.hunterAt) : undefined);
   nightTorch(true);
-  if (why !== 'start') nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'Again. It knows where it found you.', 4.5);
+  if (why !== 'start') nightSay(why === 'bell' ? 'Twelve. It starts again.' : 'You wake up on the floor. 11:56 again.', 4.5);
 }
 function nightWin() {
-  const last = NIGHT.ch >= STORY.length - 1;
   NIGHT.won = true; nightEl('nNote').hidden = true;
   nightTone(660, 1.2, 0.15); setTimeout(() => nightTone(523, 1.6, 0.15), 600);
-  nightCard(last ? 'The end' : 'The lift', last ? 'in<i>/</i>twelve' : CH().title, CH().out);
-  nightSaved(last ? 0 : NIGHT.ch + 1);
-  setTimeout(() => { if (!NIGHT.on) return; if (last) { nightEnd(); if (window.in12Return) window.in12Return(); } else startNight(NIGHT.ch + 1); }, 11000);
+  nightCard('11:59 pm', CH().title, CH().out);
+  nightSaved(NIGHT.ch + 1);
+  setTimeout(() => { if (NIGHT.on) startNight(NIGHT.ch + 1); }, 11000);
 }
-// ---- what's under your hand: the card, the gun, the lift ----
+// the last night, when it's down: what was really there, and after
+function nightFinale() {
+  NIGHT.won = true; nightEl('nNote').hidden = true; nightBell(); nightSirens(); nightSaved(0);
+  const n = NIGHT.shots, holes = n === 1 ? 'one hole' : (n || 'no') + ' holes';
+  nightCard('12:00 am', 'Blue lights', 'There\u2019s nothing on your floor. There never was.\nThere are ' + holes + ' in the walls of number 12.\nBlue lights fill Alder Lane. Someone is saying your name, gently, over and over, until you hear it.');
+  setTimeout(() => { if (NIGHT.on) nightCard('Three weeks later', 'St. Brigid\u2019s', 'Ward 4. Room 12, because of course it is.\nThe voices are quieter on the new tablets. Mia visits on Sundays and brings Mrs. Okafor\u2019s jollof.\nNobody was hurt. You keep asking, and they keep telling you: nobody was hurt.\nSometimes it still stands in the corner. It doesn\u2019t come any closer.'); }, 12000);
+  setTimeout(() => { if (NIGHT.on) { nightEnd(); if (window.in12Return) window.in12Return(); } }, 27000);
+}
+// ---- what's under your hand: a page, the pistol, the night's next step ----
 function nightNear() {
   const P = player.pos;
+  const S = (CH().steps || [])[NIGHT.step];
+  if (S) { const p = nightAt(S.at); if (Math.hypot(p.x - P.x, p.z - P.z) < 1.4) return { kind: 'step', S }; }
   for (const it of NIGHT.items) if (!it.taken && Math.hypot(it.x - P.x, it.z - P.z) < (it.kind === 'note' ? 1.1 : 1.25)) return it;
-  if (P.x < OFC.x0 + 1.6 && Math.abs(P.z) < 6.5) return { kind: 'lift' };
   return null;
 }
 function nightPrompt() {
   const n = nightNear(); if (!n) return null;
   const k = touchMode ? 'Tap Use to ' : '<kbd>E</kbd> ';
-  return n.kind === 'note' ? k + 'read the page' : n.kind === 'card' ? k + 'take the keycard' : n.kind === 'gun' ? k + 'take the pistol' : NIGHT.haveCard ? k + 'call the lift' : 'The lift needs a keycard';
+  return k + (n.kind === 'note' ? 'read the page' : n.kind === 'gun' ? 'take the pistol' : n.S.prompt);
 }
 function nightUse() {
-  const n = nightNear(); if (!n) return false;
+  const n = nightNear(); if (!n || NIGHT.won) return false;
   if (n.kind === 'note') { if (NIGHT.reading === n) { nightEl('nNote').hidden = true; NIGHT.reading = null; } else nightRead(n); }
-  else if (n.kind === 'card') { n.taken = true; n.mesh.visible = false; NIGHT.haveCard = true; sound('mag', 0.5); nightSay('A keycard. The lift is back by the lobby.', 3.5); }
-  else if (n.kind === 'gun') { n.taken = true; n.mesh.visible = false; NIGHT.owned[2] = true; ammo[2] = 3; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Three rounds. Every shot will bring it.', 3.5); }
-  else if (NIGHT.haveCard && !NIGHT.won) nightWin();
-  else { sound('click'); return true; }
+  else if (n.kind === 'gun') { n.taken = true; n.mesh.visible = false; NIGHT.owned[2] = true; ammo[2] = 6; updateWeaponButtons(); setWeapon(2); sound('mag', 0.6); nightSay('Dad\u2019s pistol. Six rounds. It can\u2019t follow you if it\u2019s dead.', 4); }
+  else if (CH().heavy && !NIGHT.stalled) { NIGHT.stalled = true; sound('click'); nightSay('Not yet. You stand there. You can\u2019t make yourself do it.', 3); }   // (some nights everything takes two goes)
+  else {
+    const S = n.S; NIGHT.stalled = false;
+    if (S.mesh) { scene.remove(S.mesh); S.mesh = null; }
+    if (S.leave) { const p = nightAt(S.at), it = nightItem(S.leave, p); NIGHT.props.push(it.mesh); }
+    sound('thud', 0.3); NIGHT.step++;
+    if (NIGHT.step >= CH().steps.length) nightWin(); else { nightStepProp(); if (S.say) nightSay(S.say, 4); }
+  }
   return true;
 }
-// ---- start, every frame, end ----
+// ---- start a night (also straight from the last one's ending), every frame, end ----
 function startNight(ch = nightSaved()) {
   if (!ready) return false;
   const was = NIGHT.on;
-  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0;
+  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   NIGHT.ch = clamp(ch | 0, 0, STORY.length - 1); NIGHT.reading = null; nightEl('nNote').hidden = true;
   GUARD.arm(); healthyAfter(150);
-  NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.haveCard = false; NIGHT.owned = { 6: true }; NIGHT.items = [];
+  NIGHT.on = true; NIGHT.loop = 1; NIGHT.t = 0; NIGHT.rounds = 0; NIGHT.mem = []; NIGHT.won = false; NIGHT.owned = { 6: true }; NIGHT.items = []; NIGHT.shots = 0; NIGHT.textI = 0; NIGHT.voiceT = 14;
   document.body.classList.add('night');
-  if (MAP.id !== 'office') buildMap('office');
+  if (MAP.id !== 'street') buildMap('street');
   seedMap();
   for (const d of dummies) d.dispose(); dummies.length = 0; NIGHT.hunter = null;
-  // half the doors pulled to: you hear them before you see what's behind them
-  for (const d of WH_DOORS) if (Math.random() < 0.5) { d.want = 0; d.a = 0; d.pivot.rotation.y = d.base || 0; }
-  ammo[2] = 0; updateWeaponButtons(); vm.w = 6; vm.switchTo = 0; vm.raise = 1;
-  ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === 6));
+  const C = CH();
+  ammo[2] = 0; if (C.armed) NIGHT.owned[2] = true;
+  updateWeaponButtons(); vm.w = C.armed ? 2 : 6; vm.switchTo = 0; vm.raise = 1;
+  ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === vm.w));
   nightLights(true);
-  const C = CH(), card = nightSpot(START.x, START.z, 22, 60), gun = C.gunNear ? nightSpot(START.x, START.z, 4, 9) : nightSpot(START.x, START.z, 10, 22);
-  if (card) NIGHT.items.push(NIGHT.card = nightItem('card', card));
-  if (gun) NIGHT.items.push(nightItem('gun', gun));
-  C.notes.forEach((text, i) => { const p = nightSpot(START.x, START.z, 6 + i * 12, 18 + i * 14); if (p) NIGHT.items.push(Object.assign(nightItem('note', p), { text })); });
+  // the street gets darker every night: fewer windows lit, fewer streetlights, a weaker torch
+  STR_MT.lit.emissiveIntensity = [0.9, 0.7, 0.45, 0.2, 0.05][NIGHT.ch];
+  STREET.lamps.forEach((l, k) => { l.visible = k < [3, 3, 2, 2, 1][NIGHT.ch]; });
+  NIGHT.torch.intensity = 70 * (1 - NIGHT.ch * 0.08);
+  if (C.gun) NIGHT.items.push(nightItem('gun', nightAt(C.gun)));
+  for (const n of C.notes) NIGHT.items.push(Object.assign(nightItem('note', nightAt(n.at)), { text: n.text }));
   NIGHT.loop = 0; nightLoop('start'); NIGHT.loop = 1;
-  nightCard(STORY_NUM[NIGHT.ch], C.title, C.in, 7);
+  nightCard(STORY_NUM[NIGHT.ch], C.title, C.in, 8);
   hasGame = true; if (!was) lock();
   return true;
 }
@@ -5927,7 +6101,8 @@ function nightEnd() {
   if (!NIGHT.on) return;
   NIGHT.on = false; document.body.classList.remove('night');
   nightLights(false);
-  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0;
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { }
+  for (const o of NIGHT.objs) scene.remove(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   if (NIGHT.hunter) { NIGHT.hunter = null; }
   for (const d of dummies) d.dispose(); dummies.length = 0;
   NIGHT.owned = { 6: true }; hasGame = false; updateWeaponButtons();
@@ -5936,28 +6111,37 @@ function nightEnd() {
 }
 function nightTick(dt) {
   if (!NIGHT.on) return;
-  const P = player, d = NIGHT.hunter;
-  if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightEl('nEnd').hidden = true; nightSay(CH().goal, 6); }
-  if (!NIGHT.won && !P.dead && !(NIGHT.cardT > 0)) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
+  const P = player, d = NIGHT.hunter, C = CH();
+  if (NIGHT.cardT > 0 && (NIGHT.cardT -= dt) <= 0 && !NIGHT.won) { nightEl('nEnd').hidden = true; nightSay(C.goal, 6); }
+  const live = !NIGHT.won && !P.dead && !(NIGHT.cardT > 0);
+  if (live) { NIGHT.t += dt; NIGHT.rounds = ammo[2]; }
   if (NIGHT.reading && Math.hypot(NIGHT.reading.x - P.pos.x, NIGHT.reading.z - P.pos.z) > 2) { nightEl('nNote').hidden = true; NIGHT.reading = null; }
-  if (NIGHT.torch && CH().flicker) NIGHT.torch.visible = NIGHT.torchOn && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);   // (a dying battery: out for a couple of seconds now and then)
+  if (NIGHT.torch && C.flicker) NIGHT.torch.visible = NIGHT.torchOn && (NIGHT.t % 9 > 2.2 || Math.random() < 0.12);   // (a dying battery: out for a couple of seconds now and then)
+  if (STREET.lamps[0]) STREET.lamps[0].intensity = Math.random() < 0.06 ? 0 : STREET.lamps[0].userData.on;        // (the one by your house never quite works)
   // the clock
   const mins = Math.min(4, Math.floor(NIGHT.t / 60)), secs = Math.floor(NIGHT.t % 60);
   nightEl('nClock').textContent = NIGHT.t >= NIGHT_LEN ? '12:00 am' : '11' + (secs % 2 ? '\u2009' : ':') + '5' + (6 + mins) + ' pm';
   if (NIGHT.t >= NIGHT_LEN && !NIGHT.won && !P.dead) { nightBell(); nightLoop('bell'); }
+  // your sister's texts, and the voices
+  const tx = C.texts[NIGHT.textI]; if (live && tx && NIGHT.t >= tx[0]) { NIGHT.textI++; nightText(tx[1]); }
+  if (live && (NIGHT.voiceT -= dt) <= 0) {
+    NIGHT.voiceT = 16 + Math.random() * 20;
+    const chase = d && d.alive && d.hunter && d.hunter.state === 'chase', pool = chase ? ['run', 'RUN', 'it\u2019s right there', 'faster'] : [...C.voices, ...NIGHT_VOICES];
+    nightVoice(pool[Math.random() * pool.length | 0]);
+  }
   // your noise: footsteps carry further the faster you go
   const sp = Math.hypot(P.vel.x, P.vel.z);
   NIGHT.noiseT -= dt;
   if (NIGHT.noiseT <= 0 && P.onGround && sp > 0.5) { NIGHT.noiseT = 0.4; nightNoise(P.pos.x, P.pos.z, P.crouch > 0.5 ? 1.2 : sp > 4.5 ? 13 : 5.5); }
-  // it: footsteps, and gone a while after it's put down
+  // it: footsteps; on the last night, down is the end; any other night it's back a while later
   if (d) {
-    if (CH().passive && !d.alive && !NIGHT.won) { NIGHT.won = true; nightBell(); nightCard('11:56 pm', 'Again', CH().bad); nightSaved(0); setTimeout(() => { if (NIGHT.on) startNight(0); }, 12000); }
-    if (!CH().silent && d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
-    if (!d.alive || d.state !== 'stand') { d.hunter.downT += dt; if (d.hunter.downT > 25 && !d.alive) { nightSay('It\u2019s gone.', 3); nightHunter(); } } else d.hunter.downT = 0;
+    if (C.finale && !d.alive && !NIGHT.won) nightFinale();
+    if (!C.silent && d.alive && d.state === 'stand' && d.moveSpeed > 0.3) { NIGHT.stepT -= dt * d.moveSpeed / 1.4; if (NIGHT.stepT <= 0) { NIGHT.stepT = 0.55; nightStep(d); } }
+    if (!d.alive || d.state !== 'stand') { d.hunter.downT += dt; if (d.hunter.downT > 25 && !d.alive && !NIGHT.won) { nightSay('It\u2019s back.', 3); nightHunter(); } } else d.hunter.downT = 0;
   }
   // fear: how near it is (and whether it has you), as a heartbeat and the edges of the picture closing in
   const dist = d && d.alive ? Math.hypot(d.root.x - P.pos.x, d.root.z - P.pos.z) : 99;
-  const want = clamp(1 - dist / 14, 0, 1) * (CH().passive ? 0.5 : 0.8) + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
+  const want = clamp(1 - dist / 14, 0, 1) * 0.8 + (d && d.hunter && d.hunter.state === 'chase' ? 0.35 : 0);
   NIGHT.fear += (clamp(want, 0, 1) - NIGHT.fear) * Math.min(1, dt * 1.5);
   nightEl('nFear').style.opacity = (NIGHT.fear * 0.85).toFixed(3);
   NIGHT.heartT -= dt;
@@ -5965,6 +6149,13 @@ function nightTick(dt) {
   if (NIGHT.vmTorch) NIGHT.vmTorch.intensity = NIGHT.torch && NIGHT.torch.visible ? 0.9 : 0;
   // messages fade
   if (NIGHT.msgT > 0 && (NIGHT.msgT -= dt) <= 0) nightEl('nMsg').classList.remove('on');
+}
+// a shot: heard the length of the street, and counted
+function nightShot() {
+  nightNoise(player.pos.x, player.pos.z, 60);
+  if (NIGHT.won) return;
+  if (!NIGHT.shots++) setTimeout(() => { if (NIGHT.on && !NIGHT.won) nightSay('A light comes on across the street.', 3); }, 1500);
+  STR_MT.lit.emissiveIntensity = Math.min(1.2, STR_MT.lit.emissiveIntensity + 0.25);
 }
 window.in12Night = { start: startNight, end: nightEnd, on: () => NIGHT.on, ready: () => ready };
 
@@ -6184,7 +6375,7 @@ function buildMap(id) {
   if (id === 'world') world.removeBody(GROUND_BODY); else if (!world.bodies.includes(GROUND_BODY)) world.addBody(GROUND_BODY);
   if (TK.bloom) TK.bloom.enabled = id === 'world';
   NAV.on = false;
-  if (id === 'range') buildRange(); else if (id === 'office') buildOffice(); else if (id === 'warehouse') buildWarehouse(); else if (id === 'world') buildTokyo(); else buildCity();
+  if (id === 'range') buildRange(); else if (id === 'office') buildOffice(); else if (id === 'street') buildStreet(); else if (id === 'warehouse') buildWarehouse(); else if (id === 'world') buildTokyo(); else buildCity();
   finishProps(); flushBatches();
   collectDetail();
   MAP.group.updateMatrixWorld(true);
@@ -14999,6 +15190,12 @@ function seedMap() {
     addDummy(9, 6, 2.6, 'stand');
     return;
   }
+  if (MAP.id === 'street') {
+    // (in/twelve) front doors shut, the doors inside open
+    resetWarehouse();
+    for (const d of WH_DOORS) if (d.room !== 'front') { d.want = 1; d.a = 1.5; d.pivot.rotation.y = d.base + d.swing * 1.5; dynRemove(d); }
+    return;
+  }
   if (MAP.id === 'office') {
     resetWarehouse();
     // the doors stand open (the store's is shut); a couple of boxes in the store to knock about; people at work round the floor
@@ -15986,7 +16183,7 @@ function healthHud(rdt) {
 
 // ---- the dispatcher ----
 function policeReport() {
-  if (NIGHT.on) { nightNoise(player.pos.x, player.pos.z, 60); return; }       // (in/twelve: a shot carries across the whole floor)
+  if (NIGHT.on) { nightShot(); return; }       // (in/twelve: a shot carries across the whole floor)
   if (MAP.id === 'office') return swatReport();
   if (!isCity() || player.dead) return;
   POLICE.lastShot = simTime;
