@@ -994,6 +994,224 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
 vec3 ACESFilmicToneMapping( vec3 color ) {`)
   .replace('color = ACESOutputMat * color;\n\treturn saturate( color );', 'color = ACESOutputMat * color;\n\treturn cineGrade( saturate( color ) );');
 if (!/cineGrade\( saturate/.test(THREE.ShaderChunk.tonemapping_pars_fragment)) console.warn('film grade: tone-curve hook not found');
+// ================= bounced light =================
+// Real light doesn't stop where it lands: it bounces off floors and walls, and desks, shelves and people get in its way. When a
+// map is built its shapes are turned into a grid of small cubes (colour, or glow), and the graphics card traces rays through
+// that grid from every free cell, bounce after bounce, over the next second or so. What arrives in each cell (how much, what
+// colour, mostly from where) is kept in two 3-D textures, and every surface, moving or not, is lit from the cell in front of it:
+// so it's dark under the desks, warm where the sun hits a wooden floor, and a person walking into a doorway falls into its shade.
+// On High and Ultra the people nearest you also block that light softly themselves (a ball for each part near a surface).
+const giTex0 = v => { const t = new THREE.Data3DTexture(new Float32Array(v), 1, 1, 1); t.type = THREE.FloatType; t.needsUpdate = true; return t; };
+const GI = {
+  on: false, run: null, glow: [], occN: 24,
+  u: { giA: { value: giTex0([0, 0, 0, 1]) }, giB: { value: giTex0([0, 0, 0, 1]) }, giMin: { value: new THREE.Vector3() }, giInv: { value: new THREE.Vector3(1, 1, 1) }, giCell: { value: 0.25 }, giOn: { value: 0 }, giGain: { value: 1 }, giSpec: { value: 1 },
+    giCam: { value: new THREE.Vector3() }, giRot: { value: new THREE.Matrix3() }, giOcc: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) }, giOccN: { value: 0 } },
+};
+{
+  const P = THREE.MeshStandardMaterial.prototype, own = P.onBeforeCompile, ownKey = P.customProgramCacheKey;
+  // (every standard material gets the light grid, whatever else it adds to its shader)
+  Object.defineProperty(P, 'onBeforeCompile', { configurable: true, get() { const f = this._obc; return (sh, r) => { Object.assign(sh.uniforms, GI.u); if (f) f.call(this, sh, r); }; }, set(f) { this._obc = f; } });
+  P.customProgramCacheKey = function () { return 'gi' + (this._obc || own).toString(); };
+  const C = THREE.ShaderChunk;
+  C.lights_physical_pars_fragment = `
+uniform highp sampler3D giA, giB; uniform vec3 giMin, giInv, giCam; uniform mat3 giRot; uniform float giCell, giOn, giGain, giSpec; uniform vec4 giOcc[ 24 ]; uniform int giOccN;
+vec3 giLight( vec3 p, vec3 n ) {                                   // what lands on a surface at p facing n (over pi)
+	vec3 q = ( p + n * giCell * 0.8 - giMin ) * giInv;
+	vec4 a = texture( giA, q ), b = texture( giB, q ); float w = max( a.a, 1e-3 );
+	return a.rgb / w * max( 0.28, 1.0 + 1.4 * dot( b.xyz / max( b.w, 1e-4 ), n ) );
+}
+float giBlock( vec3 p, vec3 n ) {                                    // how much of it the people nearby leave
+	float o = 1.0;
+	for ( int i = 0; i < giOccN; i ++ ) { vec3 d = giOcc[ i ].xyz - p; float l2 = dot( d, d ), r = giOcc[ i ].w; if ( l2 > r * r * 42.0 ) continue; float l = sqrt( l2 ), h = l / r; o *= 1.0 - 0.85 * max( 0.0, dot( n, d / l ) ) / max( 1.0, h * h ) * smoothstep( 6.4, 4.0, h ); }
+	return o;
+}
+` + C.lights_physical_pars_fragment;
+  const hook = '#if defined( RE_IndirectDiffuse )';
+  if (!C.lights_fragment_maps.includes(hook) || !C.lights_fragment_maps.includes('radiance +=')) console.warn('bounced light: shader hook not found');
+  C.lights_fragment_maps += `
+#if defined( STANDARD ) && defined( RE_IndirectDiffuse ) && defined( RE_IndirectSpecular )
+	if ( giOn > 0.5 ) {
+		vec3 giN = inverseTransformDirection( geometryNormal, viewMatrix ), giP = cameraPosition + inverseTransformDirection( vec3( 0.0 ) - vViewPosition, viewMatrix ) * length( vViewPosition );
+		if ( giOn > 1.5 ) { giN = giRot * geometryNormal; giP = giCam; }
+		float giO = giOn > 1.5 ? 1.0 : giBlock( giP, giN );
+		vec3 giE = giLight( giP, giN ) * giGain * giO;
+		iblIrradiance = giE * PI;
+		radiance *= min( 1.3, dot( giE, vec3( 0.2126, 0.7152, 0.0722 ) ) * giSpec );
+		#ifdef USE_CLEARCOAT
+			clearcoatRadiance *= min( 1.3, dot( giE, vec3( 0.2126, 0.7152, 0.0722 ) ) * giSpec );
+		#endif
+	}
+#endif
+`;
+}
+// ---- the map as cubes ----
+// a lit panel or window (x0..z1, one side thin; facing: 0 down, 1 +z, 2 -z, 3 +x, 4 -x; how bright), at most `cut` metres a piece
+function giPanel(x0, x1, y0, y1, z0, z1, face, i, cut = 4) {
+  const U = face > 2 ? [z0, z1] : [x0, x1], V = face ? [y0, y1] : [z0, z1], nu = Math.ceil((U[1] - U[0]) / cut), nv = Math.ceil((V[1] - V[0]) / cut), hu = (U[1] - U[0]) / nu / 2, hv = (V[1] - V[0]) / nv / 2;
+  for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) { const u = U[0] + (2 * a + 1) * hu, v = V[0] + (2 * b + 1) * hv; GI.glow.push({ p: face > 2 ? [x0, v, u] : face ? [u, v, z0] : [u, y0, v], face, hu, hv, i }); }
+}
+const _giAvg = new WeakMap();
+function giTexAvg(t) {                                               // a texture's average colour, linear
+  if (!t || !t.image) return null; if (_giAvg.has(t)) return _giAvg.get(t);
+  let c = null;
+  try { const [cv, x] = mkCanvas(8, 8); x.drawImage(t.image, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0, w = 1e-6; const L = v => Math.pow(v / 255, 2.2); for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; r += L(d[i]) * a; g += L(d[i + 1]) * a; b += L(d[i + 2]) * a; w += a; } c = [r / w, g / w, b / w]; } catch (e) { /* a compressed picture: leave it at the material's own colour */ }
+  _giAvg.set(t, c); return c;
+}
+const giGlowA = i => Math.round(255 * (0.2 + 0.6 * Math.min(1, Math.max(0, (Math.log2(Math.max(i, 1e-3)) + 2) / 8))));   // (how bright a glowing cube is, packed into its alpha: a quarter to sixty-four)
+function giVoxels(root, S) {
+  const { min, n, cs } = S, N = n[0] * n[1] * n[2], V = new Uint8Array(N * 4), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), M = new THREE.Matrix4(), I = new THREE.Matrix4(), hs = cs * 0.62;
+  const put = (x, y, z, c) => { const i = Math.floor((x - min[0]) / cs), j = Math.floor((y - min[1]) / cs), k = Math.floor((z - min[2]) / cs); if (i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2]) return; const o = (k * n[1] * n[0] + j * n[0] + i) * 4; if (V[o + 3]) { if (c[3] === 255 && V[o + 3] === 255) for (let q = 0; q < 3; q++) V[o + q] = (V[o + q] * 3 + c[q]) >> 2; return; } V[o] = c[0]; V[o + 1] = c[1]; V[o + 2] = c[2]; V[o + 3] = c[3]; };
+  for (const g of GI.glow) { const c = [255, 255, 255, giGlowA(g.i)], [x, y, z] = g.p; for (let u = -g.hu + cs / 4; u < g.hu; u += cs / 2) for (let v = -g.hv + cs / 4; v < g.hv; v += cs / 2) put(x + (g.face > 2 ? 0 : u), y + (g.face ? v : 0), z + (g.face > 2 ? u : g.face ? 0 : v), c); }
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (!o.isMesh || !o.visible || o.userData.dynamic || o.userData.noGI || !o.geometry.attributes.position) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material; if (!m || (m.transparent && (m.opacity < 0.75 || m.depthWrite === false || m.blending !== THREE.NormalBlending)) || m.transmission > 0) return;
+    const t = giTexAvg(m.map), c = m.color || new THREE.Color(1, 1, 1), bright = Math.max(c.r, c.g, c.b);
+    let col = [c.r * (t ? t[0] : 1), c.g * (t ? t[1] : 1), c.b * (t ? t[2] : 1)], a = 255;
+    if (m.isMeshBasicMaterial && bright > 1.2) { a = giGlowA(bright); col = col.map(v => v / bright); }                             // (drawn brighter than white: a light)
+    if (m.emissive && m.emissiveIntensity > 0.02 && !m.emissiveMap) { const e = m.emissive, k = Math.max(e.r, e.g, e.b), i = k * m.emissiveIntensity; if (i > 0.25) { a = giGlowA(i); col = [e.r / k, e.g / k, e.b / k]; } }   // (a lit window)
+    const out = [...col.map(v => Math.round(255 * Math.min(a === 255 ? 0.86 : 1, Math.max(0.01, v)))), a];
+    const P = o.geometry.attributes.position, X = o.geometry.index, cnt = X ? X.count : P.count, ins = o.isInstancedMesh ? o.count : 1, step = 3 * Math.max(1, Math.ceil(cnt * ins / 3 / 1.5e6));
+    for (let q = 0; q < ins; q++) {
+      M.copy(o.matrixWorld); if (o.isInstancedMesh) { o.getMatrixAt(q, I); M.multiply(I); }
+      for (let i = 0; i + 2 < cnt; i += step) {
+        A.fromBufferAttribute(P, X ? X.getX(i) : i).applyMatrix4(M); B.fromBufferAttribute(P, X ? X.getX(i + 1) : i + 1).applyMatrix4(M); C.fromBufferAttribute(P, X ? X.getX(i + 2) : i + 2).applyMatrix4(M);
+        if (Math.max(A.x, B.x, C.x) < min[0] || Math.min(A.x, B.x, C.x) > min[0] + n[0] * cs || Math.max(A.z, B.z, C.z) < min[2] || Math.min(A.z, B.z, C.z) > min[2] + n[2] * cs) continue;
+        const e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z, e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z, l1 = Math.hypot(e1x, e1y, e1z), l2 = Math.hypot(e2x, e2y, e2z);
+        const s1 = Math.min(900, Math.ceil(l1 / hs)), s2 = Math.min(900, Math.ceil(l2 / hs));
+        for (let u = 0; u <= s1; u++) { const fu = s1 ? u / s1 : 0, m2 = Math.ceil(s2 * (1 - fu)); for (let v = 0; v <= m2; v++) { const fv = m2 ? (v / m2) * (1 - fu) : 0; put(A.x + e1x * fu + e2x * fv, A.y + e1y * fu + e2y * fv, A.z + e1z * fu + e2z * fv, out); } }
+      }
+    }
+  });
+  const T = new THREE.Data3DTexture(V, n[0], n[1], n[2]); T.minFilter = T.magFilter = THREE.NearestFilter; T.needsUpdate = true; return T;
+}
+// ---- the rays ----
+const GI_TRACE = `
+precision highp float; precision highp int; precision highp sampler3D;
+uniform sampler3D vox, pA, pB; uniform ivec3 n; uniform vec3 vMin; uniform float cs, layer, round_, keep; uniform int which, rays; uniform vec3 skyTop, skyHor, skyGnd, sunDir, sunCol; uniform vec4 lamp[ 16 ]; uniform vec3 lampC[ 16 ]; uniform int lamps, panels, blur; uniform float lampD; uniform highp sampler2D panelT; uniform vec3 panelC;
+out vec4 outC;
+float h13( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
+vec3 sky( vec3 d ) { return d.y < 0.0 ? mix( skyHor, skyGnd, smoothstep( 0.0, 0.12, - d.y ) ) : mix( skyHor, skyTop, pow( d.y, 0.55 ) ); }
+// the first full cube along a ray: how far, which face, or none
+bool march( vec3 o, vec3 d, float far, int most, out vec4 v, out vec3 nor, out float dist ) {
+	vec3 p = ( o - vMin ) / cs; ivec3 c = ivec3( floor( p ) ), s = ivec3( sign( d ) ); vec3 inv = 1.0 / max( abs( d ), vec3( 1e-6 ) ), t = ( mix( p - vec3( c ), vec3( c ) + 1.0 - p, step( 0.0, d ) ) ) * inv; float f = far / cs; dist = 0.0; nor = vec3( 0.0 );
+	for ( int i = 0; i < most; i ++ ) {
+		if ( t.x < t.y && t.x < t.z ) { c.x += s.x; dist = t.x; t.x += inv.x; nor = vec3( - float( s.x ), 0.0, 0.0 ); }
+		else if ( t.y < t.z ) { c.y += s.y; dist = t.y; t.y += inv.y; nor = vec3( 0.0, - float( s.y ), 0.0 ); }
+		else { c.z += s.z; dist = t.z; t.z += inv.z; nor = vec3( 0.0, 0.0, - float( s.z ) ); }
+		if ( dist > f || any( lessThan( c, ivec3( 0 ) ) ) || any( greaterThanEqual( c, n ) ) ) return false;
+		v = texelFetch( vox, c, 0 ); if ( v.a > 0.1 ) { dist *= cs; return true; }
+	}
+	return false;
+}
+vec3 stored( vec3 p, vec3 nr ) { vec3 q = ( p + nr * cs * 0.8 - vMin ) / ( vec3( n ) * cs ); vec4 a = texture( pA, q ), b = texture( pB, q ); return a.rgb / max( a.a, 1e-3 ) * max( 0.28, 1.0 + 1.4 * dot( b.xyz / max( b.w, 1e-4 ), nr ) ); }
+void main() {
+	ivec3 c = ivec3( gl_FragCoord.xy, int( layer ) ); vec3 o = vMin + ( vec3( c ) + 0.5 ) * cs;
+	bool full = texelFetch( vox, c, 0 ).a > 0.1;
+	if ( blur > 0 || full ) {                                               // (at the end: each cell with the free ones it touches, to take the last of the grain out. One inside a wall takes a little from them, for the corners where there's nothing else)
+		vec4 q = vec4( 0.0 ); float w = 0.0;
+		for ( int i = 0; i < 27; i ++ ) { ivec3 k = ivec3( i % 3, ( i / 3 ) % 3, i / 9 ) - 1, e = c + k; if ( any( lessThan( e, ivec3( 0 ) ) ) || any( greaterThanEqual( e, n ) ) || texelFetch( vox, e, 0 ).a > 0.1 ) continue; float g = exp2( - float( abs( k.x ) + abs( k.y ) + abs( k.z ) ) ); q += g * ( which == 0 ? texelFetch( pA, e, 0 ) : texelFetch( pB, e, 0 ) ); w += g; }
+		outC = w > 0.0 ? q / w * ( full ? 0.02 : 1.0 ) : vec4( 0.0 ); return;
+	}
+	float a0 = h13( vec3( c ) + round_ * 7.31 ) * 6.2831853, z0 = h13( vec3( c.zxy ) + round_ * 3.77 + 11.0 );
+	vec3 sum = vec3( 0.0 ), dir = vec3( 0.0 ); vec4 v; vec3 nr; float ds;
+	for ( int i = 0; i < rays; i ++ ) {
+		float z = 1.0 - 2.0 * fract( ( float( i ) + z0 ) / float( rays ) ), r = sqrt( max( 0.0, 1.0 - z * z ) ), a = a0 + float( i ) * 2.39996323; vec3 d = vec3( r * cos( a ), z, r * sin( a ) ), L;
+		if ( ! march( o, d, 1e4, 220, v, nr, ds ) ) L = sky( d );
+		else if ( v.a < 0.9 ) L = panels > 0 ? vec3( 0.0 ) : v.rgb * exp2( ( v.a - 0.2 ) / 0.6 * 8.0 - 2.0 );
+		else {
+			vec3 h = o + d * ds, E = stored( h, nr ); vec4 v2; vec3 n2; float d2, nl = dot( nr, sunDir );
+			if ( nl > 0.0 && sunCol.r > 0.0 && ( ! march( h + nr * cs * 0.55, sunDir, 1e4, 160, v2, n2, d2 ) || v2.a < 0.9 ) ) E += sunCol * nl / 3.14159265;
+			for ( int k = 0; k < lamps; k ++ ) { vec3 l = lamp[ k ].xyz - h; float q = dot( l, l ), m = dot( nr, l ) / sqrt( q ); if ( m <= 0.0 || q > lamp[ k ].w * lamp[ k ].w ) continue; if ( ! march( h + nr * cs * 0.55, normalize( l ), sqrt( q ) - cs * 1.5, 80, v2, n2, d2 ) ) E += lampC[ k ] * m / max( q, 0.25 ) / 3.14159265; }
+			L = v.rgb * E;
+		}
+		L = min( L, vec3( 30.0 ) ); sum += L; dir += d * dot( L, vec3( 0.2126, 0.7152, 0.0722 ) );
+	}
+	sum /= float( rays ); dir /= float( rays );
+	// the lit panels and windows, straight: each a rectangle, one shadow ray to a different spot on it every round
+	int skip = panels > 40 ? 3 : 1;                                        // (many of them: a third each round)
+	for ( int i = int( round_ ) % skip; i < panels; i += skip ) {
+		vec4 P = texelFetch( panelT, ivec2( i, 0 ), 0 ), Q = texelFetch( panelT, ivec2( i, 1 ), 0 ); vec2 j = ( fract( vec2( h13( vec3( c ) + float( i ) + round_ ), h13( vec3( c.yzx ) - float( i ) - round_ * 1.7 ) ) + round_ * vec2( 0.7549, 0.5698 ) ) * 2.0 - 1.0 ) * Q.yz;
+		vec3 nn = Q.x < 0.5 ? vec3( 0.0, - 1.0, 0.0 ) : Q.x < 1.5 ? vec3( 0.0, 0.0, 1.0 ) : Q.x < 2.5 ? vec3( 0.0, 0.0, - 1.0 ) : Q.x < 3.5 ? vec3( 1.0, 0.0, 0.0 ) : vec3( - 1.0, 0.0, 0.0 );
+		vec3 to = P.xyz + ( Q.x < 0.5 ? vec3( j.x, 0.0, j.y ) : Q.x < 2.5 ? vec3( j.x, j.y, 0.0 ) : vec3( 0.0, j.y, j.x ) ) - o; float d2 = dot( to, to ), cp = - dot( to, nn ); if ( cp <= 0.0 ) continue;
+		float ar = 4.0 * Q.y * Q.z, om = min( ar * cp / ( d2 * sqrt( d2 ) ), 5.0 ) / 12.566371, L = P.w * om * float( skip ); if ( L < 0.002 ) continue; vec3 u = to / sqrt( d2 );
+		if ( march( o, u, sqrt( d2 ) - cs * 1.3, 220, v, nr, ds ) ) continue;
+		sum += panelC * L; dir += u * L * dot( panelC, vec3( 0.2126, 0.7152, 0.0722 ) );
+	}
+	if ( lampD > 0.0 ) for ( int k = 0; k < lamps; k ++ ) { vec3 l = lamp[ k ].xyz - o; float q = dot( l, l ); if ( q > lamp[ k ].w * lamp[ k ].w ) continue; vec3 u = l / sqrt( q ); if ( march( o, u, sqrt( q ) - cs * 1.5, 160, v, nr, ds ) ) continue; vec3 L = lampC[ k ] * lampD / max( q, 0.2 ) / 12.566371; sum += L; dir += u * dot( L, vec3( 0.2126, 0.7152, 0.0722 ) ); }
+	vec4 now = which == 0 ? vec4( sum, 1.0 ) : vec4( dir, dot( sum, vec3( 0.2126, 0.7152, 0.0722 ) ) );
+	outC = mix( now, which == 0 ? texelFetch( pA, c, 0 ) : texelFetch( pB, c, 0 ), keep );
+}`;
+// per map: the box to light, the size of a cube, the sky it sees, the sun, how strongly it all comes out
+const GI_MAPS = {
+  range: { box: [-34, 34, 0, 11, -34, 34], cs: 0.4, sun: [31, 62, [1.0, 0.89, 0.74], 4.8], light: () => ({ top: [0.1, 0.17, 0.32], hor: [0.34, 0.36, 0.38], gnd: [0.1, 0.1, 0.09], sun: [4.8, 4.27, 3.55], gain: 1.2 }) },
+  office: { box: [-20.6, 20.6, 0, 2.98, -14.6, 14.6], cs: 0.2, sun: [15, 58, [1.0, 0.78, 0.55], 4.6], light: () => ({ top: [0.35, 0.5, 0.8], hor: [0.75, 0.8, 0.85], gnd: [0.2, 0.2, 0.2], sun: [4.6, 3.6, 2.5], panel: [1, 0.94, 0.85], gain: 1.75 }) },
+  library: { box: [-32.5, 32.5, 0, 11.02, -22.5, 22.5], cs: 0.46, sun: [38, 22, [1.0, 0.85, 0.66], 4.6], light: () => ({ top: [0.05, 0.06, 0.08], hor: [0.05, 0.06, 0.08], gnd: [0.02, 0.02, 0.02], sun: [4.6, 3.9, 3.0], panel: [0.82, 0.92, 1.05], lamps: [...[-24, -12, 0, 12, 24].map(x => ({ p: [x, 6.0, 0], c: [62, 42, 22], far: 26 })), ...[-1, 1].flatMap(s => [-24, -8, 8, 24].map(x => ({ p: [x, 6.9, s * 20.9], c: [15, 9.5, 4.6], far: 14 })))], lampD: 1, gain: 3 }) },
+  street: { box: [-44, 44, 0, 7.5, -34, 34], cs: 0.5, sun: [38, 62, [1.0, 0.88, 0.72], 3.5], light: () => NIGHT_BASE
+    ? { top: [0.004, 0.0055, 0.011], hor: [0.007, 0.008, 0.012], gnd: [0, 0, 0], sun: [0.22, 0.26, 0.38], lamps: [...STREET.lamps.filter(l => l.userData.lit).map(l => ({ p: l.position.toArray(), c: [46, 29, 13], far: 22 })), ...MAP.group.children.filter(l => l.isPointLight && !STREET.lamps.includes(l)).map(l => ({ p: l.position.toArray(), c: l.color.toArray().map(v => v * l.intensity * 0.5), far: l.distance }))], lampD: 0.5, gain: 1.4 }
+    : { top: [0.1, 0.17, 0.32], hor: [0.34, 0.36, 0.38], gnd: [0.1, 0.1, 0.09], sun: [3.5, 3.08, 2.5], gain: 1.15 } },
+};
+let giMat = null, giScene = null, giCamO = null;
+function giTarget(n) {
+  const t = new THREE.WebGL3DRenderTarget(n[0], n[1], n[2], { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RGBAFormat });
+  t.texture.type = THREE.HalfFloatType; t.texture.format = THREE.RGBAFormat; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; t.texture.generateMipmaps = false; return t;
+}
+function giClear() { const r = GI.run; if (r) { for (const t of [r.A, r.B, r.A2, r.B2]) if (t) t.dispose(); r.vox.dispose(); } GI.run = null; GI.on = false; GI.u.giOn.value = 0; GI.u.giOccN.value = 0; }
+function giBuild(id) {
+  giClear(); const D = GI_MAPS[id]; if (!D || !renderer.capabilities.isWebGL2) return;
+  try {
+    const cs = D.cs * (TOUCH ? 1.7 : 1), b = D.box, n = [0, 1, 2].map(i => Math.ceil((b[i * 2 + 1] - b[i * 2]) / cs)), min = [b[0], b[2] + 0.02 - cs, b[4]]; n[1] += 1;
+    if (!giMat) {
+      giMat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, vertexShader: 'in vec3 position; void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader: GI_TRACE,
+        uniforms: { vox: { value: null }, pA: { value: null }, pB: { value: null }, n: { value: new THREE.Vector3() }, vMin: { value: new THREE.Vector3() }, cs: { value: 1 }, layer: { value: 0 }, round_: { value: 0 }, keep: { value: 0 }, which: { value: 0 }, rays: { value: 32 }, skyTop: { value: new THREE.Vector3() }, skyHor: { value: new THREE.Vector3() }, skyGnd: { value: new THREE.Vector3() }, sunDir: { value: new THREE.Vector3() }, sunCol: { value: new THREE.Vector3() }, lamp: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, lampC: { value: Array.from({ length: 16 }, () => new THREE.Vector3()) }, lamps: { value: 0 }, lampD: { value: 0 }, panels: { value: 0 }, blur: { value: 0 }, panelT: { value: null }, panelC: { value: new THREE.Vector3(1, 1, 1) } } });
+      giScene = new THREE.Scene(); const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), giMat); q.frustumCulled = false; giScene.add(q); giCamO = new THREE.Camera();
+    }
+    const vox = giVoxels(MAP.group, { min, n, cs });
+    GI.run = { id, D, n, min, cs, vox, A: giTarget(n), B: giTarget(n), A2: giTarget(n), B2: giTarget(n), round: 0, which: 0, layer: 0, rounds: TOUCH ? 6 : 14, rays: TOUCH ? 16 : 32 };
+    const U = giMat.uniforms; U.vox.value = vox; U.n.value.set(...n); U.vMin.value.set(...min); U.cs.value = cs; U.rays.value = GI.run.rays;
+    Object.assign(GI.u.giMin, { value: new THREE.Vector3(...min) }); GI.u.giInv.value.set(1 / (n[0] * cs), 1 / (n[1] * cs), 1 / (n[2] * cs)); GI.u.giCell.value = cs;
+    { const k = Math.max(1, GI.glow.length), F = new Float32Array(k * 8); GI.glow.forEach((g, i) => { F.set([...g.p, g.i], i * 4); F.set([g.face, g.hu, g.hv, 0], (k + i) * 4); }); if (U.panelT.value) U.panelT.value.dispose(); const t = U.panelT.value = new THREE.DataTexture(F, k, 2, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; }
+    giLit();
+  } catch (e) { console.warn('bounced light unavailable', e); giClear(); }
+}
+// what's shining now (the sky, the sun, the lamps): starts the rays over from the light it already has
+function giLit() {
+  const r = GI.run; if (!r) return; const U = giMat.uniforms, L = r.D.light();
+  U.skyTop.value.set(...L.top); U.skyHor.value.set(...L.hor); U.skyGnd.value.set(...L.gnd); U.sunDir.value.copy(SUN_DIR); U.sunCol.value.set(...(L.sun || [0, 0, 0]));
+  const ls = (L.lamps || []).slice(0, 16); U.lamps.value = ls.length; U.lampD.value = L.lampD || 0; ls.forEach((l, i) => { U.lamp.value[i].set(...l.p, l.far || 30); U.lampC.value[i].set(...l.c); });
+  U.panels.value = L.panel === null ? 0 : GI.glow.length; U.panelC.value.set(...(L.panel || [1, 1, 1]));
+  GI.u.giGain.value = L.gain ?? 1; GI.u.giSpec.value = L.spec ?? 1; r.round = r.which = r.layer = 0; r.done = false; if (!r.A2) { r.A2 = giTarget(r.n); r.B2 = giTarget(r.n); }
+}
+function giTick(all) {
+  const r = GI.run; if (!r || r.done) return;
+  const U = giMat.uniforms, was = renderer.getRenderTarget(), tm = renderer.toneMapping, per = all ? 1e9 : Math.max(1, Math.round((TOUCH ? 12000 : 60000) / (r.n[0] * r.n[1]))); renderer.toneMapping = THREE.NoToneMapping;   // (a small, fixed amount a frame)
+  for (let k = 0; k < per && !r.done; k++) {
+    U.pA.value = r.A.texture; U.pB.value = r.B.texture; U.which.value = r.which; U.layer.value = r.layer; U.round_.value = r.round + (r.seed || 0); U.keep.value = r.round ? 1 - Math.max(1 / (r.round + 1), 0.1) : 0; U.blur.value = r.round >= r.rounds ? 1 : 0;
+    renderer.setRenderTarget(r.which ? r.B2 : r.A2, r.layer); renderer.render(giScene, giCamO);
+    if (++r.layer >= r.n[2]) {
+      r.layer = 0;
+      if (++r.which > 1) {
+        r.which = 0; [r.A, r.A2] = [r.A2, r.A]; [r.B, r.B2] = [r.B2, r.B]; GI.u.giA.value = r.A.texture; GI.u.giB.value = r.B.texture; r.round++;
+        if (!GI.on && r.round >= 1) { GI.on = true; }
+        if (r.round >= r.rounds + 2) { r.done = true; for (const k of ['A2', 'B2']) { r[k].dispose(); r[k] = null; } }
+      }
+    }
+  }
+  renderer.toneMapping = tm; renderer.setRenderTarget(was);
+}
+// ---- the people nearest you, as balls that get in the light's way ----
+const GI_BALLS = [['pelvis', 0.17], ['chest', 0.19], ['shinL', 0.09], ['shinR', 0.09], ['footL', 0.075], ['footR', 0.075]];
+function giPeople() {
+  const U = GI.u; if (!GI.on || GFX.level === 'balanced') { U.giOccN.value = 0; return; }
+  const near = []; for (const d of dummies) { const p = d.parts && d.parts[0] && d.parts[0].body.position; if (!p) continue; const q = (p.x - camera.position.x) ** 2 + (p.z - camera.position.z) ** 2; if (q < 400) near.push([q, d]); }
+  near.sort((a, b) => a[0] - b[0]); let k = 0;
+  for (const [, d] of near.slice(0, 4)) for (const [n, r] of GI_BALLS) { const p = d.parts[J[n]].body.position; U.giOcc.value[k++].set(p.x, p.y, p.z, r); }
+  U.giOccN.value = k;
+}
+// the frame's own light: the world's, then the gun in your hands lit by the same cell you're standing in
+function giFrame() { giTick(false); giPeople(); GI.u.giOn.value = GI.on ? 1 : 0; }
+function giHands(on) { const U = GI.u; if (!GI.on) return; if (on) { U.giOn.value = 2; U.giCam.value.copy(camera.position); U.giRot.value.setFromMatrix4(camera.matrixWorld); } else U.giOn.value = 1; }
+
 const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TOUCH ? 1.25 : 1.5));
@@ -1085,6 +1303,17 @@ function followSun() {
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 160);
 }
 
+// each map has its own hour: turn the sun, and the sky with it
+let SUN_AT = '';
+function aimSun([elev, az, c, I]) {
+  const key = elev + ',' + az; sun.color.setRGB(...c); sun.intensity = I; if (key === SUN_AT) return; SUN_AT = key;
+  SUN_DIR.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
+  _LX.crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize(); _LY.crossVectors(SUN_DIR, _LX).normalize();
+  const es = envScene.children.find(o => o.material && o.material.defines && o.material.defines.SKYLIGHT);
+  for (const m of [sky.material, es && es.material]) if (m) m.uniforms.sunPosition.value.copy(SUN_DIR);
+  skyCubeCam.update(renderer, skyScene); const old = skyEnv; skyEnv = skyPmrem.fromScene(envScene, 0.015, 0.1, 400).texture; if (old) old.dispose();
+}
+
 // ---- graphics quality: High adds ambient occlusion (soft contact shade in corners and under bodies) and sharper shadows ----
 const GFX = { level: TOUCH ? 'balanced' : 'high', auto: true, slowT: 0, slowN: 0 };
 try { const q = localStorage.getItem('ragdoll-city-gfx'); if (q === 'high' || q === 'balanced' || q === 'ultra') { GFX.level = q; GFX.auto = false; } } catch (e) { /* storage blocked */ }
@@ -1131,6 +1360,7 @@ function applyQuality(level, save) {
   document.querySelectorAll('[data-gfx]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gfx === level)));
 }
 function renderWorld() {
+  giFrame();
   if (composer && GFX.level !== 'balanced') composer.render();
   else { renderer.setRenderTarget(null); renderer.clear(); renderer.render(scene, camera); }
 }
@@ -5541,7 +5771,7 @@ function officeMats() {
   if (!L) return { carpet: WMT.carpet, marble: OMT.tile, ktile: WMT.vinyl, paint: OMT.paint, ceil: null, conc: OMT.column, veneer: OMT.oak, walnut: OMT.oak, fabric: OMT.fabric, sofa: OMT.sofa, sofa2: OMT.sofa2, brushed: OMT.lift, accent: OMT.accent, white: OMT.white };
   const M = (t, o) => libMat(L, t, o);
   return (OFFICE.mats = {
-    carpet: M('Fabric030', { color: '#8a9099' }), marble: M('Marble012', { color: '#ece9e4' }), ktile: M('Tiles040', { color: '#d9d7d2' }),
+    carpet: M('Fabric030', { color: '#c3c7cc' }), marble: M('Marble012', { color: '#ece9e4' }), ktile: M('Tiles040', { color: '#d9d7d2' }),
     paint: M('Plaster001', { color: '#e6e2da' }), ceil: M('OfficeCeiling001', { color: '#e8e6e0', emissive: new THREE.Color('#d8d4cc'), emissiveIntensity: 0.34 }),
     conc: M('Concrete034', { color: '#d2cdc5' }), veneer: M('Wood049', { color: '#d8c8b4' }), walnut: M('Wood066'), accent: M('Wood066', { color: '#b89c84' }),
     fabric: M('Fabric030', { color: '#8d929a' }), sofa: M('Fabric023', { color: '#6a7f9a' }), sofa2: M('Fabric030', { color: '#b9b0a2' }),
@@ -5567,19 +5797,13 @@ function poolTex() {
   if (!OF_POOL_TEX) { const [c, x] = mkCanvas(128); const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 128); OF_POOL_TEX = toTex(c); }
   return OF_POOL_TEX;
 }
+// (nothing you see: the roof's shadow, let down a hand's width, or low sun creeps in along the tops of the walls)
+function roofShade(x0, x1, z0, z1, y) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.3, z1 - z0), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide })); m.position.set((x0 + x1) / 2, y - 0.12 + 0.15, (z0 + z1) / 2); m.castShadow = true; m.userData.noGI = true; m.renderOrder = -1; mapAdd(m);
+}
 function officeLight(H) {
-  OF_AREA.length = 0; poolTex();
-  const spots = []; for (let x = OFC.x0 + 1.5; x < OFC.x1; x += 3) for (let z = OFC.z0 + 1.5; z < OFC.z1; z += 3) spots.push([x, z]);
-  const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.4, 3.8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: OF_POOL_TEX, color: new THREE.Color().setRGB(0.22, 0.205, 0.18), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), spots.length);
-  const o = new THREE.Object3D(); spots.forEach(([x, z], i) => { o.position.set(x, 0.014, z); o.updateMatrix(); pool.setMatrixAt(i, o.matrix); });
-  pool.renderOrder = 1; mapAdd(pool);
-  if (TOUCH) return;
-  if (!RECT_INIT) { RectAreaLightUniformsLib.init(); RECT_INIT = true; }
-  for (const [x, z] of spots) {
-    if (Math.round((x - OFC.x0 - 1.5) / 3) % 2 || Math.round((z - OFC.z0 - 1.5) / 3) % 2) continue;
-    const l = new THREE.RectAreaLight('#fff1dc', 45, 0.6, 1.2); l.position.set(x, H - 0.04, z); l.lookAt(x, 0, z); mapAdd(l); OF_AREA.push(l);
-  }
-  officeLightLevel();
+  roofShade(OFC.x0 - 0.3, OFC.x1 + 0.3, OFC.z0 - 0.3, OFC.z1 + 0.3, H); OF_AREA.length = 0;
+  for (let x = OFC.x0 + 1.5; x < OFC.x1; x += 3) for (let z = OFC.z0 + 1.5; z < OFC.z1; z += 3) giPanel(x - 0.3, x + 0.3, H - 0.03, H - 0.03, z - 0.6, z + 0.6, 0, 15);
 }
 function officeLightLevel() { const on = GFX.level !== 'balanced'; for (const l of OF_AREA) l.visible = on; }   // (switching quality rebuilds the shaders once; that's a settings change, not play)
 function buildOffice() {
@@ -5900,7 +6124,9 @@ function buildLibrary() {
   plane(L.x0, L.x1, L.z0, L.z1, H - 0.01, LM.ceil, 3, true);
   for (let x = L.x0; x <= L.x1; x += 4) plaster.push([0.4, 0.5, L.z1 - L.z0, x, H - 0.25, 0]);
   for (let z = L.z0 + 2; z < L.z1; z += 4) plaster.push([L.x1 - L.x0, 0.5, 0.4, 0, H - 0.25, z]);
-  for (let x = -24; x < 24; x += 4) for (const z of [-2, 2]) sky.push([3.5, 0.02, 3.5, x + 2, H - 0.06, z]);
+  for (let x = -24; x < 24; x += 4) for (const z of [-2, 2]) { sky.push([3.5, 0.02, 3.5, x + 2, H - 0.06, z]); giPanel(x + 0.25, x + 3.75, H - 0.1, H - 0.1, z - 1.75, z + 1.75, 0, 2.6); }
+  for (const o of clere) { giPanel(o.a, o.b, o.y0, o.y1, L.z0 - 0.05, L.z0 - 0.05, 1, 2.2); giPanel(o.a, o.b, o.y0, o.y1, L.z1 + 0.05, L.z1 + 0.05, 2, 2.2); }
+  for (const o of ends) { giPanel(L.x0 - 0.05, L.x0 - 0.05, o.y0, o.y1, o.a, o.b, 3, 2.2, 6); giPanel(L.x1 + 0.05, L.x1 + 0.05, o.y0, o.y1, o.a, o.b, 4, 2.2, 6); }
   // ---- the galleries: a slab on columns, boards on top, a walnut balustrade along the edge with gaps at the stairs ----
   for (const s of [-1, 1]) {
     const zW = s * L.z1, zE = s * GE, za = Math.min(zW, zE), zb = Math.max(zW, zE);
@@ -6011,16 +6237,19 @@ function buildLibrary() {
     const ch = prop('Chandelier_01', x, 0, 0, { y: 5.4, s: 3.2, solid: false });
     const top = ch ? ch.max.y : 7.2; const g = new THREE.CylinderGeometry(0.025, 0.025, H - 0.5 - top, 6); g.translate(x, (H - 0.5 + top) / 2, 0); brassG.push(g);
     if (!ch) { const b = new THREE.SphereGeometry(0.35, 12, 8); b.translate(x, 6.8, 0); bulbs.push(b); }
-    lampPools.push([x, 0.014, 0, 9]);
   }
   // ---- everything merged by material ----
   if (books.length) mergedGeos(books, LM.books, false);
   if (walnutG.length) mergedGeos(walnutG, LM.walnut, true);
   if (brassG.length) mergedGeos(brassG, LM.brass, true);
   if (shades.length) mergedGeos(shades, LM.shade, true);
-  if (bulbs.length) mergedGeos(bulbs, LM.bulb, false);
   mergedBoxes(walnut, LM.walnut, true, 1.2); mergedBoxes(oak, LM.oak, true, 1.2); mergedBoxes(stone, LM.stone, true, 1.5); mergedBoxes(plaster, LM.plaster, false, 2);
   mergedBoxes(brass, LM.brass, false); mergedBoxes(dark, WMT.dark, false); mergedBoxes(frames, OMT.frame, false);
+  // a lamp in the ceiling of every other alcove under the galleries: with only the windows they were caves
+  for (const s of [-1, 1]) for (let x = -28; x <= 28; x += 8) { const z = s * 19.4, b = new THREE.BoxGeometry(0.6, 0.05, 0.6); b.translate(x, GY - 0.28, z); bulbs.push(b); giPanel(x - 0.3, x + 0.3, GY - 0.32, GY - 0.32, z - 0.3, z + 0.3, 0, 46); }
+  // and sconces along the gallery walls, between the windows
+  for (const s of [-1, 1]) for (const x of [-24, -8, 8, 24]) { const b = new THREE.BoxGeometry(0.16, 0.26, 0.12); b.translate(x, 7.0, s * (L.z1 - 0.12)); bulbs.push(b); brass.push([0.22, 0.05, 0.16, x, 6.84, s * (L.z1 - 0.08)]); }
+  if (bulbs.length) mergedGeos(bulbs, LM.bulb, false);
   mergedBoxes(glass, OMT.ext, false).renderOrder = 2; mergedBoxes(sky, LM.sky, false);
   libraryLight(H, chand, lampPools);
   MAP.batch = false;
@@ -6029,15 +6258,11 @@ function buildLibrary() {
 }
 // the light: the skylight and the chandeliers as real lights on High and Ultra (a few, set once), soft pools under every lamp everywhere
 function libraryLight(H, chand, lampPools) {
+  roofShade(LIB.x0 - 0.4, LIB.x1 + 0.4, LIB.z0 - 0.4, LIB.z1 + 0.4, H);
   OF_AREA.length = 0;
   const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: poolTex(), color: new THREE.Color().setRGB(0.26, 0.2, 0.12), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), lampPools.length);
   const o = new THREE.Object3D(); lampPools.forEach(([x, y, z, r], i) => { o.position.set(x, y, z); o.scale.set(r, 1, r); o.updateMatrix(); pool.setMatrixAt(i, o.matrix); });
   pool.renderOrder = 1; mapAdd(pool);
-  if (TOUCH) return;
-  if (!RECT_INIT) { RectAreaLightUniformsLib.init(); RECT_INIT = true; }
-  for (let x = -20; x <= 20; x += 8) { const l = new THREE.RectAreaLight('#f4f1ea', 14, 7.5, 7.5); l.position.set(x, H - 0.1, 0); l.lookAt(x, 0, 0); mapAdd(l); OF_AREA.push(l); }
-  for (const x of [chand[1], chand[2], chand[3]]) { const l = new THREE.PointLight('#ffcf8a', 22, 16, 1.6); l.position.set(x, 6.2, 0); mapAdd(l); OF_AREA.push(l); }
-  officeLightLevel();
 }
 // indoors: warm lamps, a bright skylight overhead and windows high up
 let LIB_ENV = null;
@@ -6449,7 +6674,7 @@ function buildStreet() {
     if (prop('street_lamp_01', x, z, s > 0 ? Math.PI : 0, { kind: 'pole', solid: false })) { top = 3.55; addStaticBox(x - 0.1, x + 0.1, 0, 3.6, z - 0.1, z + 0.1, null, { kind: 'pole' }); }
     else addLamp(x, s * 5.7, s > 0 ? Math.PI : 0);
     if (!lit) continue;
-    const l = new THREE.PointLight('#ffb15a', 80, 24, 1.6); l.position.set(x, top - 0.05, z); l.userData.on = 80;
+    const l = new THREE.PointLight('#ffb15a', 55, 24, 1.6); l.position.set(x, top - 0.05, z); l.userData.on = 55;
     const glow = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(4, 2.4, 1.1) })); l.add(glow);
     mapAdd(l); STREET.lamps.push(l);
   }
@@ -6847,6 +7072,7 @@ function startNight(ch = nightSaved()) {
   // the street gets darker every night: fewer windows lit, fewer streetlights, a weaker torch
   STR_MT.lit.emissiveIntensity = [0.9, 0.7, 0.45, 0.2, 0.05][NIGHT.ch];
   STREET.lamps.forEach((l, k) => { const on = k < [3, 3, 2, 2, 1][NIGHT.ch]; l.intensity = on ? l.userData.on : 0; l.userData.lit = on; l.children[0].visible = on; });
+  giBuild('street');
   NIGHT.torchI = NIGHT.torch.intensity = 70 * (1 - NIGHT.ch * 0.08);
   if (C.gun) NIGHT.items.push(nightItem('gun', nightAt(C.gun)));
   for (const n of C.notes) NIGHT.items.push(Object.assign(nightItem('note', nightAt(n.at)), { text: n.text }));
@@ -6858,7 +7084,7 @@ function startNight(ch = nightSaved()) {
 function nightEnd() {
   if (!NIGHT.on) return;
   NIGHT.on = false; document.body.classList.remove('night');
-  nightLights(false); nightAmbience(false);
+  nightLights(false); nightAmbience(false); giLit();
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { }
   for (const o of NIGHT.objs) nightDrop(o); NIGHT.objs.length = 0; NIGHT.props.length = 0;
   if (NIGHT.hunter) { NIGHT.hunter = null; }
@@ -7139,7 +7365,7 @@ function clearMap() {
 const POROUS = [];
 function carpetAt(x, z) { let r = false; for (const q of POROUS) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) { if (q.out) return false; r = true; } return r; }
 function buildMap(id) {
-  clearMap(); POROUS.length = 0;
+  clearMap(); POROUS.length = 0; GI.glow.length = 0;
   if (MAP.id === 'world' && id !== 'world') tkLeave();
   MAP.id = id; MAP.group = new THREE.Group(); scene.add(MAP.group); rngS = 20261016; MAP.canal = null;
   setGrid(id); setupStores(id); MAP.chunked = id === 'world';
@@ -7154,10 +7380,12 @@ function buildMap(id) {
   MAP.group.traverse(o => { if (!o.userData.dynamic) o.matrixAutoUpdate = false; });   // (static: no need to rebuild its matrices every frame)
   scene.fog.density = MAP.fog;
   if (MAP.chunked) detailTick(1);
+  if (GI_MAPS[id] && GI_MAPS[id].sun) aimSun(GI_MAPS[id].sun);
   // indoors: lit by the hall, not the open sky; the haze is the hall's dust, not the sky's blue
   scene.environment = id === 'warehouse' ? warehouseEnv() : id === 'office' ? officeEnv() : id === 'library' ? libraryEnv() : skyEnv;
   scene.fog.color.copy(id === 'warehouse' ? WH_FOG : id === 'office' ? OF_FOG : id === 'library' ? LIB_FOG : HAZE);
   if (id === 'world') tkEnter();
+  giBuild(id);
 }
 buildMap('range');   // the Sandbox is the only map
 
@@ -18125,7 +18353,7 @@ function frame(now) {
   if (!testPause) {
     followSun(); corpsesTick();
     { const t = performance.now(); renderWorld(); PERF.rend += performance.now() - t; }
-    if (playing && !riding && !player.dead) { renderer.clearDepth(); renderer.render(vmScene, vmCam); }
+    if (playing && !riding && !player.dead) { renderer.clearDepth(); giHands(true); renderer.render(vmScene, vmCam); giHands(false); }
     drawLens(now);
     hud(now);
   }
