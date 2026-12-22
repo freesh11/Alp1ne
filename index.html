@@ -8212,10 +8212,10 @@ class Dummy {
     this.rx = null; this.cradle = 0; this.hobble = null; this.legStyle = null; this.deck = null; this.sitHold = false; this.dieSpin = 0; this.dieReach = false;
     this.bloodLost = 0; this.shockK = 0; this.hab = 0; this.habT = -9; this.lastHeard = -99; this.unaware = null; this.freezeT = 0;
     this.sag = 0; this.sagRoll = 0; this.giveOut = null; this.balW = 0; this.balE = 0; this.balOver = 0; this.balDir = { x: 0, z: 1 };
-    this.helped = false; this.helpV = null; this.gasp = null; this.gaspAt = 0; this.sinking = false; this.contagT = Math.random() * 0.25; this.downAt = -99; this.backing = 0; this.windW = 0; this.coverRun = false; this.duckW = 0;
+    this.helped = false; this.helpV = null; this.slack = null; this.ml = new Float64Array(NJ).fill(1); this.sinking = false; this.contagT = Math.random() * 0.25; this.downAt = -99; this.backing = 0; this.windW = 0; this.coverRun = false; this.duckW = 0;
     // balance: shove from hits, how close it is to going over, and ground-mode (falling / writhing / dying throes)
     this.push = { x: 0, z: 0 }; this.bal = 0; this.hold = 1; this.localMode = false; this.fallDir = { x: 0, z: 1 };
-    this.stunT = 0; this.writheDur = 2; this.throesDur = 0; this.throesStr = 0; this.deathStyle = 'fwd'; this.topple = null; this.fallSup = 0;
+    this.stunT = 0; this.writheDur = 2; this.throesDur = 0; this.deathStyle = 'fwd'; this.topple = null; this.fallSup = 0;
     // injuries that last: wounds bleed and slow it down; getting up and crawling are earned, not free
     this.wounds = []; this.inj = { L: 0, R: 0, T: 0, A: 0, bleed: 0 }; this.stamina = 1; this.attempts = 0; this.downNeed = 3;
     this.gu = null; this.crawl = null; this.legMul = 1; this.lastStumble = 0;
@@ -8684,7 +8684,7 @@ class Dummy {
     // a paralysing or crippling wound drops it where it stands
     if (fx.drop && !this.localMode && (this.state === 'stand' || this.state === 'kneel')) {
       this.startClutch(part, point, seg.c.x >= 0 ? 1 : -1, 3, aw);
-      if (this.dis.quad || this.dis.out) { this.fall(dir.x, dir.z, 0.15, 99, 0.3, { mode: 'limp' }); this.str = 0; }   // (out cold: no hands go out) else this.knockDown(this.dis.para ? 1.5 : 0.4);
+      if (this.dis.quad || this.dis.out) { this.fall(dir.x, dir.z, 0.15, 99, 0.3, { mode: 'limp' }); this.str = 0; } else this.knockDown(this.dis.para ? 1.5 : 0.4);
       return;
     }
     const clutchDur = 1.9 + this.pain * 3;
@@ -8861,9 +8861,10 @@ class Dummy {
   knockDown(stun = 0) {
     if (this.localMode || this.state === 'dying' || this.state === 'dead' || this.state === 'throes') { if (stun) this.stunT = Math.max(this.stunT, stun); return; }
     const v = this.parts[0].body.velocity;
-    let dx = v.x, dz = v.z, L = Math.hypot(dx, dz);
-    if (L < 0.2) { dx = Math.sin(this.root.yaw); dz = Math.cos(this.root.yaw); L = 1; }
-    this.fall(dx / L, dz / L, 0, stun);
+    let dx = v.x, dz = v.z, L = Math.hypot(dx, dz); const pl = Math.hypot(this.push.x, this.push.z);
+    if (L < 0.6 && pl > 0.08) { dx = this.push.x; dz = this.push.z; L = pl; }                 // (the way it was hit)
+    if (L < 0.2 && pl <= 0.08) { dx = Math.sin(this.root.yaw); dz = Math.cos(this.root.yaw); L = 1; }
+    this.fall(dx / (L || 1), dz / (L || 1), 0, stun);
   }
   // past the point of no return: a few desperate steps and flailing arms before it goes over
   beginTopple() {
@@ -8882,7 +8883,7 @@ class Dummy {
     this.str = Math.min(this.str, 0.45); this.settle = 0; this.topple = null; this.fallSup = opts.mode === 'limp' ? 0 : 0.22;
     this.writheDur = 1.2 + this.pain * 2.5 + Math.random();
     this.downNeed = 2 + this.pain * 3 + (100 - this.hp) / 25 + this.attempts * 1.5 + Math.random() * 1.5;
-    this.gu = null; this.crawl = null; this.shock = null; this.startle = null;
+    this.gu = null; this.crawl = null; this.shock = null; this.startle = null; this.slack = null;
     this.fear = Math.min(1, this.fear + 0.25);
     // Only a real blow (a car, a blast) adds speed to the body. Anything else (shot, tripped, off balance, dying) goes down
     // with just the speed it already had: the legs stop holding it and gravity takes it over, slowly at first, as a person does
@@ -8892,10 +8893,13 @@ class Dummy {
     const pf = this.parts[J.pelvis].body.quaternion.vmult(_fwZ), back = pf.x * dx + pf.z * dz < -0.3;
     const mode = opts.mode || (hs > 2.5 ? 'tumble' : back ? 'back' : 'catch');
     this.fb = { mode, t: 0, hit: false, hitT: 0, dir: { x: dx, z: dz }, dying: !!opts.dying, roll: 0, side: Math.random() < 0.5 ? 1 : -1 };
+    if (mode === 'limp' || stun > 0) this.goSlack(0.03, this.throesHead && !this.alive ? 0.14 : 0.38);
     if (mode === 'knees') {                                                                // sinks onto its knees first; over it goes from there
       this.fallSup = 0.3; for (const p of this.parts) { p.body.velocity.x *= 0.3; p.body.velocity.z *= 0.3; } return; }
     if (impact) this.tipOver(dx, dz, om ?? 0.6 + Math.random() * 0.4 + Math.min(1.2, speed * 0.4) + (mode === 'tumble' ? 0.6 : 0));
-    else this.tipOver(dx, dz, Math.min(om ?? 0.2, 0.25) * (0.8 + Math.random() * 0.4));   // (a lean, to pick which way: the rest is gravity)
+    else if (mode === 'limp') { const a = (Math.random() - 0.5) * 1.6, c = Math.cos(a), n = Math.sin(a), tw = (Math.random() - 0.5) * 3;   // (never quite the way it was pushed, and turning as it goes)
+      this.tipOver(dx * c - dz * n, dx * n + dz * c, 0.25 + Math.random() * 0.75); for (const k of ['abdomen', 'chest', 'head']) this.parts[J[k]].body.angularVelocity.y += tw; }
+    else this.tipOver(dx, dz, 0.5 + Math.random() * 0.5);   // (a lean, to pick which way: the rest is gravity)
   }
   // tripped while running (a foot caught on something, or a leg shot out from under it): over it goes with all its speed;
   // then, like the sprinter who fell off the start, it scrambles straight back up and runs on the way it was going
@@ -8940,7 +8944,37 @@ class Dummy {
     for (const n of ['pelvis', 'abdomen', 'chest', 'head']) { const av = this.parts[J[n]].body.angularVelocity; av.x += lx * acc; av.y += ly * acc; av.z += lz * acc; }
   }
   toThroes() {
-    this.fb = null; this.setState('throes'); this.localMode = true; this.throesStr = this.throesDur > 0 ? 0.2 : 0; this.str = this.throesStr; this.gravSup = 1; this.legMul = 1; this.armMul = 1;
+    this.fb = null; this.setState('throes'); this.localMode = true; this.gravSup = 1; this.legMul = 1; this.armMul = 1; if (!this.slack) this.goSlack(0.05, 0.3);
+  }
+  // The muscles let go: from here on nothing holds a pose. Each one quits at its own moment (between lo and hi seconds), holding
+  // until then only whatever angle it was really at, so one knee goes before the other and no two people fold the same way.
+  goSlack(lo, hi) {
+    if (this.state !== 'fall' || (this.fb && this.fb.hit)) this.gripFeet(false);
+    const late = this.legHurt ? -this.legHurt : Math.random() < 0.5 ? 1 : -1, hold = 0.2 + Math.random() * 0.8;      // (one leg goes on holding a moment: it's what the body swings round and topples over)
+    this.slack = { t: 0, q: this.parts.map((p, i) => this.jointQ(i, new THREE.Quaternion())), tau: this.parts.map((p, i) => lo + Math.random() * (hi - lo) + (SEGS[i].zone !== 'leg' ? 0 : (hi > 0.3 ? 0.06 : 0.04) + (SEGS[i].side === late ? hold * hi : 0))), acts: [], next: 0.1 + Math.random() * 0.4 };
+  }
+  // the angle a joint is really at
+  jointQ(i, out) {
+    const b = this.parts[i].body.quaternion; if (!i) return out.set(b.x, b.y, b.z, b.w);
+    const a = this.parts[SEGS[i].pi].body.quaternion; return out.set(-a.x, -a.y, -a.z, a.w).multiply(_pfq.set(b.x, b.y, b.z, b.w));
+  }
+  // what a dying body still does: a movement starts from however the limb is lying, works for a moment, and drops again
+  slackPose(dt) {
+    const k = this.slack; k.t += dt; this.off.set(0, 0, 0); this.ikLocal = null;
+    for (let i = 0; i < NJ; i++) { this.ml[i] = Math.max(0, 1 - (k.t / k.tau[i]) ** 2); this.q[i].copy(k.q[i]); }
+    const P0 = this.parts[0].body.position, left = this.state === 'throes' && P0.y - groundY(P0.x, P0.z, P0.y) < 0.4 ? this.throesDur - this.stateT : 0;
+    if (left > 0.3 && k.t > k.next) {
+      const fade = 0.45 + 0.55 * left / this.throesDur, sd = Math.random() < 0.5 ? 'L' : 'R', sg = sd === 'L' ? 1 : -1, r = this.throesHead ? 0 : Math.random(), v = 0.7 + Math.random() * 0.6;
+      const act = (o, dur, amp) => { for (const n in o) { const i = J[n], [x, y = 0, z = 0] = o[n]; k.acts = k.acts.filter(a => a.i !== i); k.acts.push({ i, t: 0, dur, amp: amp * fade, q: this.jointQ(i, new THREE.Quaternion()), d: new THREE.Quaternion().setFromEuler(_e.set(x * v, y * v, z * v)) }); } };
+      if (r < 0.3) act({ [['farm', 'shin', 'foot', 'uarm', 'thigh'][Math.floor(Math.random() * 5)] + sd]: [(Math.random() - 0.5) * 1.6] }, 0.12 + Math.random() * 0.14, 1.6);     // a twitch
+      else if (r < 0.52) act({ ['thigh' + sd]: [-0.9, 0, 0.15 * sg], ['shin' + sd]: [1.1] }, 1 + Math.random() * 0.9, 1.8);                       // draws a leg up; it slides out again
+      else if (r < 0.7) act({ ['uarm' + sd]: [-0.7, 0.2 * sg, 0.3 * sg], ['farm' + sd]: [-0.9] }, 0.8 + Math.random() * 0.9, 1.5);                // an arm drags across the floor
+      else if (r < 0.88) act({ chest: [-0.35], abdomen: [-0.25], head: [-0.5] }, 0.8 + Math.random() * 0.4, 1.6);                                   // a gasp: the chest heaves, the head goes back
+      else act({ head: [0.1, 0.8 * sg], chest: [0, 0.25 * sg] }, 0.9 + Math.random() * 0.5, 1);                                                   // the head turns
+      k.next = k.t + (0.15 + Math.random() * 0.75) / fade;
+    }
+    for (const a of k.acts) { a.t += dt; const e = Math.sin(Math.PI * Math.min(1, a.t / a.dur)); this.ml[a.i] = Math.max(this.ml[a.i], e * a.amp); this.q[a.i].copy(a.q).multiply(_pfq.identity().slerp(a.d, smooth(a.t / a.dur * 2))); }
+    k.acts = k.acts.filter(a => a.t < a.dur);
   }
   // tip over the feet (or knees): the body rotates as one piece toward (dx, dz), the low end staying put, instead of sinking straight down
   tipOver(dx, dz, om, on = 'foot') {                                            // (on: what it pivots over — its feet, or its knees when kneeling)
@@ -9088,12 +9122,13 @@ class Dummy {
     this.kneel = null; this.stagger = null; this.spin = null; this.doubleOver = null;
     const bled = zone === 'bleed';
     const gut = bled || zone === 'pelvis' || (part && part.seg.n === 'abdomen');
-    this.throesDur = zone === 'head' ? 0 : bled ? 8 + Math.random() * 6 : gut ? 5 + Math.random() * 4 : 2 + Math.random() * 2;   // (unconscious, the breathing goes on a while)
-    this.downAt = simTime; this.gaspAt = simTime + 1.5 + Math.random() * 2; this.gasp = null;
+    this.throesHead = zone === 'head';
+    this.throesDur = zone === 'head' ? Math.max(0, Math.random() * 4.5 - 1.5) : bled ? 8 + Math.random() * 6 : gut ? 5 + Math.random() * 4 : 2 + Math.random() * 2;   // (unconscious, the breathing goes on a while)
+    this.downAt = simTime; 
     this.gu = null; this.crawl = null; this.legMul = 1;
     if (part && zone !== 'head' && zone !== 'arm') this.startClutch(part, point, part.seg.c.x >= 0 ? 1 : -1, 6);
     // already on the ground: the last weak movements, then still
-    if (this.localMode || this.state === 'crawl' || this.state === 'getup') { this.localMode = true; this.setState('throes'); this.throesStr = zone === 'head' ? 0 : bled ? 0.14 : 0.22; this.str = this.throesStr; return; }
+    if (this.localMode || this.state === 'crawl' || this.state === 'getup') { this.slack = null; this.goSlack(0.05, zone === 'head' ? 0.12 : 0.4); this.toThroes(); return; }
     this.setState('dying');
     // How a person actually goes down: a jolt from the hit, then the knees give and the body drops onto them
     // (it doesn't topple stiff like a plank), then it slumps over the way it was going. Styles:
@@ -9118,7 +9153,7 @@ class Dummy {
     style = st2;
     if (this.dieSpin) for (const n of ['abdomen', 'chest', 'head']) { const b = this.parts[J[n]].body; b.wakeUp(); b.angularVelocity.y += this.dieSpin; }   // (turned round by the hit as it goes: a real spin, the feet twist with it)
     this.deathStyle = style;
-    this.dieT = { tr: zone === 'head' ? 0.02 : style === 'stagger' ? 0.45 + Math.random() * 0.45 : style === 'run' ? 0.05 : this.dieSpin ? 0.12 : this.dieReach ? 0.75 : style === 'sit' ? 0.3 : 0.1 + Math.random() * 0.15 };   // the jolt (a hard hit: a few steps back first)
+    this.dieT = { tr: zone === 'head' ? 0.02 : style === 'stagger' ? 0.45 + Math.random() * 0.45 : style === 'run' ? 0.05 : this.dieSpin ? 0.12 : this.dieReach ? 0.75 : style === 'sit' ? 0.2 : 0.02 + Math.random() * 0.08 };   // the jolt (a hard hit: a few steps back first)
     this.dieStr = zone === 'head' ? 0.6 : 0.85;
     this.str = this.dieStr; this.legMul = 1; this.gravSup = 1; this.armMul = 1;
     // which way it goes over: with the shove; forward when running or sinking to its knees; otherwise whichever way it was rocked
@@ -9307,7 +9342,7 @@ class Dummy {
         // the ground will be, elbows giving on contact; back: sits into it, chin tucked; tumble: curls up and rolls with its
         // momentum; knees: folds onto them, then pitches over; limp: out cold, it just folds.
         const fb = this.fb || (this.fb = { mode: 'catch', t: 0, hit: false, hitT: 0, dir: this.fallDir, dying: !this.alive, roll: 0, side: 1 });
-        fb.t += dt; this.stunT -= dt;
+        fb.t += dt; this.stunT -= dt; if (this.slack && this.alive && fb.mode !== 'limp' && this.stunT <= 0) this.slack = null;      // (it comes to on the way down)
         this.fallSup = Math.max(0, this.fallSup - dt * (fb.mode === 'knees' ? 0.8 : 0.9));
         // high in the air (off a ledge, thrown by a blast): filmed, a falling person turns over slowly with the arms
         // windmilling and the legs kicking, and nothing braces until it hits
@@ -9315,19 +9350,19 @@ class Dummy {
         this.airborne = air && pel.y - floorY > 0.7;
         const kneeY = Math.min(this.parts[J.shinL].body.position.y, this.parts[J.shinR].body.position.y) - floorY;
         if (!fb.hit && (chestY - floorY < 0.42 || pel.y - floorY < 0.3 || (fb.mode !== 'knees' && kneeY < 0.12 && fb.t > 0.15))) {
-          fb.hit = true; fb.hitT = fb.t;
+          fb.hit = true; fb.hitT = fb.t; if (fb.dying && !this.slack) this.goSlack(0.08, 0.45);          // (what it had left goes as it lands)
           { const pv = this.parts[0].body.velocity; if (fb.mode !== 'limp' && fb.mode !== 'knees' && (Math.hypot(pv.x, pv.z) > 2.6 || pv.y < -6)) { fb.mode = 'tumble'; const h = Math.hypot(pv.x, pv.z); if (h > 0.5) fb.dir = { x: pv.x / h, z: pv.z / h }; } }
           if (fb.mode === 'tumble') fb.roll = 0.75;                                       // momentum carries into a roll
         }
         // on its knees: a moment there, swaying, then over it goes
         if (fb.mode === 'knees' && (kneeY < 0.14 || fb.t > 1.1) && !fb.over) { fb.over = fb.t; }
-        if (fb.over && fb.t > fb.over + 0.35 + (fb.dying ? 0.2 : 0) && fb.mode === 'knees') { fb.mode = 'limp'; this.fallSup = 0; this.tipOver(fb.dir.x, fb.dir.z, 0.25, 'shin'); }
+        if (fb.over && fb.t > fb.over + 0.35 + (fb.dying ? 0.2 : 0) && fb.mode === 'knees') { fb.mode = 'limp'; this.goSlack(0.05, 0.45); this.fallSup = 0; this.tipOver(fb.dir.x, fb.dir.z, 0.25, 'shin'); }
         if (fb.roll > 0) this.rollAssist(fb, dt);
         // how hard the muscles work: reaching out on the way down, giving at the landing, the dying barely at all
         const conscious = this.alive && this.stunT <= 0;
         const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : fb.mode === 'limp' ? 0.03 : fb.dying ? (fb.mode === 'knees' ? 0.45 : 0.24) : air ? 0.32 : fb.mode === 'tumble' ? 0.42 : 0.6;
         const landed = fb.hit ? smooth((fb.t - fb.hitT) / 0.35) : 0;
-        this.str += (want * (1 - 0.45 * landed * (conscious ? 1 : 1.5)) - this.str) * Math.min(1, dt * 8);
+        this.str += (want * (1 - 0.45 * landed * (conscious ? 1 : 1.5)) - this.str) * Math.min(1, dt * 8); if (this.slack) this.str = 0.6;
         let maxV = 0; for (const p of this.parts) maxV = Math.max(maxV, p.body.velocity.length());
         const settled = fb.hit && fb.roll <= 0 && fb.t - fb.hitT > 0.3 && maxV < 1.3 && chestY < floorY + 0.55;
         if (fb.t > 0.3 && !this.airborne && (settled || fb.t > 3)) {
@@ -9338,10 +9373,10 @@ class Dummy {
       }
       case 'down': {
         // on the ground: curls up, holds the wound, rocks in pain. Stays down a while; the worse it's hurt, the longer.
-        this.stunT -= dt; this.groundRoll(dt);
+        this.stunT -= dt; this.groundRoll(dt); if (this.slack && this.stunT <= 0 && !this.dis.out && !this.dis.quad) this.slack = null;
         const grabbed = grab && grab.dummy === this, held = grabbed || simTime < (this.holdDown || 0);   // (or sat down / hit the deck: it stays put a while)
         const weakK = 0.45 + 0.55 * clamp(this.hp / 70, 0, 1);
-        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : grabbed ? 0.42 : (0.1 + 0.2 * Math.min(1, this.pain + 0.2) + (this.gw && this.gw.ev ? 0.15 : 0)) * weakK;
+        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : grabbed ? 0.42 : (0.1 + 0.2 * Math.min(1, this.pain + 0.2) + (this.gw && this.gw.ev ? 0.35 : 0)) * weakK;
         this.str += (want - this.str) * Math.min(1, dt * 3);
         if (this.dis.quad || this.dis.out) { this.str = Math.min(this.str, this.dis.out ? 0.03 : 0.06); break; }       // can't move anything below the neck
         if (this.sitHold && !grabbed && simTime < (this.holdDown || 0) && this.stateT > 0.8 && this.stunT <= 0 && !this.dis.para && !this.dis.hemi) {
@@ -9467,10 +9502,7 @@ class Dummy {
         break;
       }
       case 'throes':
-        this.str = this.throesDur > 0 ? this.throesStr * Math.max(0, 1 - this.stateT / this.throesDur) : 0; this.groundRoll(dt);
-        // agonal gasps: every few seconds a deep heave, head back, then nothing
-        if (this.throesDur > 4 && simTime > this.gaspAt && this.stateT < this.throesDur - 0.8) { this.gasp = { t: 0 }; this.gaspAt = simTime + 2.5 + Math.random() * 4.5; }
-        if (this.gasp) { this.gasp.t += dt; if (this.gasp.t > 0.9) this.gasp = null; else this.str = Math.max(this.str, 0.16 * Math.sin(Math.PI * this.gasp.t / 0.9)); }
+        this.str = 0.6;                                                       // (what each muscle does with it is slackPose's: mostly nothing)
         if (this.stateT >= this.throesDur) { this.setState('dead'); this.str = 0; for (const p of this.parts) { p.body.allowSleep = true; p.body.angularDamping = 0.6; p.body.linearDamping = 0.12; } }
         break;
       case 'dead': this.str = 0; break;
@@ -10363,9 +10395,11 @@ class Dummy {
   }
   buildGroundPose(dt) {
     const st = this.state, held = grab && grab.dummy === this, t = simTime, ph = this.trem;
-    const E = {}, A = (n, i, v) => { const e = E[n] || (E[n] = [0, 0, 0]); e[i] = (e[i] || 0) + v; };
+    const E = {}, D = {}, A = (n, i, v) => { const e = D[n] || (D[n] = [0, 0, 0]); e[i] += v; };
+    let lieW = 1;                                                              // how much of the set shape it pulls itself into (1: all of it)
     const fb = st === 'fall' ? this.fb : null;
-    let back = false;
+    let back = false; this.ml.fill(1);
+    if (this.slack && !this.fence) { this.slackPose(dt); return; }
     if (fb) {
       const ft = fb.t, pq = this.parts[J.pelvis].body.quaternion, pf = pq.vmult(_fwZ);
       back = fb.mode === 'back' || (fb.mode === 'catch' && pf.x * fb.dir.x + pf.z * fb.dir.z < -0.35);
@@ -10392,12 +10426,10 @@ class Dummy {
         Object.assign(E, { thighL: [-1.55 * k], thighR: [-1.45 * k], shinL: [2.0 * k], shinR: [1.9 * k], abdomen: [0.75 * k, 0, -0.15 * sd * k], chest: [0.45 * k, -0.25 * sd * k, 0], head: [0.75 * k, -0.5 * sd * k, 0.2 * sd * k] });
         E['uarm' + lead] = [-1.1 * k, 0, -0.2 * sd * k]; E['farm' + lead] = [-0.9 * k];                       // curved round in front: the roll goes along it
         E['uarm' + tail] = [-1.5 * k, 0, -0.35 * sd * k]; E['farm' + tail] = [-2.1 * k];
-      } else if (fb.mode === 'limp') {
-        Object.assign(E, { thighL: [-0.6 * kb], thighR: [-0.5 * kb], shinL: [1.1 * kb], shinR: [1.0 * kb], abdomen: [0.35], chest: [0.2], head: [0.35] });
       } else if (fb.mode === 'knees') {
         // the knees fold under it and it drops onto them, upright, swaying
-        const k = smooth(ft / 0.45), ov = fb.over ? smooth((ft - fb.over) / 0.35) : 0;     // (sways there, then slumps forward)
-        Object.assign(E, { thighL: [-0.15 * k], thighR: [-0.1 * k], shinL: [1.75 * k], shinR: [1.7 * k], footL: [0.4 * k], footR: [0.4 * k], abdomen: [0.4 + 0.45 * ov], chest: [0.15 + 0.25 * ov], head: [0.3 + 0.1 * Math.sin(ft * 5)],
+        const k1 = smooth(ft / 0.4), k2 = smooth((ft - 0.18) / 0.45), kL = fb.side > 0 ? k1 : k2, kR = fb.side > 0 ? k2 : k1, ov = fb.over ? smooth((ft - fb.over) / 0.35) : 0;     // (sways there, then slumps forward)
+        Object.assign(E, { thighL: [-0.15 * kL], thighR: [-0.1 * kR], shinL: [1.75 * kL], shinR: [1.7 * kR], footL: [0.4 * kL], footR: [0.4 * kR], abdomen: [0.4 + 0.45 * ov, 0, 0.15 * fb.side * (k1 - k2)], chest: [0.15 + 0.25 * ov], head: [0.3 + 0.1 * Math.sin(ft * 5)],
           uarmL: [0.05, 0, 0.12], uarmR: [0.05, 0, -0.12], farmL: [-0.3], farmR: [-0.3] });
       } else if (back) {
         // going over backwards: it tips back nearly whole (the knees give a little, the hips fold as it goes), the arms are
@@ -10422,16 +10454,15 @@ class Dummy {
       // down: lying in the shape the way it landed allows (on its back the knees come up, on its front one leg draws up and
       // the arms push, on its side it curls), breathing, trembling; and every so often a bout: it curls up, rolls over,
       // arches in pain, or tries to push itself up. Held by you, it struggles.
-      const fade = st === 'throes' ? Math.max(0, 1 - this.stateT / Math.max(0.1, this.throesDur)) : 1;
       const fw = this.parts[J.chest].body.quaternion.vmult(_fwZ), up = fw.y;            // chest front: + facing the sky, − facing the floor
       this.lie = this.lie === undefined ? up : this.lie + (up - this.lie) * Math.min(1, this.lastDt * 4);
       const sup = smooth((this.lie - 0.35) / 0.4), pro = smooth((-this.lie - 0.35) / 0.4), side = 1 - sup - pro;
       const mix = (a, b, c) => a * sup + b * pro + c * side;
       const dl = this.trem > 5 ? 1 : 0;                                                  // which leg it draws up when face down
-      const g = this.gw || (this.gw = { next: simTime + 1.5 + Math.random() * 1.5, ev: null });   // (stunned: still a moment after it lands)
+      const g = this.gw || (this.gw = { next: simTime + 0.2 + Math.random() * 0.8, ev: null });
       if (held) g.ev = null;
-      else if (!g.ev && simTime > g.next && fade > 0.2 && this.str > 0.05 && !this.dis.quad && !this.dis.out) {
-        let pool = pro > 0.5 ? ['curl', 'roll', 'push'] : sup > 0.5 ? ['curl', 'roll', 'arch', 'curl'] : ['curl', 'roll', 'arch'];
+      else if (!g.ev && simTime > g.next && this.str > 0.05 && !this.dis.quad && !this.dis.out) {
+        let pool = pro > 0.5 ? ['curl', 'roll', 'push', 'dig', 'dig'] : sup > 0.5 ? ['curl', 'roll', 'arch', 'dig', 'dig'] : ['curl', 'roll', 'arch', 'dig', 'dig'];
         // and what this person in particular does lying there
         if (this.alive && st === 'down') {
           const gs = this.sty.ground;
@@ -10442,26 +10473,31 @@ class Dummy {
           if (this.deck) pool = ['still'];
         }
         const kind = pool[Math.floor(Math.random() * pool.length)];
-        const D = { roll: 1.1, kick: 1.3, pound: 1.2, sitUp: 2.6, headLift: 1.2, still: 2 }[kind] || 0.9;
-        g.ev = { kind, t: 0, dur: D + Math.random() * (kind === 'sitUp' ? 2 : 0.8), side: Math.random() < 0.5 ? 1 : -1 };
-        g.next = simTime + g.ev.dur + (st === 'throes' ? 2 + Math.random() * 3 : 0.8 + Math.random() * 2.2) * (1.4 - 0.6 * this.pain) * (this.sty.ground === 'still' ? 2.2 : 1);
+        const dur = { roll: 1.1, kick: 1.3, pound: 1.2, sitUp: 2.6, headLift: 1.2, still: 2 }[kind] || 0.9;
+        g.ev = { kind, t: 0, v: 0.75 + Math.random() * 0.6, dur: dur + Math.random() * (kind === 'sitUp' ? 2 : 0.8), side: Math.random() < 0.5 ? 1 : -1 };
+        g.next = simTime + g.ev.dur + (0.05 + Math.random() * 0.9) * (1.5 - 0.9 * this.pain) * (this.sty.ground === 'still' ? 2.2 : 1);
       }
       const ev = held ? null : g.ev; let e = 0;
-      if (ev) { ev.t += dt; e = Math.sin(Math.PI * Math.min(1, ev.t / ev.dur)) * fade; if (ev.t >= ev.dur) g.ev = null; }
+      if (ev) { ev.t += dt; e = Math.sin(Math.PI * Math.min(1, ev.t / ev.dur) ** 0.6) * ev.v; if (ev.t >= ev.dur) g.ev = null; }
       const gs = this.alive ? this.sty.ground : '';
-      const amp = held ? 1.1 : (0.12 + this.pain * 0.18) * fade * (gs === 'still' || this.deck ? 0.35 : gs === 'kick' ? 1.2 : 1), f = held ? 4.5 : st === 'throes' ? 1.1 : 1.5;
-      const s1 = Math.sin(t * f + ph), s2 = Math.sin(t * f * 1.37 + ph * 2), s3 = Math.sin(t * f * 0.71 + ph * 3);
-      E.abdomen = [mix(0.1, -0.05, 0.4) * fade + 0.15 * s1 * amp, 0, 0.12 * s3 * amp];
-      E.chest = [mix(0.05, -0.1, 0.2) * fade, 0.1 * s2 * amp, 0];
-      E.head = [mix(0.35, -0.55, 0.3) * fade + 0.12 * s2 * amp, 0.2 * s3 * amp + pro * 0.6 * (dl ? 1 : -1), 0];
-      E.thighL = [mix(-0.6, dl ? -0.75 : -0.08, -1.0) * fade - 0.3 * s1 * amp]; E.shinL = [mix(1.05, dl ? 1.0 : 0.2, 1.3) * fade + 0.35 * s2 * amp];
-      E.thighR = [mix(-0.35, dl ? -0.08 : -0.75, -0.8) * fade + 0.3 * s1 * amp]; E.shinR = [mix(0.7, dl ? 0.2 : 1.0, 1.15) * fade - 0.3 * s2 * amp];
+      // It lies however it landed. The muscles only half hold that, and what they hold creeps after where the limb has really
+      // sunk to, so it settles like weight and not like a pose; when it means to move off again it gathers itself into a shape
+      // it can push up from. Held by you, it struggles.
+      const amp = held ? 1.1 : 0, f = 4.5, s1 = Math.sin(t * f + ph), s2 = Math.sin(t * f * 1.37 + ph * 2), s3 = Math.sin(t * f * 0.71 + ph * 3);
+      lieW = held ? 1 : this.stunT > 0 || this.dis.quad || this.dis.out ? 0 : Math.max(0.12, smooth((this.stateT - this.downNeed + 1.3) / 1.2));
+      E.abdomen = [mix(0.1, -0.05, 0.4) + 0.15 * s1 * amp, 0, 0.12 * s3 * amp];
+      E.chest = [mix(0.05, -0.1, 0.2), 0.1 * s2 * amp, 0];
+      E.head = [mix(0.35, -0.55, 0.3) + 0.12 * s2 * amp, 0.2 * s3 * amp + pro * 0.6 * (dl ? 1 : -1), 0];
+      E.thighL = [mix(-0.6, dl ? -0.75 : -0.08, -1.0) - 0.3 * s1 * amp]; E.shinL = [mix(1.05, dl ? 1.0 : 0.2, 1.3) + 0.35 * s2 * amp];
+      E.thighR = [mix(-0.35, dl ? -0.08 : -0.75, -0.8) + 0.3 * s1 * amp]; E.shinR = [mix(0.7, dl ? 0.2 : 1.0, 1.15) - 0.3 * s2 * amp];
       E.uarmL = [mix(-0.5, -1.3, -0.7) + 0.5 * s2 * amp, 0, mix(0.3, 0.55, 0.3)]; E.farmL = [mix(-1.0, -1.6, -1.2) + 0.3 * s1 * amp];
       E.uarmR = [mix(-0.5, -1.3, -0.7) - 0.5 * s3 * amp, 0, -mix(0.3, 0.55, 0.3)]; E.farmR = [mix(-1.0, -1.6, -1.2) - 0.3 * s2 * amp];
+      { const b = Math.sin(t * (2.2 + 2.6 * this.pain) + ph), k = 0.05 + 0.07 * this.pain; A('chest', 0, -k * b); A('abdomen', 0, -0.6 * k * b); }                       // breathing, hard and quick when it hurts
       if (ev) {
         const sd = ev.side, near = sd > 0 ? 'R' : 'L';
         if (ev.kind === 'curl') { for (const s of ['L', 'R']) { A('thigh' + s, 0, -0.8 * e); A('shin' + s, 0, 0.7 * e); A('uarm' + s, 0, -0.5 * e); A('farm' + s, 0, -0.5 * e); } A('abdomen', 0, 0.45 * e); A('chest', 0, 0.2 * e); A('head', 0, 0.35 * e); }
         else if (ev.kind === 'roll') { A('thigh' + near, 0, -1.0 * e); A('shin' + near, 0, 0.9 * e); A('uarm' + near, 0, -0.9 * e); A('abdomen', 1, 0.35 * sd * e); A('chest', 1, 0.3 * sd * e); A('head', 1, 0.4 * sd * e); }
+        else if (ev.kind === 'dig') { A('thigh' + near, 0, -1.1 * e); A('shin' + near, 0, 1.3 * e); A('uarm' + near, 0, 0.5 * e); A('farm' + near, 0, -0.5 * e); A('head', 1, -0.5 * sd * e); }   // a heel digs in and slides away again, a hand claws at the floor
         else if (ev.kind === 'arch') { A('abdomen', 0, -0.35 * e); A('chest', 0, -0.3 * e); A('head', 0, -0.55 * e); A('thighL', 0, 0.25 * e); A('thighR', 0, 0.2 * e); }
         else if (ev.kind === 'push') { for (const s of ['L', 'R']) { A('uarm' + s, 0, -0.4 * e); A('farm' + s, 0, 1.2 * e); } A('chest', 0, -0.35 * e); A('head', 0, -0.4 * e); }
         else if (ev.kind === 'kick') { const w = t * 8.5; A('thighL', 0, -0.75 * e * (0.5 + 0.5 * Math.sin(w))); A('shinL', 0, 0.9 * e * (0.5 + 0.5 * Math.sin(w + 1.2))); A('thighR', 0, -0.75 * e * (0.5 + 0.5 * Math.sin(w + Math.PI))); A('shinR', 0, 0.9 * e * (0.5 + 0.5 * Math.sin(w + Math.PI + 1.2))); A('head', 0, 0.25 * e); }
@@ -10469,10 +10505,9 @@ class Dummy {
         else if (ev.kind === 'sitUp') { A('abdomen', 0, 0.75 * e); A('chest', 0, 0.35 * e); A('head', 0, 0.35 * e); for (const s of ['L', 'R']) { A('thigh' + s, 0, -0.6 * e); A('shin' + s, 0, 1.1 * e); } }
         else if (ev.kind === 'headLift') { A('head', 0, 0.8 * e); A('chest', 0, 0.22 * e); A('abdomen', 0, 0.1 * e); }
       }
-      if (this.gasp) { const ge = Math.sin(Math.PI * Math.min(1, this.gasp.t / 0.9)); E.chest[0] -= 0.3 * ge; E.abdomen[0] -= 0.2 * ge; E.head[0] -= 0.5 * ge; }
       // rocking, curled up, side to side
-      if (gs === 'rock' && st === 'down' && !held && pro < 0.5) { const w = Math.sin(t * 2.3 + ph) * (1 - pro);   // (on its back or side: face down it would grind its arms under itself)
-        E.abdomen[2] += 0.22 * w * fade; E.chest[1] += 0.18 * w * fade; E.head[1] += 0.2 * w * fade; for (const s of ['L', 'R']) { A('thigh' + s, 0, -0.35 * fade); A('shin' + s, 0, 0.4 * fade); } }
+      if (this.alive && this.sty.ground === 'rock' && !held && pro < 0.5) { const w = Math.sin(t * 2.3 + ph) * (1 - pro);   // (on its back or side: face down it would grind its arms under itself)
+        A('abdomen', 2, 0.22 * w); A('chest', 1, 0.18 * w); A('head', 1, 0.2 * w); for (const s of ['L', 'R']) { A('thigh' + s, 0, -0.35); A('shin' + s, 0, 0.4); } }
     }
     if (this.fence) {                                                                    // stiff, one arm out with the elbow locked, the other drawn up, the head turned to the straight one
       const f = this.fence, k = smooth(f.t / 0.15), sd = f.side, ex = sd > 0 ? 'L' : 'R', fl = sd > 0 ? 'R' : 'L';
@@ -10481,6 +10516,14 @@ class Dummy {
       E.head = [(E.head ? E.head[0] : 0) * (1 - k), 0.7 * sd * k, 0];
     }
     for (let i = 0; i < NJ; i++) { const e = E[SEGS[i].n] || []; this.q[i].setFromEuler(_e.set(e[0] || 0, e[1] || 0, e[2] || 0)); }
+    if (st === 'down') {
+      const R = this.relQ || (this.relQ = this.parts.map((p, i) => this.jointQ(i, new THREE.Quaternion()))), busy = this.gw && this.gw.ev && this.stunT <= 0 ? this.gw.ev : null;
+      for (let i = 1; i < NJ; i++) {
+        const d = D[SEGS[i].n]; if (busy && d) this.ml[i] = 1 + 3 * Math.sin(Math.PI * Math.min(1, busy.t / busy.dur) ** 0.6);   // (it means it: a leg drawn up is a heavy thing)
+        if (!(busy && d)) R[i].slerp(this.jointQ(i, _pfq2), Math.min(1, dt * 5));       // (a limb at work goes from where it started)
+        if (!this.fence || SEGS[i].zone !== 'arm') this.q[i].slerp(R[i], 1 - lieW); if (d) this.q[i].multiply(_pfq2.setFromEuler(_e.set(d[0], d[1], d[2])));
+      }
+    } else this.relQ = null;
     this.off.set(0, 0, 0);
     this.ikLocal = null;
     if (st === 'down' && this.alive && this.deck && this.stunT <= 0) {                    // hit the deck: face down, hands over the back of the head
@@ -11339,7 +11382,7 @@ class Dummy {
     if (this.cop) { this.mood = 'police'; this.fear = 0.2; const k = this.cop.kit; if (k.gunBody) { world.removeBody(k.gunBody); k.gunBody = null; } k.dropped = false; }
     this.wounds = []; this.inj = this.injury(); this.stamina = 1; this.attempts = 0; this.gu = null; this.crawl = null; this.legMul = 1; this.scrambles = 0; this.shock = null; this.resetAnatomy();
     for (const p of this.parts) { p.bloody = 0; p.handRed = false; p.smear = null; p.wsm = null; p.base = 1; p.body.allowSleep = false; p.body.angularDamping = 0.3; p.body.wakeUp(); }
-    this.setState('down'); this.localMode = true; this.downNeed = 1.5; this.stunT = 0; this.settle = 0; this.str = 0;
+    this.slack = null; this.setState('down'); this.localMode = true; this.downNeed = 1.5; this.stunT = 0; this.settle = 0; this.str = 0;
     for (const p of this.parts) { p.body.linearDamping = 0.05; p.body.angularDamping = 0.3; }
   }
 
@@ -11368,13 +11411,13 @@ const _qv = new THREE.Quaternion(), _pv = new THREE.Vector3(), _fwZ = new CANNON
 // a dead body up on a straight arm. (damping N·m·s/rad, spring N·m/rad, where a hinge rests)
 const TONE = { abdomen: [4, 11], chest: [4, 13], head: [0.6, 2], uarm: [0.8, 0], farm: [0.35, 5, -0.7], thigh: [2.2, 0], shin: [0.8, 6, 0.45], foot: [0.35, 2] };
 function jointTone(d) {
-  const st = d.state, m = st === 'dead' || st === 'throes' || st === 'dying' ? 1 : d.localMode ? 0.7 : 0.25;
+  const st = d.state, m = d.slack || st === 'dead' ? 0.55 : st === 'dying' ? 1 : d.localMode ? 0.7 : 0.25, spr = d.slack || st === 'dead' ? 0.4 : 1;
   for (let i = 1; i < NJ; i++) {
     const p = d.parts[i], M = p.mus, T = TONE[p.seg.n.replace(/[LR]$/, '')];
     p.body.bears = 0; M.tx = M.ty = M.tz = M.k = 0; M.c = T[0] * m; M.cap = 60;
     if (!T[1] || !d.localMode) continue;
     let q = p.joint.bodyA.quaternion; if (T[2]) q = q.mult(_rest.set(Math.sin(T[2] / 2), 0, 0, Math.cos(T[2] / 2)), _rest2);
-    toward(q, p.body, _tn); const k = T[1] * m;
+    toward(q, p.body, _tn); const k = T[1] * m * spr;
     M.k = k; M.tx = k * _tn.x; M.ty = k * _tn.y; M.tz = k * _tn.z;
   }
 }
@@ -11422,7 +11465,7 @@ function noteTouching() {
 // inertia of a chain about a point, from its sums: Σ m|p − J|² plus the bones' own spin
 const chainI = (c, i, J) => c.T[i] + c.Q[i] - 2 * (J.x * c.S[i * 3] + J.y * c.S[i * 3 + 1] + J.z * c.S[i * 3 + 2]) + c.M[i] * (J.x * J.x + J.y * J.y + J.z * J.z);
 const _qh = new CANNON.Quaternion(), _qh2 = new CANNON.Quaternion();
-const _pfq = new THREE.Quaternion();
+const _pfq = new THREE.Quaternion(), _pfq2 = new THREE.Quaternion();
 const _tb1 = new THREE.Vector3(), _tb2 = new THREE.Vector3(), _tb3 = new THREE.Vector3(), _tbq = new THREE.Quaternion(), _tbq2 = new THREE.Quaternion(), _tbq3 = new THREE.Quaternion();
 function jointMuscle(d, i, part, b, s, ex, ey, ez) {
   const c = d.cl, par = d.parts[part.seg.pi].body, M = c.M[i];
@@ -11435,7 +11478,11 @@ function jointMuscle(d, i, part, b, s, ex, ey, ez) {
   m.tx += ka * ex - rz * F; m.ty += ka * ey; m.tz += ka * ez + rx * F; m.k += ka;
   // (and muscle pulls less the faster it shortens, and more when it's being stretched: it brakes a landing, it can't spring back from one)
   m.c += s * I * 2 * wa + ka * Math.hypot(ex, ey, ez) / 9;
-  m.cap = (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6) + 20;     // (what a person's muscles can do at that joint, N·m)
+  // (a leg still standing on the floor as its owner goes is moving the body, not itself: it props it up until it gives, and sinks under it)
+  const stance = z === 'leg' && TOUCHING.has(d.parts[part.seg.side > 0 ? J.footL : J.footR].body.id), fb = d.fb;
+  const br = !stance ? 0 : (d.slack ? Math.min(1, d.ml[i]) : d.state === 'fall' && d.alive && !fb.hit && fb.mode !== 'knees' ? Math.max(0, 1 - (fb.t / 0.5) ** 2) * d.legCap(part.seg.side > 0 ? 'L' : 'R') * (part.seg.side === fb.side ? 1 : 0.2) : 0) * (part.seg.n[0] === 'f' ? 0.25 : 1);
+  if (br > 0) { const kb = 420 * br; m.tx += kb * ex; m.ty += kb * ey; m.tz += kb * ez; m.k += kb; m.c += 34 * br; }
+  m.cap = br * 160 + (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6) + 20;     // (what a person's muscles can do at that joint, N·m)
 }
 // ---- held up by whatever is on the ground (crawling, getting up, kneeling) ----
 // No strings. What the body needs — its weight carried, its middle moved to where the movement wants it, its trunk kept from
@@ -11593,9 +11640,8 @@ world.subsystems.push({ update() {
       if (d.state === 'dying' && part.seg.zone === 'arm') s *= d.armMul;
       if (d.state === 'dying' && part.seg.zone === 'head') s *= 0.4;          // the head lolls
       if (d.state === 'fall' && d.fb && d.fb.mode === 'knees' && /^(shin|foot)/.test(part.seg.n)) s *= 0.08;   // (the knees fold under its weight; the hips and trunk stay up)
-      if (d.state === 'throes' && part.seg.zone === 'leg') s *= 0.3;           // the legs are the first thing to go
       if (d.state === 'crawl' && d.crawl && d.crawl.legS && part.seg.zone === 'leg') s *= d.crawl.legS[part.seg.side] ?? 1;   // dragged legs trail
-      if (d.state === 'throes' && (part.seg.zone === 'torso' || part.seg.zone === 'pelvis')) s *= 0.35;   // and the back goes slack: no holding itself curled up
+      if (local) s *= d.ml[i];
       if (s <= 0.001) continue;
       const pelvis = i === 0;
       if (muscle && (pelvis || part.seg.zone === 'torso')) { if (mvW <= 0) continue; s *= mvW; }   // (standing: the hips and trunk are the floor's and their own muscles')
