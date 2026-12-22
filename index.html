@@ -13510,7 +13510,7 @@ function rail(parent, u0, u1, v, mat, w = 0.021) {
 function gripMarker(parent, pos, f, n, curl, opt = {}) {
   const o = new THREE.Object3D(); o.position.set(...pos);
   o.userData = { f: new THREE.Vector3(...f).normalize(), n: new THREE.Vector3(...n).normalize(), curl, home: o.position.clone(),
-    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, palmK: opt.palmK, yawLim: opt.yawLim, curl0: curl, fit: opt.fit, keep: opt.keep, wrap: opt.wrap, trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
+    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, palmK: opt.palmK, yawLim: opt.yawLim, curl0: curl, fit: opt.fit, keep: opt.keep, wrap: opt.wrap, pole: opt.pole && new THREE.Vector3(...opt.pole).normalize(), trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
   parent.add(o); return o;
 }
 // Finger poses: thumb = [oppose, curl1, curl2, curl3, spread], others = [curl1, curl2, curl3, spread toward the thumb] (radians)
@@ -13584,7 +13584,7 @@ function buildRifle() {
   const R = gripMarker(g, [0.019, -0.074, 0.104], [0, -0.346, -0.938], [-1, 0, -0.15], CURL.trigger);
   const L = gripMarker(g, [-0.006, -0.009, -0.3], [0.9, -0.2, -0.38], [0.25, 0.97, 0], CURL.under);
   return { group: g, mag, R, L, sight: new THREE.Vector3(0, 0.083, -0.052), muzzle: new THREE.Vector3(0, 0.02, -0.66),
-    hip: new THREE.Vector3(0.16, -0.155, -0.36), magTarget: new THREE.Vector3(-0.01, -0.21, -0.1) };
+    hip: new THREE.Vector3(0.16, -0.155, -0.36) };
 }
 
 // ---- pistol: polymer-frame striker pistol ----
@@ -13612,7 +13612,7 @@ function buildPistol() {
   const R = gripMarker(g, [0.019, -0.062, 0.055], [0, -0.32, -0.95], [-1, 0, -0.15], CURL.trigger);
   const L = gripMarker(g, [-0.02, -0.066, 0.05], [0.05, -0.42, -0.9], [1, 0, 0.05], CURL.support);
   return { group: g, slide, mag, R, L, sight: new THREE.Vector3(0, 0.0565, 0.038), muzzle: new THREE.Vector3(0, 0.033, -0.145),
-    eye: 0.42, hip: new THREE.Vector3(0.1, -0.11, -0.35), magTarget: new THREE.Vector3(-0.01, -0.16, 0.09) };
+    eye: 0.42, hip: new THREE.Vector3(0.1, -0.11, -0.35) };
 }
 
 // ---- shotgun: pump action with walnut furniture ----
@@ -13648,7 +13648,7 @@ function buildShotgun() {
   const R = gripMarker(g, [0.026, -0.064, 0.16], [0, -0.17, -0.985], [-1, 0, -0.12], CURL.trigger);
   const L = gripMarker(g, [-0.006, -0.032, -0.31], [0.9, -0.2, -0.38], [0.25, 0.97, 0], CURL.under);
   return { group: g, pump, pumpHome: pump.position.clone(), R, L, sight: new THREE.Vector3(0, 0.0675, -0.1), eye: 0.3, muzzle: new THREE.Vector3(0, 0.026, -0.684),
-    hip: new THREE.Vector3(0.16, -0.165, -0.38), shellTarget: new THREE.Vector3(0.005, -0.05, -0.04) };
+    hip: new THREE.Vector3(0.16, -0.165, -0.38) };
 }
 
 // ---- M67-style fragmentation grenade ----
@@ -15014,7 +15014,7 @@ function solveArms(mdl) {
   if (mdl.contact === undefined) mdl.contact = buildContact(mdl);                 // (once per gun, the first time it's drawn)
   mdl.groupInv = (mdl.groupInv || new THREE.Matrix4()).copy(mdl.group.matrixWorld).invert();
   ARMS.mdl = mdl;
-  for (const S of ['R', 'L']) ARMS.anchor[S].lerpVectors(ARMS.anchorHip[S], (S === 'R' && mdl.adsShoulderR) || ARMS.anchorAds[S], vm.ads);   // (a shotgun's wrist sits high, so its elbow hangs low)
+  for (const S of ['R', 'L']) ARMS.anchor[S].lerpVectors(ARMS.anchorHip[S], mdl['adsShoulder' + S] || ARMS.anchorAds[S], vm.ads);   // (a shotgun's wrist sits high, so its elbow hangs low)
   poseArm('R', mdl.R);
   poseArm('L', mdl.L);
   ARMS.root.updateMatrixWorld(true);
@@ -15026,7 +15026,7 @@ function solveArms(mdl) {
 
 const WEAPONS = {
   // M4A1: 700–970 rounds a minute on full auto (a shot every ~75 ms), a soft straight-back push (≈6 J of recoil)
-  1: { name: 'M4A1', key: 'rifle', auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, reload: 2.0, snd: 'rifle',
+  1: { name: 'M4A1', key: 'rifle', auto: true, rate: 0.075, mag: 30, dmg: 1, push: 1, spread: 0.014, adsSpread: 0.0025, kick: 0.0045, snd: 'rifle',
     back: 0.032, rise: 0.05, flash: 0.028, flashSize: 0.08, light: 5, brass: 'rifle', lockBack: true,
     // filmed (four range clips, slow and full-auto): shouldered, each shot is a short straight shove that the cheek and
     // shoulder ride with, so the rifle barely moves against the eye and the muzzle hardly climbs (a degree or two over a
@@ -15036,7 +15036,7 @@ const WEAPONS = {
     rec: { back: 0.02, bw: 38, rise: 0.03, rw: 22, rz: 0.72, side: 0.006, roll: 0.01 }, smoke: 0.9, cycle: 0.06,
     burst: { recover: 2.3, drift: 0.35, push: 0.04, build: 0.22, bloom: 1.2, haze: 0.9, jitter: 0.04 } },
   // Glock 17: 17 rounds; a sharp upward flip as the slide slams back (≈8 J); the slide stays back on the last round
-  2: { name: 'Glock 17', key: 'pistol', auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, reload: 1.5, snd: 'pistol',
+  2: { name: 'Glock 17', key: 'pistol', auto: false, rate: 0.15, mag: 17, dmg: 0.8, push: 0.75, spread: 0.012, adsSpread: 0.003, kick: 0.02, snd: 'pistol',
     back: 0.02, rise: 0.17, flash: 0.032, flashSize: 0.13, light: 4, brass: 'pistol', lockBack: true,
     // filmed: the slide is back in a frame, the muzzle flips up and a little right, peaks ~80 ms, is back on target by ~200 ms
     rec: { back: 0.03, bw: 40, rise: 0.21, rw: 15, rz: 0.6, side: 0.035, roll: 0.06 }, smoke: 0.45, cycle: 0.045 },
@@ -15044,7 +15044,7 @@ const WEAPONS = {
   // Nine 00 pellets from a cylinder bore: tested loads pattern 3-10" at 10 yards (the old rule says 1" a yard), so the whole
   // pattern goes where the gun is pointed (spread: how far off your aim is) and the pellets fan out about 0.024 rad around that.
   // The original 37 slam-fires: hold the trigger and it goes off as each pump closes the action
-  3: { name: '12 Gauge', key: 'shotgun', auto: false, rate: 0.85, mag: 5, tube: 4, dmg: 0.42, push: 0.55, spread: 0.05, adsSpread: 0.006, pattern: 0.024, slamFire: true, kick: 0.05, reload: 0.5, pellets: 9, pellet: true, snd: 'shotgun',
+  3: { name: '12 Gauge', key: 'shotgun', auto: false, rate: 0.85, mag: 5, dmg: 0.42, push: 0.55, spread: 0.05, adsSpread: 0.006, pattern: 0.024, slamFire: true, kick: 0.05, pellets: 9, pellet: true, snd: 'shotgun',
     back: 0.085, rise: 0.22, flash: 0.04, flashSize: 0.17, light: 7, brass: 'hull',
     rec: { back: 0.085, bw: 26, rise: 0.25, rw: 11, rz: 0.55, side: 0.02, roll: 0.03 }, smoke: 1.2 },
   4: { name: 'Grab', key: 'grab' },
@@ -15076,9 +15076,12 @@ const GUN_SPECS = {
     // joint were searched together for the hold with the palm seated, the fingers wrapped and touching, none inside the gun or
     // each other, the finger's pad on the trigger and the arm comfortable)
     L: [[-0.0257, 0.0095, -0.1278], [0.7668, -0.0668, -0.6384], [0.16, 0.9831, 0.0893], { thumb: [-0.0976, -0.258, -0.1716, -0.1616, 0.0932], index: [0.2498, 0.6278, 0.8069, -0.3021], middle: [0.4438, 0.7692, 0.4615, -0.0514], ring: [0.4542, 0.7745, 0.4647, 0.055], pinky: [0.4647, 0.5225, 0.3135, 0.244] }, { fit: true }],
-    sight: [0, 0.0827, 0.121], eye: 0.25, muzzle: [0, 0.0202, -0.363], hip: [0.13, -0.15, -0.37], hipRot: [0.02, 0.05, -0.06], magTarget: [-0.01, -0.2, 0.0],
+    sight: [0, 0.0827, 0.121], eye: 0.25, muzzle: [0, 0.0202, -0.363], hip: [0.13, -0.15, -0.37], hipRot: [0.02, 0.05, -0.06],
     mag: ['magazine_Material', 'magazine_follower', 'magazine_round'], slide: ['bolt_Material'], slideBack: 0.085,
-    charge: ['charging_handle'], rack: { at: [-0.012, 0.062, 0.152], f: [1, -0.25, 0.1], n: [0.1, -1, 0.25], pull: 0.075 },
+    charge: ['charging_handle'], pull: 0.075,
+    // the support hand's other holds, fitted the same way: round the magazine, and two fingers and thumb on the charging handle
+    holds: { mag: [[-0.0136, -0.1154, 0.035], [0.472, 0.2712, -0.8389], [0.7212, 0.4286, 0.5443], {thumb: [0.7993, -0.6003, 0.6822, 1.3003, 0.4183], index: [1.0037, 0.6295, 0.6087, -0.1165], middle: [0.9218, 1.0291, 0.6174, -0.0471], ring: [0.868, 1.1429, 0.6858, -0.0779], pinky: [0.8298, 1.0705, 0.6423, -0.0342]}],
+      rack: [[-0.0722, 0.0316, 0.1285], [0.7952, 0.4526, -0.4035], [0.5851, -0.3982, 0.7064], {thumb: [0.6972, -0.2361, -0.0269, -0.0983, 0.1878], index: [1.492, 0.207, 0.0636, 0.4152], middle: [1.4971, 0.2596, 0.1557, 0.017], ring: [1.2306, 0.4629, 0.2777, 0.0757], pinky: [0.9783, 0.3494, 0.2096, -0.0289]}] },
     // the model's own 5.56 round and spent case: one sits on top of the magazine, the cases are what flies out of the port
     round: 'bullet_Material', brassMesh: 'bullet_caseing', roundAt: [-0.003, 0.0058, 0.057], follower: 'magazine_follower',
     port: ['ejection_port'], portHinge: [0.0205, 0.0167], brassPort: [0.024, 0.012, 0.03],
@@ -15088,18 +15091,22 @@ const GUN_SPECS = {
     // a tight two-hand grip (as in the range clip and police bodycam footage): both hands wrapped round behind the grip,
     // wrists together behind the backstrap and palms pressed flat on the panels (the soft palm gives round the corners),
     // the strong hand high with its finger on the trigger, the support hand over its fingers, thumbs forward on the left
-    R: [[-0.0091, -0.0191, 0.0859], [0.3019, 0.0228, -0.9531], [-0.9272, -0.2252, -0.2992], { thumb: [0.3499, -0.3758, -0.1464, -0.1007, -0.1691], index: [-0.1278, 0.7507, 0.4328, -0.2503], middle: [0.4836, 1.1019, 0.6612, -0.233], ring: [0.166, 1.1215, 0.6729, 0.0051], pinky: [0.1033, 0.8757, 0.5254, 0.2095] }, { fit: true }],
-    L: [[-0.0138, -0.0244, 0.0666], [0.5275, -0.1622, -0.8339], [0.8475, 0.1687, 0.5033], { thumb: [-0.7024, -0.6045, -0.1766, 0.0457, -0.0448], index: [1.0228, 0.7073, 0.2923, 0.0907], middle: [0.8303, 0.9629, 0.5777, -0.0092], ring: [0.5854, 0.9766, 0.586, 0.0349], pinky: [0.4657, 0.6452, 0.3871, 0.185] }, { fit: true }],
-    sight: [0, 0.0507, 0.0628], eye: 0.56, muzzle: [0, 0.033, -0.1073], hip: [0.09, -0.12, -0.38], hipRot: [0.02, 0.06, -0.06], magTarget: [-0.01, -0.15, 0.06],
-    mag: ['mag_full'], slide: ['slide'], slideBack: 0.034,
-    rack: { at: [-0.003, 0.056, 0.05], f: [1, -0.25, 0], n: [0, -1, 0], pull: 0.055 },
+    R: [[-0.0072, -0.0315, 0.0794], [0.0309, 0.1347, -0.9904], [-0.9292, 0.369, 0.0212], {thumb: [1.1008, -0.468, -0.169, -0.1999, -0.1183], index: [-0.3036, 0.7456, 1.0987, -0.3004], middle: [1.0576, 1.1846, 0.7108, -0.0197], ring: [0.9724, 1.3418, 0.8051, -0.1148], pinky: [1.1401, 1.3307, 0.7984, -0.148]}, { fit: true, pole: [0.25, -1, 0.1] }],
+    L: [[-0.0233, -0.0555, 0.0588], [0.5896, 0.1296, -0.7973], [0.8069, -0.0494, 0.5887], {thumb: [-0.7065, -0.6088, -0.1809, -0.1012, -0.0536], index: [0.987, 0.7861, 0.5657, -0.2084], middle: [1.2219, 0.657, 0.3942, -0.0747], ring: [1.1467, 0.6073, 0.3644, -0.0057], pinky: [0.9761, 0.3713, 0.2228, -0.0399]}, { fit: true, pole: [-0.25, -1, 0.1] }],
+    sight: [0, 0.0507, 0.0628], eye: 0.4, adsShoulderR: [0.2, -0.5, 0.08], adsShoulderL: [-0.2, -0.5, 0.08], muzzle: [0, 0.033, -0.1073], hip: [0.09, -0.12, -0.38], hipRot: [0.02, 0.06, -0.06],
+    mag: ['mag_full'], magTint: [0.2, 0.27, 0.45],   // (its tan paint reads orange)
+     slide: ['slide'], slideBack: 0.034,
+    // a fresh magazine held by its base, finger up the front of it; and the whole hand over the back of the slide
+    pull: 0.034, holds: { mag: [[-0.0154, -0.0777, 0.0756], [0.1991, 0.1588, -0.967], [0.707, 0.6601, 0.2539], {thumb: [1.0799, 0.0263, 0.5244, 0.0334, 0.0308], index: [1.2494, 0.0689, -0.0447, -0.2402], middle: [1.1195, 0.5671, 0.3402, -0.1337], ring: [1.2525, 0.607, 0.3642, -0.2361], pinky: [1.2997, 0.4457, 0.2674, -0.2362]}],
+      rack: [[-0.0088, 0.0571, 0.055], [0.6186, 0.4121, -0.669], [0.275, -0.9111, -0.3069], {thumb: [1.1049, -0.6017, 0.8833, 1.3033, -0.4092], index: [1.4917, 1.1108, 0.6989, 0.1117], middle: [1.303, 1.1397, 0.6838, 0.0796], ring: [1.0767, 1.2933, 0.776, 0.0154], pinky: [0.9282, 1.0025, 0.6015, -0.021]}] },
   },
   3: { // Ithaca Model 37 riot, 12 gauge (8sianDude)
     flip: false, s: 0.116, o: [0, -0.0497, -0.0546],
     R: [[0.0184, -0.0181, 0.2006], [-0.1333, -0.2674, -0.9543], [-0.9887, 0.1028, 0.1093], { thumb: [0.8569, -0.5278, 0.0747, -0.1895, 0.0959], index: [-0.1695, 0.2004, 0.2775, -0.2755], middle: [0.9032, 0.6757, 0.4054, -0.0736], ring: [0.7229, 0.7541, 0.4525, 0.0462], pinky: [0.5873, 0.6703, 0.4022, 0.1457] }, { fit: true }],
     L: [[-0.0107, -0.0213, -0.224], [0.64, -0.0917, -0.7629], [0.2935, 0.9468, 0.1324], { thumb: [-0.3679, -0.4066, -0.1672, 1.0526, -0.0004], index: [0.6672, 0.6023, 0.621, -0.3012], middle: [0.7745, 0.877, 0.5262, -0.0513], ring: [0.8592, 0.8396, 0.5038, -0.0815], pinky: [1.0552, 0.5332, 0.3199, -0.1171] }, { fit: true }],
-    sight: [0, 0.058, 0.0904], eye: 0.36, adsOff: [0.004, -0.028, 0], adsShoulderR: [0.17, -0.32, 0.08], muzzle: [0, 0.026, -0.515], hip: [0.13, -0.16, -0.4], hipRot: [0.02, 0.05, -0.06], shellTarget: [0.005, -0.03, 0.025],
-    pump: ['Pump'],
+    sight: [0, 0.058, 0.0904], eye: 0.36, adsOff: [0.004, -0.028, 0], adsShoulderR: [0.17, -0.32, 0.08], muzzle: [0, 0.026, -0.515], hip: [0.13, -0.16, -0.4], hipRot: [0.02, 0.05, -0.06],
+    // a shell between thumb and fingers, under the loading port
+    pump: ['Pump'], holds: { shell: [[-0.0157, -0.0631, 0.038], [0.4399, 0.2893, -0.8502], [0.4641, 0.7372, 0.491], {thumb: [0.3752, -0.5758, 0.9708, 1.1844, 0.0319], index: [1.5046, 0.477, 0.7972, 0.4476], middle: [1.3638, 0.6976, 0.4186, 0.1943], ring: [1.5035, 0.4028, 0.2417, -0.0729], pinky: [1.4905, 0.2186, 0.1312, -0.2477]}] },
   },
 };
 function gunFromGlb(gltf, sp) {
@@ -15133,20 +15140,21 @@ function gunFromGlb(gltf, sp) {
   const curlOf = c => { if (typeof c === 'string') return CURL[c]; const { base, ...own } = c; return { ...CURL[base], ...own }; };     // a stock hand pose, or one with a finger or two set for this gun
   const m = { group: g, R: gripMarker(g, ...sp.R.slice(0, 3), curlOf(sp.R[3]), sp.R[4]), L: gripMarker(g, ...sp.L.slice(0, 3), curlOf(sp.L[3]), sp.L[4]),
     sight: V(sp.sight), eye: sp.eye, muzzle: V(sp.muzzle), hip: V(sp.hip), hipRot: sp.hipRot, real: true,
-    adsShoulderR: sp.adsShoulderR && V(sp.adsShoulderR), adsOff: sp.adsOff && V(sp.adsOff) };
-  if (sp.magTarget) m.magTarget = V(sp.magTarget);
-  if (sp.shellTarget) m.shellTarget = V(sp.shellTarget);
+    adsShoulderR: sp.adsShoulderR && V(sp.adsShoulderR), adsShoulderL: sp.adsShoulderL && V(sp.adsShoulderL), adsOff: sp.adsOff && V(sp.adsOff) };
   if (sp.mag) m.mag = part(sp.mag);
+  if (sp.magTint) m.mag.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.setRGB(...sp.magTint); } });
   if (roundT) { m.round = roundT; m.mag.traverse(o => { if (o.isMesh && o.name.includes(sp.follower)) m.follower = o; }); if (m.follower) m.followerY = m.follower.position.y; }
   if (sp.slide) m.slide = part(sp.slide);
   if (sp.pump) { m.pump = part(sp.pump); m.pumpHome = m.pump.position.clone(); }
   if (sp.slideBack) m.slideBack = sp.slideBack;
   if (sp.charge) m.charge = part(sp.charge);
-  if (sp.rack) {                                       // the support hand's grip for racking: where, and the turn of the hand that puts it there
-    const L = m.L.userData, f0 = L.f.clone(), n0 = L.n.clone().addScaledVector(L.f, -L.n.dot(L.f)).normalize();
-    const f1 = V(sp.rack.f).normalize(), n1 = V(sp.rack.n).addScaledVector(f1, -V(sp.rack.n).dot(f1)).normalize();
-    const B0 = new THREE.Matrix4().makeBasis(f0, n0, f0.clone().cross(n0)), B1 = new THREE.Matrix4().makeBasis(f1, n1, f1.clone().cross(n1));
-    m.rack = { at: V(sp.rack.at), pull: sp.rack.pull, q: new THREE.Quaternion().setFromRotationMatrix(B1.multiply(B0.transpose())), curl0: L.curl };
+  if (sp.holds) {                                      // the support hand's other holds: where, and the turn of the hand from its grip that puts it there
+    const basis = (f, n) => { const a = f.clone().normalize(), b = n.clone().addScaledVector(a, -n.dot(a)).normalize(); return new THREE.Matrix4().makeBasis(a, b, a.clone().cross(b)); }, L = m.L.userData;
+    m.holds = {}; m.pull = sp.pull;
+    for (const k in sp.holds) { const [at, f, n, curl] = sp.holds[k]; m.holds[k] = { at: V(at), curl, q: new THREE.Quaternion().setFromRotationMatrix(basis(V(f), V(n)).multiply(basis(L.f, L.n).transpose())) }; }
+    if (sp.holds.shell) {                              // the shell in its fingers: red hull, brass head to the rear
+      const w = m.shell = new THREE.Group(), c = (r, l, z, mat) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 16).rotateX(Math.PI / 2), mat); o.position.set(0, -0.05, z); w.add(o); };
+      c(0.0103, 0.05, 0.022, hullMat); c(0.0105, 0.012, 0.051, brassMat); c(0.0114, 0.0016, 0.0578, brassMat); w.visible = false; g.add(w); }
   }
   if (sp.port) {                                     // the dust cover (modelled hanging open): flipped up shut until the first shot pops it open
     const w = new THREE.Group(); w.position.set(sp.portHinge[0], sp.portHinge[1], 0); g.add(w);
@@ -15311,18 +15319,19 @@ function springK(z) { const wd = Math.sqrt(1 - z * z), tp = Math.atan2(wd, z) / 
 // How each weapon moves in your hands. ads: seconds to bring it up to the eye (a pistol snaps up; a long gun has to be
 // shouldered); out: seconds from a sprint back to ready (a rifle carried low comes up slower than a pistol); mass: how much
 // it lags, settles and sways; bob: how much it bounces with each step. sprint: the carry while running — pos/rot offsets,
-// and how it moves with the stride (pump: up and down each step, swing: side to side each stride, fwd: in and out)
+// and how it moves with the stride (pump: up and down each step, swing: side to side each stride, fwd: in and out; roll,
+// yaw, pitch: how it turns as it swings)
 const VM_ANIM = {
   rifle:   { ads: 0.27, out: 0.3, mass: 1, bob: 1, sway: 0.8,     // low ready: muzzle down and across the body, stock tucked under the arm
-    sprint: { pos: [-0.035, -0.035, 0.035], rot: [-0.3, 0.48, 0.34], pump: 0.011, swing: 0.016, fwd: 0.006, roll: 0.05 } },
-  pistol:  { ads: 0.17, out: 0.17, mass: 0.45, bob: 1.3, sway: 1.3, // close in and low, muzzle down, pumping with the arm as it runs
-    sprint: { pos: [-0.015, -0.04, 0.05], rot: [-0.38, 0.32, 0.26], pump: 0.028, swing: 0.012, fwd: 0.028, roll: 0.08 } },
+    sprint: { pos: [-0.045, -0.012, 0.02], rot: [-0.2, 0.5, 0.3], pump: 0.009, swing: 0.026, fwd: 0.012, roll: 0.085, yaw: 0.075, pitch: 0.04 } },
+  pistol:  { ads: 0.17, out: 0.17, mass: 0.45, bob: 1.3, sway: 0.8, // close in and low, muzzle down, pumping with the arm as it runs
+    sprint: { pos: [-0.03, 0.005, 0.02], rot: [-0.22, 0.42, 0.24], pump: 0.01, swing: 0.028, fwd: 0.02, roll: 0.1, yaw: 0.09, pitch: 0.05 } },
   shotgun: { ads: 0.33, out: 0.34, mass: 1.25, bob: 0.95, sway: 0.9, // port arms: across the chest, muzzle up and to the left
-    sprint: { pos: [-0.05, -0.02, 0.05], rot: [0.18, 0.62, 0.62], pump: 0.009, swing: 0.012, fwd: 0.004, roll: 0.04 } },
+    sprint: { pos: [-0.05, -0.01, 0.04], rot: [0.18, 0.62, 0.5], pump: 0.009, swing: 0.024, fwd: 0.01, roll: 0.075, yaw: 0.06, pitch: 0.035 } },
   hands:   { ads: 0.2, out: 0.15, mass: 0.35, bob: 1.4, sway: 1,
-    sprint: { pos: [0, -0.06, 0.05], rot: [-0.25, 0.12, 0.1], pump: 0.035, swing: 0.02, fwd: 0.035, roll: 0.06 } },
+    sprint: { pos: [0, -0.06, 0.05], rot: [-0.25, 0.12, 0.1], pump: 0.018, swing: 0.026, fwd: 0.04, roll: 0.08, yaw: 0.06, pitch: 0.05 } },
 };
-const vm = { rb: 0, rbv: 0, rr: 0, rrv: 0, rs: 0, rsv: 0, rl: 0, rlv: 0, w: 1, raise: 1, switchTo: 0, ads: 0, kick: 0, kickRot: 0, swayX: 0, swayY: 0, reload: null, pump: 0, throwT: 0, flashT: 0, bob: 0 };
+const vm = { spW0: 0, rb: 0, rbv: 0, rr: 0, rrv: 0, rs: 0, rsv: 0, rl: 0, rlv: 0, w: 1, raise: 1, switchTo: 0, ads: 0, kick: 0, kickRot: 0, swayX: 0, swayY: 0, reload: null, pump: 0, throwT: 0, flashT: 0, bob: 0 };
 
 // ================= player =================
 const player = { pos: new THREE.Vector3(6, 0, 14), vel: new THREE.Vector3(), yaw: 0.55, pitch: -0.08, onGround: true };
@@ -15452,7 +15461,7 @@ function movePlayer(dt) {
   P.eyeOff = clamp(P.eyeOff, -0.6, 0.3);
   // head bob and footsteps by distance walked: one half-cycle per footfall
   const hsp = Math.hypot(P.vel.x, P.vel.z);
-  const stride = 0.72 + 0.32 * P.sprintW - 0.2 * P.crouch;
+  const stride = 1.15 + 0.55 * P.sprintW - 0.45 * P.crouch;                       // (about 3 steps a second jogging, 3.5 flat out)
   if (P.onGround) {
     P.stepPh += hsp * dt / stride * Math.PI;
     const n = Math.floor(P.stepPh / Math.PI);
@@ -16135,11 +16144,9 @@ function vmMuzzleWorld(mdl) {
 function startReload() {
   if (NIGHT.on) { if (ammo[vm.w] <= 0) sound('click'); return; }               // (in/twelve: no spare magazine)
   const W = WEAPONS[vm.w];
-  // (a magazine gun with a round still in the chamber takes a full magazine and keeps that one: 17+1, 30+1)
-  if (!W.mag || vm.reload || ammo[vm.w] >= W.mag + (W.pellet || ammo[vm.w] === 0 ? 0 : 1) || vm.raise < 1) return;
-  const mdl = models[vm.w];
+  if (!W.mag || vm.reload || ammo[vm.w] >= W.mag || vm.raise < 1 || vm.pump > 0) return;
   if (W.pellet && ammo[vm.w] === 0) vm.sgDry = true;                                  // (pumped dry: the chamber's empty until it's racked again)
-  vm.reload = { t: 0, dur: W.reload, shells: W.pellet ? W.mag - ammo[vm.w] : 0, empty: !W.pellet && !!mdl.slideLock && !!mdl.rack, rackDur: W.key === 'pistol' ? 0.6 : 0.7, chambered: ammo[vm.w] > 0 };
+  vm.reload = { t: 0, live: ammo[vm.w] > 0, done: 0 };                                // (live: racking it throws out the round that was in the chamber)
   firing = false;
 }
 
@@ -16200,6 +16207,91 @@ function setWeapon(w) {
   ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].forEach((id, i) => document.getElementById(id).classList.toggle('on', i + 1 === w));
 }
 
+// ---- reloading ----
+// The gun comes up into view and turns its magazine well to the free hand; what that hand holds moves with it. Times in
+// seconds. gun: [t, x, y, z, pitch, yaw, roll] off the way it's carried. mag: [t, x, y, z, tilt], the magazine from where it
+// seats. hand: [t, hold], the holds the support hand goes between. The path through each list is smooth and never overshoots.
+const RELOADS = {
+  rifle: { dur: 2.6, seat: 1.44, pull: [1.92, 2.1],
+    gun: [[0, 0, 0, 0, 0, 0, 0], [0.32, -0.05, 0.1, -0.05, 0.3, 0.25, -0.45], [1.36, -0.05, 0.1, -0.05, 0.32, 0.25, -0.48], [1.45, -0.047, 0.118, -0.045, 0.37, 0.24, -0.43], [1.88, -0.06, 0.05, -0.13, 0.14, 0.14, -0.22], [2.1, -0.06, 0.045, -0.105, 0.17, 0.14, -0.24], [2.17, -0.06, 0.05, -0.15, 0.11, 0.13, -0.2], [2.58, 0, 0, 0, 0, 0, 0]],
+    mag: [[0.4, 0, 0, 0, 0], [0.5, -0.004, -0.05, 0, 0.02], [0.72, -0.1, -0.36, 0.08, 0.35], [0.86, -0.1, -0.36, 0.08, 0.35], [1.2, -0.012, -0.12, 0.006, 0.12], [1.32, 0, -0.066, 0, 0], [1.44, 0, 0, 0, 0]],
+    hand: [[0, 'home'], [0.32, 'mag'], [1.52, 'mag'], [1.88, 'rack'], [2.12, 'rack'], [2.55, 'home']],
+    snd: [[0.42, 'mag'], [1.42, 'mag'], [1.94, 'mag'], [2.1, 'click']] },
+  // (the pistol's own weight drops the empty magazine free while the hand goes for the next)
+  pistol: { dur: 2.05, seat: 1.06, pull: [1.46, 1.6], drop: 0.16, axis: [0, -0.91, 0.41],
+    gun: [[0, 0, 0, 0, 0, 0, 0], [0.24, -0.05, 0.065, -0.04, 0.36, 0.32, -0.36], [1.0, -0.05, 0.068, -0.04, 0.38, 0.32, -0.38], [1.07, -0.048, 0.084, -0.036, 0.45, 0.31, -0.34], [1.42, -0.03, 0.05, -0.1, 0.3, 0.62, -0.12], [1.6, -0.028, 0.046, -0.076, 0.35, 0.63, -0.1], [1.67, -0.03, 0.05, -0.115, 0.24, 0.6, -0.14], [2.03, 0, 0, 0, 0, 0, 0]],
+    mag: [[0.45, -0.1, -0.3, 0.12, 0.3], [0.8, -0.012, -0.142, 0.056, 0.12], [0.93, 0, -0.1, 0.045, 0], [1.06, 0, 0, 0, 0]],
+    hand: [[0, 'home'], [0.45, 'mag'], [1.12, 'mag'], [1.42, 'rack'], [1.62, 'rack'], [2.0, 'home']],
+    snd: [[0.14, 'click'], [1.04, 'mag'], [1.48, 'mag'], [1.6, 'click']] },
+  // one shell at a time, up into the port under the receiver and thumbed forward into the tube; then the hand goes back and racks it
+  shotgun: { in: 0.4, each: 0.62, out: 0.3, gun: [-0.03, 0.09, -0.04, 0.34, 0.24, -0.8],
+    shell: [[0, -0.09, -0.26, 0.12, 0.4], [0.2, -0.05, -0.12, 0.07, 0.25], [0.33, 0, -0.01, 0.034, 0.05], [0.41, 0, 0.016, 0.02, 0], [0.5, 0, 0.034, -0.055, 0], [0.62, -0.09, -0.26, 0.12, 0]] },
+};
+function keyAt(K, t) {
+  let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+  const a = K[i], b = K[i + 1], h = b[0] - a[0], u = clamp((t - a[0]) / h, 0, 1), o = [], sl = (p, q, j) => p && q ? (q[j] - p[j]) / (q[0] - p[0]) : 0, tan = (l, r) => l * r <= 0 ? 0 : 2 * l * r / (l + r);
+  for (let j = 1; j < a.length; j++) { const s = sl(a, b, j), m0 = tan(sl(K[i - 1], a, j), s) * h, m1 = tan(s, sl(b, K[i + 2], j)) * h, d = b[j] - a[j]; o.push(a[j] + u * (m0 + u * (3 * d - 2 * m0 - m1 + u * (m0 + m1 - 2 * d)))); }
+  return o;
+}
+{ const K = [[0, 0], [1, 1], [2, 1], [3, 0]]; console.assert(keyAt(K, -1)[0] === 0 && keyAt(K, 1.5)[0] === 1 && keyAt(K, 9)[0] === 0 && Math.abs(keyAt(K, 0.5)[0] - 0.5) < 1e-9, 'keyAt'); }
+const _rlP = new THREE.Vector3(), _rlQ = new THREE.Quaternion(), _rlA = new THREE.Vector3(), _rlB = new THREE.Vector3(), _rlQa = new THREE.Quaternion(), _rlQb = new THREE.Quaternion(), RL_PIVOT = new THREE.Vector3(0, -0.06, 0.03);
+// a thing carried in the hand, moved by [x, y, z, tilt] from where it belongs
+function carry(o, m) { o.quaternion.setFromAxisAngle(_cz, m[3]); o.position.copy(RL_PIVOT).applyQuaternion(o.quaternion).negate().add(RL_PIVOT); o.position.x += m[0]; o.position.y += m[1]; o.position.z += m[2]; }
+// the support hand part-way (k) from one hold to another; m moves it with what it's carrying, pull slides it back with the action
+function handHold(mdl, a, b, k, m, pull) {
+  const L = mdl.L, U = L.userData;
+  const at = (n, p, q) => { const h = mdl.holds[n]; if (!h) { p.copy(U.home); return q.identity(); } p.copy(h.at); q.copy(h.q); if (n === 'rack') p.z += pull; else if (m) { _rlQ.setFromAxisAngle(_cz, m[3]); p.sub(RL_PIVOT).applyQuaternion(_rlQ).add(RL_PIVOT); p.x += m[0]; p.y += m[1]; p.z += m[2]; q.premultiply(_rlQ); } return q; };
+  const curl = n => mdl.holds[n] ? mdl.holds[n].curl : U.curl0, e = smooth(k), arc = a === b ? 0 : Math.sin(Math.PI * e);
+  at(a, _rlA, _rlQa); at(b, _rlB, _rlQb);
+  L.position.lerpVectors(_rlA, _rlB, e); L.position.x -= 0.045 * arc; L.position.y -= 0.015 * arc;                        // (out round the gun, not through it)
+  L.quaternion.slerpQuaternions(_rlQa, _rlQb, e);
+  U.curl = e <= 0 ? curl(a) : e >= 1 ? curl(b) : blendCurl(blendCurl(curl(a), curl(b), e), CURL.open, 0.75 * arc);       // (the hand opens on its way)
+  U.free = true; mdl.busy = true;
+}
+function restHand(m) {
+  if (!m || !m.L) return; const U = m.L.userData;
+  m.L.position.copy(U.home); m.L.quaternion.identity(); U.curl = U.curl0; U.free = false; m.busy = false;
+  if (m.mag && m.holds) { m.mag.position.set(0, 0, 0); m.mag.quaternion.identity(); m.mag.visible = true; }
+  if (m.charge) m.charge.position.z = 0; if (m.shell) m.shell.visible = false;
+}
+// one step of a reload; returns how the gun is held for it
+function reloadStep(W, mdl, dt) {
+  const r = vm.reload, K = RELOADS[W.key], was = r.t; r.t += dt; const t = r.t, H = mdl.holds;
+  if (W.pellet) {
+    // r.done counts shells; it stops for a full gun, or for the trigger. Then the pump, whichever it was
+    const u = (t - K.in) % K.each, n = Math.floor((t - K.in) / K.each), G = K.gun;
+    if (!r.end && t > K.in && n > r.done - 1 && u > 0.47) { r.done = n + 1; ammo[vm.w]++; sound('mag'); }
+    if (!r.end && t > K.in && r.done > n && u > 0.5 && (ammo[vm.w] >= W.mag || firing)) r.end = t + K.each - u;
+    if (!r.end && firing && r.done && u < 0.3) r.end = t;                              // (needed now: it drops the shell it was bringing up)
+    const up = smooth(t / K.in) * (r.end ? 1 - smooth((t - r.end) / K.out) : 1), nudge = t > K.in && !(t > r.end) ? Math.exp(-(((u - 0.47) / 0.05) ** 2)) : 0;
+    if (H) {
+      if (t < K.in) { const m = K.shell[0].slice(1); handHold(mdl, 'home', 'shell', t / K.in, m, 0); mdl.shell.visible = t > K.in * 0.8; carry(mdl.shell, m); }
+      else if (t > r.end) { mdl.shell.visible = false; handHold(mdl, 'shell', 'home', (t - r.end) / K.out, r.m, 0); }
+      else { const m = r.m = keyAt(K.shell, u); handHold(mdl, 'shell', 'shell', 0, [m[0], Math.min(m[1], 0.008), m[2], m[3]], 0); mdl.shell.visible = u < 0.5 || (u > 0.6 && ammo[vm.w] < W.mag && !firing); carry(mdl.shell, m);
+        if (u > 0.42) { const o = smooth((u - 0.42) / 0.08) * (1 - smooth((u - 0.54) / 0.08)); mdl.L.userData.curl = blendCurl(mdl.holds.shell.curl, CURL.open, 0.5 * o); } }                 // (the thumb follows it in, and the fingers let go)
+    }
+    if (t > r.end + K.out) { vm.reload = null; vm.pump = 0.001; vm.hullOut = vm.sgDry = vm.rackUp = true; }
+    return G.map((v, i) => v * up + (i === 1 ? 0.012 : i === 3 ? 0.03 : 0) * nudge);
+  }
+  for (const [at, kind] of K.snd) if (was < at && t >= at) sound(kind);
+  const back = mdl.slideBack || 0.03, pk = smooth((t - K.pull[0]) / (K.pull[1] - K.pull[0])), open = t < K.pull[1];
+  if (H) {
+    let i = 0; while (i < K.hand.length - 2 && t > K.hand[i + 1][0]) i++;
+    const m = keyAt(K.mag, t), A = K.hand[i], B = K.hand[i + 1];
+    handHold(mdl, A[1], B[1], clamp((t - A[0]) / (B[0] - A[0]), 0, 1), m, pk * mdl.pull);
+    if (K.drop !== undefined && t < K.mag[0][0]) { const f = 0.25 * Math.max(0, t - K.drop) + 4.9 * Math.max(0, t - K.drop) ** 2; mdl.mag.position.fromArray(K.axis).multiplyScalar(f); mdl.mag.quaternion.identity(); }
+    else carry(mdl.mag, m);
+  }
+  if (t >= K.seat && !r.done) { r.done = 1; ammo[vm.w] = W.mag; }
+  // the action: hauled back with the hand, then let go to slam home by itself
+  r.rack = open && t > K.pull[0];
+  if (r.rack && mdl.slide) mdl.slide.position.z = back * (mdl.slideLock ? 1 + 0.1 * pk : pk);
+  if (mdl.charge) mdl.charge.position.z = open ? pk * mdl.pull : mdl.charge.position.z * Math.max(0, 1 - dt * 30);
+  if (!open && !r.let) { r.let = true; mdl.slideLock = false; mdl.slideT = 0.3; if (r.live) ejectBrass(W.brass, mdl); }
+  if (t >= K.dur) vm.reload = null;
+  return keyAt(K.gun, t);
+}
+
 // ---- viewmodel animation ----
 const _vmR = new THREE.Vector3(), _vmF = new THREE.Vector3();
 const ammoNum = document.getElementById('ammoNum'), ammoName = document.getElementById('ammoName'), ammoEl = document.getElementById('ammo');
@@ -16207,7 +16299,7 @@ function updateViewmodel(dt, mdx, mdy) {
   // weapon switching: lower, swap, raise
   if (vm.switchTo) {
     vm.raise -= dt * 5;
-    if (vm.raise <= 0) { vm.raise = 0; if (models[vm.w]) models[vm.w].L.userData.free = false; vm.w = vm.switchTo; vm.switchTo = 0; vm.reload = null; vm.pump = 0; }
+    if (vm.raise <= 0) { vm.raise = 0; if (models[vm.w]) restHand(models[vm.w]); if (ammo[vm.w] > 0) models[vm.w].slideLock = false; vm.w = vm.switchTo; vm.switchTo = 0; vm.reload = null; vm.pump = 0; vm.rackUp = false; }
   } else vm.raise = Math.min(1, vm.raise + dt * 3.2);
   // (going down it starts slowly and drops away; coming up it's quick and slows into place, never a straight line)
   const lowered = vm.switchTo ? (1 - vm.raise) ** 2 : (1 - vm.raise) ** 3;
@@ -16247,8 +16339,8 @@ function updateViewmodel(dt, mdx, mdy) {
   if (mdl.ads) base.z = mdl.hip.z + (mdl.ads.z - mdl.hip.z) * sq;
   const calm = 1 - vm.ads * 0.85;
   const pos = base.add(new THREE.Vector3(
-    (Math.sin(vm.bob) * 0.012 * A.bob * hs + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm + 0.06 * lowered,
-    (Math.cos(vm.bob) ** 2 * -0.01 * A.bob * hs + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - lowered * 0.3,
+    (Math.sin(vm.bob) * 0.012 * A.bob * hs * (1 - vm.spW0) + Math.sin(t * 1.1) * 0.0015 + vm.swayX) * calm + 0.06 * lowered,
+    (Math.cos(vm.bob) ** 2 * -0.01 * A.bob * hs * (1 - vm.spW0) + Math.sin(t * 1.6) * 0.0018 + vm.swayY) * calm - lowered * 0.3,
     W.rec ? vm.rb : vm.kick * (W.back ?? 0.035)));
   // (the gun has weight in your hands: turning, it trails the view and rolls into the turn; stopping, it swings on a touch and settles back)
   let rx = (W.rec ? vm.rr : vm.kickRot * (W.rise ?? 0.07)) - lowered * 0.55 + vm.swayY * 1.2 * calm, ry = vm.swayX * 1.5 * calm - vm.rs - lowered * 0.25, rz = vm.swayX * -2 * calm - vm.rl + lowered * 0.4;
@@ -16272,70 +16364,20 @@ function updateViewmodel(dt, mdx, mdy) {
     vm.tilt = (vm.tilt || 0) + (clamp(-vx * 0.012, -0.06, 0.06) - (vm.tilt || 0)) * kk;
     pos.x += vm.lagX * cl; pos.z += vm.lagZ * cl; rz += vm.tilt * cl;
     pos.y -= clamp(player.vel.y * 0.006, -0.025, 0.025) * cl; }
+  // (hands busy with a reload, the gun isn't slung low to run)
   // sprinting: each weapon carried its own way, swinging with the stride; it comes back up in the weapon's own time
-  vm.spT = clamp((vm.spT || 0) + (player.sprintW > 0.5 ? dt / 0.22 : -dt / A.out), 0, 1);
-  const spW = smooth(vm.spT), S = A.sprint, ph = vm.bob;
-  pos.x += (S.pos[0] + S.swing * Math.sin(ph)) * spW; pos.y += (S.pos[1] + S.pump * Math.sin(ph * 2)) * spW; pos.z += (S.pos[2] + S.fwd * Math.cos(ph)) * spW;
-  rx += (S.rot[0] + 0.05 * Math.sin(ph * 2)) * spW; ry += S.rot[1] * spW; rz += (S.rot[2] + S.roll * Math.sin(ph)) * spW;
+  vm.spT = clamp((vm.spT || 0) + (player.sprintW > 0.5 && !vm.reload ? dt / 0.22 : -dt / A.out), 0, 1);
+  const spW = vm.spW0 = smooth(vm.spT), S = A.sprint, ph = vm.bob;
+  // The shoulders swing against the hips, so the gun goes across once a stride and dips once a step: a lying figure of eight.
+  // It has weight, so its turning trails its travel, and each boot coming down jolts it (ph passes a multiple of π), quickly
+  // damped. Walking is the same motion, smaller.
+  const step = (ph / Math.PI) % 1, jolt = Math.exp(-step * 7) * Math.sin(step * 13), wk = hs * calm * (1 - spW) * 0.22 * A.bob, mo = spW + wk;
+  pos.x += S.pos[0] * spW + S.swing * Math.sin(ph) * spW; pos.y += S.pos[1] * spW - S.pump * (Math.cos(ph * 2 - 0.35) + 1.1 * jolt) * mo; pos.z += S.pos[2] * spW + S.fwd * Math.sin(ph + 0.9) * mo;
+  rx += S.rot[0] * spW + S.pitch * (Math.sin(ph * 2 - 1.1) * 0.6 - 0.9 * jolt) * mo; ry += S.rot[1] * spW - S.yaw * Math.sin(ph - 0.5) * mo; rz += S.rot[2] * spW - S.roll * Math.sin(ph - 0.35) * mo;
   pos.y += 0.05 * vm.land * (1 - vm.ads * 0.5); rx += 0.08 * vm.land;                      // (vm.land goes negative: the dip)
   pos.y -= 0.015 * player.crouch;
-  // reload choreography
-  if (vm.reload) {
-    const r = vm.reload; r.t += dt;
-    if (W.pellet && vm.pump > 0) r.t = Math.min(r.t, 0);                            // (the support hand is on the pump: loading waits)
-    else if (W.pellet) {
-      // shotgun: feed shells one at a time into the loading port. From empty, the tube is filled, the pump racked to chamber
-      // one, and one more pushed in to top it off (four in the tube, one in the chamber)
-      const k = (Math.max(0, r.t) % r.dur) / r.dur, arc = Math.sin(k * Math.PI);
-      rx += 0.25; rz -= 0.35; pos.y -= 0.02;
-      mdl.L.position.copy(mdl.L.userData.home).lerp(mdl.shellTarget, arc);
-      if (r.t >= r.dur) {
-        r.t -= r.dur; ammo[vm.w] = Math.min(W.mag, ammo[vm.w] + 1); sound('mag');
-        if (vm.sgDry && (ammo[vm.w] >= (W.tube || W.mag) || firing)) { vm.pump = 0.001; vm.hullOut = true; r.t = -0.05; mdl.L.position.copy(mdl.L.userData.home); if (firing) vm.reload = null; }   // (the trigger cuts the loading short: rack it and shoot)
-        else if (ammo[vm.w] >= W.mag || firing) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); }
-      }
-    } else {
-      const k = Math.min(1, r.t / r.dur);
-      const tilt = smooth(k / 0.18) * (1 - smooth((k - 0.82) / 0.18));
-      rz -= 0.5 * tilt; rx += 0.18 * tilt; pos.y -= 0.03 * tilt;
-      // mag out, hand away, new mag in
-      const out = smooth((k - 0.2) / 0.15) * (1 - smooth((k - 0.55) / 0.15));
-      mdl.mag.position.y = (mdl.magY ??= mdl.mag.position.y) - out * 0.22;
-      mdl.mag.visible = !(k > 0.33 && k < 0.5);
-      const handK = smooth((k - 0.15) / 0.15) * (1 - smooth((k - 0.68) / 0.15));
-      mdl.L.position.copy(mdl.L.userData.home).lerp(mdl.magTarget, handK);
-      mdl.L.userData.free = handK > 0.04;                                            // (off for a fresh magazine: the hand keeps its shape)
-      if (!r.sndIn && k > 0.62) { r.sndIn = true; sound('mag'); }
-      if (!r.empty && mdl.slideLock && k > 0.78) { mdl.slideLock = false; sound('click'); }          // slide stop down / bolt release: it slams forward
-      if (!r.sndOut && k > 0.22) { r.sndOut = true; sound('mag'); }
-      if (k >= 1 && !r.magDone) { r.magDone = true; mdl.L.userData.free = false; ammo[vm.w] = W.mag + (r.chambered ? 1 : 0); mdl.mag.position.y = mdl.magY; mdl.mag.visible = true; if (!r.empty) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); } }
-      // empty: the support hand comes over and racks it, a hard pull to the rear and let go (filmed: the slide slingshots home)
-      if (r.empty) {
-        const RK = mdl.rack, u = (r.t - r.dur * 0.8) / r.rackDur;
-        if (u > 0) {
-          const reach = smooth(u / 0.3) * (1 - smooth((u - 0.68) / 0.32)), grip = smooth((u - 0.22) / 0.12) * (u < 0.62 ? 1 : 1 - smooth((u - 0.62) / 0.08));
-          const pull = u < 0.38 ? 0 : u < 0.6 ? smooth((u - 0.38) / 0.22) : u < 0.62 ? 1 : 0;
-          r.rack = u < 0.62;
-          const at = _pv.copy(RK.at); at.z += pull * RK.pull;
-          mdl.L.position.copy(mdl.L.userData.home).lerp(at, reach);
-          mdl.L.quaternion.identity().slerp(RK.q, reach);
-          mdl.L.userData.curl = blendCurl(blendCurl(RK.curl0, CURL.relaxed, reach), CURL.fist, grip * 0.8);   // (a loose hand on the way there and back)
-          mdl.L.userData.free = true;                                                    // (the racking hand keeps its own hook of the fingers)
-          if (mdl.slide && r.rack) mdl.slide.position.z = (mdl.slideBack || 0.03) * (1 + 0.18 * pull);          // held open: the pull takes it the last bit further back
-          if (mdl.charge) mdl.charge.position.z = r.rack ? pull * RK.pull : mdl.charge.position.z * Math.max(0, 1 - dt * 30);
-          // (filmed: the pistol comes in toward the chest, muzzle up and canted, so the hand comes over the slide below the eyes;
-          //  the rifle drops a little and cants so the hand can reach the charging handle)
-          if (mdl.charge) { rz -= 0.3 * reach; rx += 0.1 * reach; pos.y -= 0.05 * reach; pos.z += 0.03 * reach; }
-          else { rz += 0.45 * reach; rx += 0.32 * reach; ry -= 0.2 * reach; pos.y -= 0.025 * reach; pos.z += 0.05 * reach; pos.x -= 0.06 * reach; }
-          if (!r.rackSnd && pull > 0.2) { r.rackSnd = true; sound('mag'); }
-          if (!r.released && u >= 0.62) { r.released = true; mdl.slideLock = false; mdl.slideT = 0.3; sound('click'); }
-          if (u >= 1) { vm.reload = null; mdl.L.position.copy(mdl.L.userData.home); mdl.L.quaternion.identity(); mdl.L.userData.curl = RK.curl0; mdl.L.userData.free = false; if (mdl.charge) mdl.charge.position.z = 0; }
-        }
-      }
-    }
-  }
-  // a reload cut short (switching guns): the support hand lets go of the slide
-  if (!vm.reload && mdl.rack && (mdl.L.quaternion.w < 0.99999 || mdl.L.userData.curl !== mdl.rack.curl0)) { mdl.L.quaternion.identity(); mdl.L.userData.curl = mdl.rack.curl0; mdl.L.userData.free = false; mdl.L.position.copy(mdl.L.userData.home); if (mdl.charge) mdl.charge.position.z = 0; }
+  if (vm.reload) { const g = reloadStep(W, mdl, dt); pos.x += g[0]; pos.y += g[1]; pos.z += g[2]; rx += g[3]; ry += g[4]; rz += g[5]; }
+  if (!vm.reload && mdl.busy) restHand(mdl);                                        // (done, or cut short)
   // shotgun pump after each shot
   if (vm.pump > 0 && mdl.pump) {
     const p0 = vm.pump; vm.pump += dt;
@@ -16344,9 +16386,11 @@ function updateViewmodel(dt, mdx, mdy) {
     const k = clamp((vm.pump - 0.18) / 0.5, 0, 1);
     const off = Math.sin(k * Math.PI) * 0.075;
     mdl.pump.position.z = mdl.pumpHome.z + off;
+    // (the whole gun works with the arm: hauled back and muzzle up, then shoved forward and down. Bigger after loading, when it's brought up to do it)
+    { const e = Math.sin(Math.PI * Math.min(1, vm.pump / 0.68)), b = Math.sin(k * 2 * Math.PI), q = (vm.rackUp ? 2.4 : 1) * (1 - 0.7 * vm.ads); pos.y += 0.02 * e * q; pos.x -= 0.012 * e * q; pos.z += 0.014 * b * q; rx += (0.05 * e + 0.03 * b) * q; rz -= 0.1 * e * q; }
     if (!vm.hullOut && k > 0.35) { vm.hullOut = true; ejectBrass('hull', mdl); }
-    if (!vm.reload) mdl.L.position.z = mdl.L.userData.home.z + off;
-    if (vm.pump > 0.68) { vm.pump = 0; mdl.pump.position.copy(mdl.pumpHome); mdl.L.position.copy(mdl.L.userData.home);
+    mdl.L.position.z = mdl.L.userData.home.z + off;
+    if (vm.pump > 0.68) { vm.pump = 0; vm.rackUp = false; mdl.pump.position.copy(mdl.pumpHome); mdl.L.position.copy(mdl.L.userData.home);
       if (ammo[vm.w] > 0) vm.sgDry = false;
       if (W.slamFire && trigHeld && ammo[vm.w] > 0 && !vm.reload) firing = true; }       // (slam-fire: the action closes on a held trigger and it goes off)
   }
@@ -16359,7 +16403,7 @@ function updateViewmodel(dt, mdx, mdy) {
   }
   if (mdl.port && mdl.portOpen && mdl.portA > 0) { mdl.portA = Math.max(0, mdl.portA - dt * 45); mdl.port.rotation.z = mdl.portA; }   // springs down flat against the receiver
   // the top round shows in a loaded magazine; empty, the follower comes up to the feed lips
-  if (mdl.round) { const loaded = ammo[vm.w] > 0 || (vm.reload && vm.reload.t / vm.reload.dur > 0.5); mdl.round.visible = loaded; if (mdl.follower) mdl.follower.position.y = mdl.followerY - (loaded ? 0.012 : 0); }
+  if (mdl.round) { const loaded = ammo[vm.w] > 0 || (vm.reload && vm.reload.t > 0.7); mdl.round.visible = loaded; if (mdl.follower) mdl.follower.position.y = mdl.followerY - (loaded ? 0.012 : 0); }
   // grab hand opens and closes
   if (vm.w === 4) { const want = grab ? 1 : 0; mdl.cur = (mdl.cur ?? 0) + (want - (mdl.cur ?? 0)) * Math.min(1, dt * 12); mdl.R.userData.curl = blendCurl(CURL.open, CURL.fist, mdl.cur); pos.z -= grab ? 0.05 : 0; }
   // grenade throw
