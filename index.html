@@ -918,7 +918,7 @@ const GRP = { STATIC: 1, CRATE: 2, GRENADE: 4, PLAYER: 8 };
 const DUMMY_BIT0 = 4;
 const U3 = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
-const EYE = 1.62, PR = 0.3, PHYS_HZ = 60;
+const EYE = 1.62, PR = 0.3, PHYS_HZ = 120;
 const GAIT_SINK = 0.09;   // most the hips drop below standing height to keep a planted foot on the ground (real walking: ~5–8 cm at heel strike)
 // phones and tablets: touch controls plus a lighter graphics/physics budget
 const TOUCH = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
@@ -967,28 +967,12 @@ const ROM = {
   farm:    { sx: [-2.50, 0.03], sz: [-0.10, 0.10], tw: [-0.25, 0.25] },    // elbow: bends ~145°, never backwards; a hinge (turning the hand over happens in the forearm, not by twisting the elbow)
   thigh:   { sx: [-2.10, 0.40], sz: [-0.40, 0.80], tw: [-0.70, 0.70], cross: 0.5 },   // hip: ~120° forward, ~23° back, ~45° out; crosses further when bent (sitting cross-legged)
   shin:    { sx: [-0.02, 2.70], sz: [-0.12, 0.12], tw: [-0.25, 0.25] },    // knee: bends ~155° (sitting on the heels), never backwards; a hinge, with a little give
-  foot:    { sx: [-0.38, 0.85], sz: [-0.38, 0.38], tw: [-0.30, 0.30] },    // ankle: toes up ~22°, down ~49°
-};
-const LIMITS = {
-  abdomen: { a: n3(0, 1, 0), b: n3(0, 1, 0), angle: 0.75, twist: 0.45 },
-  chest: { a: n3(0, 1, 0), b: n3(0, 1, 0), angle: 0.6, twist: 0.5 },
-  head: { a: n3(0, 1, 0), b: n3(0, 1, 0), angle: 1.0, twist: 1.25 },
-  uarmL: { a: n3(0.7, -0.55, 0.45), b: n3(0, -1, 0), angle: 2.3, twist: Math.PI },
-  uarmR: { a: n3(-0.7, -0.55, 0.45), b: n3(0, -1, 0), angle: 2.3, twist: Math.PI },
-  farmL: { a: n3(0, -Math.cos(1.2), Math.sin(1.2)), b: n3(0, -1, 0), angle: 1.3, twist: Math.PI, hinge: n3(1, 0, 0) },
-  farmR: { a: n3(0, -Math.cos(1.2), Math.sin(1.2)), b: n3(0, -1, 0), angle: 1.3, twist: Math.PI, hinge: n3(1, 0, 0) },
-  thighL: { a: n3(0.2, -1, 1.0), b: n3(0, -1, 0), angle: 1.4, twist: Math.PI },
-  thighR: { a: n3(-0.2, -1, 1.0), b: n3(0, -1, 0), angle: 1.4, twist: Math.PI },
-  shinL: { a: n3(0, -Math.cos(1.25), -Math.sin(1.25)), b: n3(0, -1, 0), angle: 1.3, twist: Math.PI, hinge: n3(1, 0, 0) },
-  shinR: { a: n3(0, -Math.cos(1.25), -Math.sin(1.25)), b: n3(0, -1, 0), angle: 1.3, twist: Math.PI, hinge: n3(1, 0, 0) },
-  footL: { a: n3(0, -1, 0), b: n3(0, -1, 0), angle: 0.95, twist: 0.4 },
-  footR: { a: n3(0, -1, 0), b: n3(0, -1, 0), angle: 0.95, twist: 0.4 },
+  foot:    { sx: [-0.60, 0.85], sz: [-0.38, 0.38], tw: [-0.30, 0.30] },    // ankle: toes up ~34° with weight on it, down ~49°
 };
 SEGS.forEach(s => {
   const r = ROM[s.n.replace(/[LR]$/, '')]; if (!r) return;
   const m = (a) => [-a[1], -a[0]];
   s.rom = s.side < 0 ? { sx: r.sx, sz: m(r.sz), tw: m(r.tw), cross: r.cross, crossDir: 1 } : Object.assign({ crossDir: -1 }, r);
-  if (/^foot/.test(s.n)) s.ligSoft = 0.3;
   s.rom.hinge = /^(farm|shin)/.test(s.n);                                  // elbows and knees: each way limited on its own
 });
 
@@ -1218,18 +1202,6 @@ class PairSet {
   setNumObjects() {}
 }
 world.collisionMatrix = new PairSet(); world.collisionMatrixPrevious = new PairSet();
-// (contacts push overlapping bodies apart at a capped speed: a knee or foot driven a few centimetres into the floor under a
-// falling body used to spring back out in one step and throw the whole body back up off it; now it eases out, as flesh would)
-{ const cb = CANNON.ContactEquation.prototype.computeB, CAP = 0.012;
-  CANNON.ContactEquation.prototype.computeB = function (h) {
-    const B = cb.call(this, h), n = this.ni, bi = this.bi, bj = this.bj, ri = this.ri, rj = this.rj;
-    const g = n.x * (bj.position.x + rj.x - bi.position.x - ri.x) + n.y * (bj.position.y + rj.y - bi.position.y - ri.y) + n.z * (bj.position.z + rj.z - bi.position.z - ri.z);
-    if (g >= -CAP) return B;
-    // (but only a shallow overlap eases out: deeper than 3 cm it's pushed out at full strength, or a body's weight on a knee or
-    // foot as it falls drove the leg half a metre into the floor, and it stayed there)
-    const deep = Math.min(1, Math.max(0, (-g - 0.03) / 0.03));
-    return B + (g + CAP) * this.a * (1 - deep);
-  }; }
 // a body's own limbs collide with the rest of it (arms with the torso, head, legs and the other arm; one leg with the
 // other), so a falling or lying body can't fold an arm through its own chest. Parts that share a joint never touch.
 const SELF = new Set();
@@ -1241,18 +1213,151 @@ const SELF = new Set();
 { const nb = CANNON.Broadphase.prototype.needBroadphaseCollision;
   CANNON.Broadphase.prototype.needBroadphaseCollision = function (a, b) {
     const ua = a.userData, ub = b.userData;
-    if (ua && ub && ua.dummy && ua.dummy === ub.dummy) return SELF.has(ua.idx * NJ + ub.idx);
+    if (ua && ub && ua.dummy && ua.dummy === ub.dummy) return ua.dummy.selfCol && SELF.has(ua.idx * NJ + ub.idx);
     return nb.call(this, a, b);
   }; }
 world.allowSleep = true;
-world.solver.iterations = TOUCH ? 12 : 16;
 world.defaultContactMaterial.friction = 0.6;
-world.defaultContactMaterial.restitution = 0.05;
-world.defaultContactMaterial.contactEquationStiffness = 5e7;
-world.defaultContactMaterial.contactEquationRelaxation = 4;
+world.defaultContactMaterial.restitution = 0;
 // soles slide a little on concrete so walking feet don't drag and stretch the ankles
 const groundMat = new CANNON.Material('ground'), footMat = new CANNON.Material('foot');
-world.addContactMaterial(new CANNON.ContactMaterial(groundMat, footMat, { friction: 0.9, restitution: 0.02, contactEquationStiffness: 5e7, contactEquationRelaxation: 4 }));
+world.addContactMaterial(new CANNON.ContactMaterial(groundMat, footMat, { friction: 0.9, restitution: 0 }));
+
+// ================= the physics solver =================
+// Everything that holds a body together and everything that moves it is solved at once, every step: the joints, how far they
+// bend, the muscles pulling on them, and the floor. (It used to be the engine's own solver for joints and contacts with the
+// muscles' torques added afterwards, blind: each step they tore the joints open and drove limbs into the floor, and passes
+// after the step put it back together.)
+//  · Muscles are springs inside the solve (implicit), so they can be as strong as real ones without ever overshooting.
+//  · A position error (a joint a little apart, a limb a little into the floor) is put right as a position, in velocities of
+//    its own that are thrown away: it can't fling the body, or add energy to it.
+//  · Friction is Coulomb's: no more than the push of the floor times how rough it is, so a loaded knee grips and a body going
+//    over at a run slides to a stop.
+//  · Each step starts from the last one's answer, so a few passes are enough for a weight carried down a whole leg.
+const SKELETONS = new Set();                                               // the dummies whose joints are being solved
+class BodySolver extends CANNON.Solver {
+  constructor() { super(); this.iterations = TOUCH ? 10 : 14; this.posIterations = TOUCH ? 4 : 6; this.warm = 0.85; this.hard = 0; this.extra = TOUCH ? 14 : 30; this.n = 0; this.cache = new Map(); this.cacheNext = new Map(); this.grow(4096); this.V = new Float64Array(0); }
+  grow(n) {
+    const f = (k, w) => { const o = this[k], a = new Float64Array(n * w); if (o) a.set(o); this[k] = a; };
+    f('J', 12); f('W', 12); for (const k of ['t', 'g', 'ik', 'ip', 'lo', 'hi', 'lam', 'lp', 'pb', 'mu']) f(k, 1);
+    for (const k of ['A', 'B', 'kind', 'src']) { const o = this[k], a = new Int32Array(n); if (o) a.set(o); this[k] = a; }
+    this.max = n;
+  }
+  // one row: bodies a and b, the direction it acts along (linear and turning, for each), the relative velocity it wants, its
+  // softness, its limits (N·s), what it starts from, and the velocity that would put its position error right
+  row(a, b, lx, ly, lz, ax, ay, az, bx, by, bz, t, g, lo, hi, lam, pb, kind) {
+    if (this.n === this.max) this.grow(this.max * 2);
+    const r = this.n, J = this.J, W = this.W, o = r * 12;
+    J[o] = -lx; J[o + 1] = -ly; J[o + 2] = -lz; J[o + 3] = ax; J[o + 4] = ay; J[o + 5] = az; J[o + 6] = lx; J[o + 7] = ly; J[o + 8] = lz; J[o + 9] = bx; J[o + 10] = by; J[o + 11] = bz;
+    const ma = a.invMassSolve, mb = b.invMassSolve, Ia = a.invInertiaWorldSolve.elements, Ib = b.invInertiaWorldSolve.elements;
+    W[o] = -lx * ma; W[o + 1] = -ly * ma; W[o + 2] = -lz * ma; W[o + 6] = lx * mb; W[o + 7] = ly * mb; W[o + 8] = lz * mb;
+    W[o + 3] = Ia[0] * ax + Ia[1] * ay + Ia[2] * az; W[o + 4] = Ia[3] * ax + Ia[4] * ay + Ia[5] * az; W[o + 5] = Ia[6] * ax + Ia[7] * ay + Ia[8] * az;
+    W[o + 9] = Ib[0] * bx + Ib[1] * by + Ib[2] * bz; W[o + 10] = Ib[3] * bx + Ib[4] * by + Ib[5] * bz; W[o + 11] = Ib[6] * bx + Ib[7] * by + Ib[8] * bz;
+    let k = 0; for (let i = 0; i < 12; i++) k += J[o + i] * W[o + i];
+    if (k < 1e-9) return -1;                                                // (both asleep, or fixed)
+    this.A[r] = a._k * 6; this.B[r] = b._k * 6; this.t[r] = t; this.g[r] = g; this.ik[r] = 1 / (k + g); this.ip[r] = 1 / k; this.lo[r] = lo; this.hi[r] = hi; this.lam[r] = lam; this.lp[r] = 0; this.pb[r] = pb; this.kind[r] = kind; this.src[r] = -1;
+    return this.n++;
+  }
+  push(V, r, d) { const W = this.W, o = r * 12, a = this.A[r], b = this.B[r]; for (let i = 0; i < 6; i++) { V[a + i] += W[o + i] * d; V[b + i] += W[o + 6 + i] * d; } }
+  rel(V, r) { const J = this.J, o = r * 12, a = this.A[r], b = this.B[r]; return J[o] * V[a] + J[o + 1] * V[a + 1] + J[o + 2] * V[a + 2] + J[o + 3] * V[a + 3] + J[o + 4] * V[a + 4] + J[o + 5] * V[a + 5] + J[o + 6] * V[b] + J[o + 7] * V[b + 1] + J[o + 8] * V[b + 2] + J[o + 9] * V[b + 3] + J[o + 10] * V[b + 4] + J[o + 11] * V[b + 5]; }
+  solve(h, w) {
+    const bodies = w.bodies, N = bodies.length, eqs = this.equations;
+    if (this.V.length < N * 6) { this.V = new Float64Array(N * 12); this.P = new Float64Array(N * 12); }
+    const V = this.V, P = this.P; P.fill(0, 0, N * 6); this.n = 0; this.h = h;
+    // every body's velocity with this step's gravity, muscles and pushes already in it
+    for (let i = 0; i < N; i++) {
+      const b = bodies[i], o = i * 6, v = b.velocity, u = b.angularVelocity; b._k = i;
+      if (b.type === 2) { V[o] = V[o + 1] = V[o + 2] = V[o + 3] = V[o + 4] = V[o + 5] = 0; b.invMassSolve = 0; b.invInertiaWorldSolve.setZero(); continue; }
+      b.updateSolveMassProperties();
+      const m = b.invMassSolve * h, I = b.invInertiaWorldSolve.elements, f = b.force, q = b.torque;
+      V[o] = v.x + f.x * m; V[o + 1] = v.y + f.y * m; V[o + 2] = v.z + f.z * m;
+      V[o + 3] = u.x + h * (I[0] * q.x + I[1] * q.y + I[2] * q.z); V[o + 4] = u.y + h * (I[3] * q.x + I[4] * q.y + I[5] * q.z); V[o + 5] = u.z + h * (I[6] * q.x + I[7] * q.y + I[8] * q.z);
+    }
+    for (const d of SKELETONS) if (!d.jointsOff) d.jointRows(this, h);
+    this.contactRows(eqs, h, V);
+    // (a hard landing sends a big jolt through the whole body: more passes for the few steps it lasts, or what's left over kicks it back up)
+    const its = this.hard > 0 ? (this.hard--, this.iterations + this.extra) : this.iterations;
+    const n = this.n, { A, B, J, W, t, g, ik, ip, lo, hi, lam, lp, pb, kind, src, mu } = this;
+    for (let r = 0; r < n; r++) if (lam[r]) this.push(V, r, lam[r] *= this.warm);
+    for (let it = 0; it < its; it++) for (let c = 0; c < n; c++) {
+      const r = it & 1 ? n - 1 - c : c, o = r * 12, a = A[r], b = B[r];
+      if (src[r] >= 0) { const m = mu[r] * this.load(r); lo[r] = -m; hi[r] = m; }
+      const d0 = J[o] * V[a] + J[o + 1] * V[a + 1] + J[o + 2] * V[a + 2] + J[o + 3] * V[a + 3] + J[o + 4] * V[a + 4] + J[o + 5] * V[a + 5] + J[o + 6] * V[b] + J[o + 7] * V[b + 1] + J[o + 8] * V[b + 2] + J[o + 9] * V[b + 3] + J[o + 10] * V[b + 4] + J[o + 11] * V[b + 5];
+      const l0 = lam[r]; let l = l0 + ik[r] * (t[r] - d0 - g[r] * l0); l = l < lo[r] ? lo[r] : l > hi[r] ? hi[r] : l;
+      const d = l - l0; if (d === 0) continue; lam[r] = l;
+      V[a] += W[o] * d; V[a + 1] += W[o + 1] * d; V[a + 2] += W[o + 2] * d; V[a + 3] += W[o + 3] * d; V[a + 4] += W[o + 4] * d; V[a + 5] += W[o + 5] * d;
+      V[b] += W[o + 6] * d; V[b + 1] += W[o + 7] * d; V[b + 2] += W[o + 8] * d; V[b + 3] += W[o + 9] * d; V[b + 4] += W[o + 10] * d; V[b + 5] += W[o + 11] * d;
+    }
+    // the position errors, on their own
+    for (let it = 0; it < this.posIterations; it++) for (let c = 0; c < n; c++) {
+      const r = it & 1 ? n - 1 - c : c;
+      const fr = src[r] >= 0 && this.fr[src[r]].foot; if (kind[r] > 1 && !fr) continue;   // (muscles and friction have none, but a planted foot is held here too, or it's nudged along the floor)
+      const l0 = lp[r]; let l = l0 + ip[r] * (pb[r] - this.rel(P, r)); if (kind[r] === 1) l = l < 0 ? 0 : l; 
+      if (l !== l0) { lp[r] = l; this.push(P, r, l - l0); }
+    }
+    for (let i = 0; i < N; i++) {
+      const b = bodies[i]; b.force.set(0, 0, 0); b.torque.set(0, 0, 0);
+      if (b.type !== 1 || b.sleepState === 2) continue;
+      const o = i * 6; b.velocity.set(V[o], V[o + 1], V[o + 2]); b.angularVelocity.set(V[o + 3], V[o + 4], V[o + 5]);
+      const px = P[o], py = P[o + 1], pz = P[o + 2], wx = P[o + 3], wy = P[o + 4], wz = P[o + 5];
+      if (px || py || pz || wx || wy || wz) {
+        b.position.x += px * h; b.position.y += py * h; b.position.z += pz * h;
+        const q = b.quaternion, k = h / 2, x = q.x, y = q.y, z = q.z, s = q.w;
+        q.x += k * (wx * s + wy * z - wz * y); q.y += k * (wy * s + wz * x - wx * z); q.z += k * (wz * s + wx * y - wy * x); q.w -= k * (wx * x + wy * y + wz * z); q.normalize();
+      }
+    }
+    for (const d of SKELETONS) if (!d.jointsOff) d.keepRows(this);
+    for (const e of eqs) if (e._r >= 0) { this.cacheNext.set(e._key, lam[e._r]); e.multiplier = lam[e._r] / h; }
+    const c = this.cache; this.cache = this.cacheNext; this.cacheNext = c; c.clear();
+    return its;
+  }
+  // what presses the surfaces a friction row belongs to together (and, under a planted foot, the weight standing on it: that's
+  // carried straight to the hips, see muscleStand, so its contact alone feels only the leg)
+  load(r) { const e = this.fr[this.src[r]], c = e.cs; return this.pressed(c) + ((e.bi.bears || 0) + (e.bj.bears || 0)) * this.h / 4; }
+  pressed(c) { if (!Array.isArray(c)) return c._r >= 0 ? this.lam[c._r] : 0; let s = 0; for (const x of c) if (x._r >= 0) s += this.lam[x._r]; return s; }
+  contactRows(eqs, h, V) {
+    const cache = this.cache; let ps = -1, pt = -1, n = 0;
+    for (const e of eqs) {
+      e._r = -1; if (!(e instanceof CANNON.ContactEquation) || !e.si || !e.enabled) continue;
+      const a = e.bi, b = e.bj, m = e.ni, ri = e.ri, rj = e.rj;
+      if (e.si.id === ps && e.sj.id === pt) n++; else { n = 0; ps = e.si.id; pt = e.sj.id; }
+      e._key = (ps * 4194304 + pt) * 48 + (n & 15) * 3;                     // (the same corner of the same shapes as last step)
+      const gap = m.x * (b.position.x + rj.x - a.position.x - ri.x) + m.y * (b.position.y + rj.y - a.position.y - ri.y) + m.z * (b.position.z + rj.z - a.position.z - ri.z);
+      const pb = Math.min(2, Math.max(0, -gap - 0.004) * 0.25 / h);         // (4 mm deep is touching: any less and contacts flicker)
+      const r = this.row(a, b, m.x, m.y, m.z, -(ri.y * m.z - ri.z * m.y), -(ri.z * m.x - ri.x * m.z), -(ri.x * m.y - ri.y * m.x), rj.y * m.z - rj.z * m.y, rj.z * m.x - rj.x * m.z, rj.x * m.y - rj.y * m.x, gap > 0 ? -gap / h : 0, 0, 0, 1e9, cache.get(e._key) || 0, pb, 1);
+      if (r < 0) continue;
+      const vn = this.rel(V, r); if (vn < -1 && gap <= 0) this.t[r] = -e.restitution * vn; if (vn < -3) this.hard = 6;
+      e._r = r;
+    }
+    const fr = this.fr || (this.fr = []); fr.length = 0; let first = true;
+    for (const e of eqs) {
+      if (e._r >= 0 || !e.enabled) continue;
+      if (e.t && e.cs) {                                                    // friction: two directions across the contact
+        const c = Array.isArray(e.cs) ? e.cs[0] : e.cs, m = e.t, ri = e.ri, rj = e.rj; first = !first;
+        if (c._r < 0) continue;
+        e._key = c._key + (first ? 2 : 1);
+        const r = this.row(e.bi, e.bj, m.x, m.y, m.z, -(ri.y * m.z - ri.z * m.y), -(ri.z * m.x - ri.x * m.z), -(ri.x * m.y - ri.y * m.x), rj.y * m.z - rj.z * m.y, rj.z * m.x - rj.x * m.z, rj.x * m.y - rj.y * m.x, 0, 0, 0, 0, cache.get(e._key) || 0, 0, 2);
+        if (r < 0) continue;
+        e._r = r; this.src[r] = fr.length; this.mu[r] = e.mu; e.foot = e.bi.bears > 0 || e.bj.bears > 0; fr.push(e);
+      } else if (!(e instanceof CANNON.ContactEquation && e.si)) {          // anything else tied together (a body in your grip): as the engine has it
+        const b0 = e.computeB(h), a = e.jacobianElementA, b = e.jacobianElementB, l = b.spatial, u = a.rotational, v = b.rotational;
+        const r = this.row(e.bi, e.bj, l.x, l.y, l.z, u.x, u.y, u.z, v.x, v.y, v.z, 0, e.eps, e.minForce * h, e.maxForce * h, 0, 0, 3);
+        if (r < 0) continue;
+        // (its own right-hand side, with this step's forces taken back out: they're in V already)
+        this.t[r] = b0 + this.rel(V, r); e._key = -1 - r; e._r = r;
+      }
+    }
+  }
+}
+world.solver = new BodySolver();
+// friction knows which contact it belongs to
+{ const NP = CANNON.Narrowphase.prototype, one = NP.createFrictionEquationsFromContact, avg = NP.createFrictionFromAverage;
+  NP.createFrictionEquationsFromContact = function (c, out) {
+    const ok = one.call(this, c, out); if (ok) for (let k = 1; k <= 2; k++) { const f = out[out.length - k]; f.cs = c; f.mu = f.maxForce * (c.bi.invMass + c.bj.invMass) / G; } return ok; };
+  NP.createFrictionFromAverage = function (n) {
+    const l0 = this.frictionResult.length; avg.call(this, n);
+    if (n > 1 && this.frictionResult.length > l0) { const cs = this.result.slice(this.result.length - n); for (let k = 1; k <= 2; k++) this.frictionResult[this.frictionResult.length - k].cs = cs; } };
+}
 
 // ================= the map: everything static, rebuilt when you pick a map =================
 const MAP = { id: null, group: null, bodies: [], fog: 0.006, name: '' };
@@ -7929,9 +8034,9 @@ class Dummy {
       else if (seg.shape === 'cap') addCapsule(body, seg.size[0], seg.size[1]);       // (boxes are just their box)
       body.position.copy(tg[i].p); body.quaternion.copy(tg[i].q);
       body.updateMassProperties();
-      // no axis lighter than 40% of the heaviest (80% for the arms and legs): steadier joints, no propeller spins. (A thin upper
-      // arm, barely anything to turn about its own length, flipped its twist to and fro every step as it hit the ground)
-      { const I = body.inertia, fl = Math.max(I.x, I.y, I.z) * (seg.zone === 'arm' || seg.zone === 'leg' ? 0.8 : 0.4);
+      // no axis much lighter than the others, and nothing lighter to turn than 0.02 kg·m² (a foot carrying a whole body, a thin arm
+      // about its own length: the solver needs many passes to pass a big load through a tiny part)
+      { const I = body.inertia, fl = Math.max(0.02, Math.max(I.x, I.y, I.z) * 0.4);
         I.set(Math.max(I.x, fl), Math.max(I.y, fl), Math.max(I.z, fl)); body.invInertia.set(1 / I.x, 1 / I.y, 1 / I.z); body.updateInertiaWorld(true); }
       body.linearDamping = 0.05; body.angularDamping = 0.3;
       body.allowSleep = false; body.sleepSpeedLimit = 0.2; body.sleepTimeLimit = 1;
@@ -7942,23 +8047,13 @@ class Dummy {
       this.parts.push({ seg, body, bone: this.vb[seg.bone], tp: tg[i].p.clone(), tq: tg[i].q.clone(), tv: new CANNON.Vec3(), hasT: false, str: 1, base: 1, vw: 0, kick: 0, pivB: seg.p ? toC(seg.p.clone().sub(seg.c)) : null });
     });
     this.holes = []; this.chans = [];
-    this.constraints = [];
     for (const part of this.parts) {
-      const seg = part.seg;
-      if (seg.pi < 0) continue;
-      const par = this.parts[seg.pi], L = LIMITS[seg.n];
-      const pivotA = toC(seg.p.clone().sub(par.seg.c)), pivotB = toC(seg.p.clone().sub(seg.c));
-      const c = new CANNON.ConeTwistConstraint(par.body, part.body, { pivotA, pivotB, axisA: L.a, axisB: L.b, angle: L.angle, twistAngle: L.twist, collideConnected: false, maxForce: 1e6 });
-      for (const eq of c.equations) eq.setSpookParams(2e8, 3, 1 / PHYS_HZ);
-      this.constraints.push(c); world.addConstraint(c); part.joint = c;
-      if (L.hinge) {
-        const h = new CANNON.HingeConstraint(par.body, part.body, { pivotA, pivotB, axisA: L.hinge, axisB: L.hinge, collideConnected: false, maxForce: 1e6 });
-        h.isHinge = true;
-        for (const eq of h.equations) eq.setSpookParams(2e8, 3, 1 / PHYS_HZ);  // (as stiff as the other joints: left soft, an elbow under the body's weight bent sideways)
-        this.constraints.push(h); world.addConstraint(h);
-      }
+      const seg = part.seg; if (seg.pi < 0) continue;
+      const par = this.parts[seg.pi];
+      part.joint = { bodyA: par.body, bodyB: part.body, pivotA: toC(seg.p.clone().sub(par.seg.c)), pivotB: toC(seg.p.clone().sub(seg.c)), hinge: !!seg.rom.hinge, lim: [new CANNON.Vec3(), new CANNON.Vec3()], lam: new Float64Array(10), rows: new Int32Array(10) };
+      part.mus = { tx: 0, ty: 0, tz: 0, k: 0, c: 0, cap: 0 };
     }
-    this.limits = new JointLimits(this); world.addConstraint(this.limits);
+    SKELETONS.add(this);
     this.syncMeshes(true);
   }
 
@@ -8552,7 +8647,7 @@ class Dummy {
     if (!this.alive && !opts.dying) return;
     this.setState('fall'); this.airborne = false; this.localMode = true; this.fallDir = { x: dx, z: dz }; this.stunT = stun; this.gripFeet(true); this.downAt = simTime;
     this.gw = null; this.kneel = null; this.push.x = this.push.z = 0; this.bal = 0; this.moveSpeed = 0; this.spin = null; this.ikLocal = null; this.doubleOver = null;
-    this.str = Math.min(this.str, 0.45); this.settle = 0; this.topple = null; this.fallSup = 0.22;
+    this.str = Math.min(this.str, 0.45); this.settle = 0; this.topple = null; this.fallSup = opts.mode === 'limp' ? 0 : 0.22;
     this.writheDur = 1.2 + this.pain * 2.5 + Math.random();
     this.downNeed = 2 + this.pain * 3 + (100 - this.hp) / 25 + this.attempts * 1.5 + Math.random() * 1.5;
     this.gu = null; this.crawl = null; this.shock = null; this.startle = null;
@@ -8998,7 +9093,7 @@ class Dummy {
         if (fb.roll > 0) this.rollAssist(fb, dt);
         // how hard the muscles work: reaching out on the way down, giving at the landing, the dying barely at all
         const conscious = this.alive && this.stunT <= 0;
-        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : fb.mode === 'limp' ? 0.1 : fb.dying ? (fb.mode === 'knees' ? 0.45 : 0.24) : air ? 0.32 : fb.mode === 'tumble' ? 0.42 : 0.6;
+        const want = this.fence ? 0.55 : this.stunT > 0 ? 0 : fb.mode === 'limp' ? 0.03 : fb.dying ? (fb.mode === 'knees' ? 0.45 : 0.24) : air ? 0.32 : fb.mode === 'tumble' ? 0.42 : 0.6;
         const landed = fb.hit ? smooth((fb.t - fb.hitT) / 0.35) : 0;
         this.str += (want * (1 - 0.45 * landed * (conscious ? 1 : 1.5)) - this.str) * Math.min(1, dt * 8);
         let maxV = 0; for (const p of this.parts) maxV = Math.max(maxV, p.body.velocity.length());
@@ -10777,9 +10872,56 @@ class Dummy {
       if (this.stillT > 1.5) { for (const p of this.parts) p.body.sleep(); this.stillT = 0; }
     }
     const asleep = this.state === 'dead' && this.parts.every(p => p.body.sleepState === CANNON.Body.SLEEPING);
-    if (asleep && !this.jointsOff) { this.jointsOff = true; for (const c of this.constraints) world.removeConstraint(c); world.removeConstraint(this.limits); }
-    else if (!asleep && this.jointsOff) { this.jointsOff = false; for (const c of this.constraints) world.addConstraint(c); world.addConstraint(this.limits); for (const p of this.parts) p.body.wakeUp(); }
+    if (asleep && !this.jointsOff) this.jointsOff = true;
+    else if (!asleep && this.jointsOff) { this.jointsOff = false; for (const p of this.parts) p.body.wakeUp(); }
   }
+  // ---- its joints, as rows for the solver (every physics step) ----
+  // For each joint: the muscle (a spring and damper toward the angle it's asked for, with the strength a person has there), how
+  // far it bends, the hinge of a knee or elbow, and the socket itself.
+  jointRows(S, h) {
+    for (let i = 1; i < NJ; i++) {
+      const p = this.parts[i], jt = p.joint, A = jt.bodyA, B = jt.bodyB, L = jt.lam, R = jt.rows; R.fill(-1);
+      if (A.sleepState === 2 && B.sleepState === 2) continue;
+      const M = p.mus;
+      if (M.c > 0) {                                                        // torque = k·(angle to go) + hold − c·(speed), all taken at the end of the step
+        const den = M.c + h * M.k, g = 1 / (h * den), cap = M.cap * h;
+        R[0] = S.row(A, B, 0, 0, 0, -1, 0, 0, 1, 0, 0, M.tx / den, g, -cap, cap, L[0], 0, 2);
+        R[1] = S.row(A, B, 0, 0, 0, 0, -1, 0, 0, 1, 0, M.ty / den, g, -cap, cap, L[1], 0, 2);
+        R[2] = S.row(A, B, 0, 0, 0, 0, 0, -1, 0, 0, 1, M.tz / den, g, -cap, cap, L[2], 0, 2);
+      }
+      // how far it bends. A hinge has one angle; a ball joint a swing and a twist, each stopped on its own (as one, a shoulder with
+      // the body rolled onto it was let past both, because it couldn't move back along the two together)
+      const rom = p.seg.rom; A.quaternion.conjugate(_jli); _jli.mult(B.quaternion, _jlq);
+      if (jt.hinge) {
+        const x = 2 * Math.atan2(_jlq.w < 0 ? -_jlq.x : _jlq.x, Math.abs(_jlq.w)), hi = x > rom.sx[1];
+        this.stopRow(S, h, i, 0, hi ? x - rom.sx[1] : rom.sx[0] - x, A.quaternion.vmult(_hX, _jlx), hi ? -1 : 1);
+      } else {
+        const { x, z, tw } = swingTwist(_jlq, _st), sw = Math.hypot(x, z), hi = tw > rom.tw[1];
+        if (sw < 2.6) this.stopRow(S, h, i, 1, hi ? tw - rom.tw[1] : rom.tw[0] - tw, B.quaternion.vmult(_upY, _jlx), hi ? -1 : 1);
+        const k = sw > 1e-9 ? Math.sin(sw / 2) / sw : 0; _jlq.set(x * k, 0, z * k, Math.cos(sw / 2));
+        const over = clampJoint(_jlq, rom, 0, _jlc);
+        if (over > 0) { _jlq.conjugate(_jli); _jlc.mult(_jli, _jld); const l = (_jld.w < 0 ? -1 : 1) * Math.hypot(_jld.x, _jld.y, _jld.z) || 1; _jlx.set(_jld.x / l, _jld.y / l, _jld.z / l); this.stopRow(S, h, i, 0, over, A.quaternion.vmult(_jlx, _jlx), 1); }
+      }
+      if (jt.hinge) {                                                       // (both bones' own sideways axis stays the same line)
+        A.quaternion.vmult(_hX, _jA); B.quaternion.vmult(_hX, _jB); _jA.cross(_jB, _jE);
+        for (let k = 0; k < 2; k++) { const u = A.quaternion.vmult(k ? _fwZ : _upY, _jV); R[6 + k] = S.row(A, B, 0, 0, 0, -u.x, -u.y, -u.z, u.x, u.y, u.z, 0, 0, -1e9, 1e9, L[6 + k], clamp(-_jE.dot(u) * 0.25 / h, -6, 6), 0); }
+      }
+      const a = A.quaternion.vmult(jt.pivotA, _jA), b = B.quaternion.vmult(jt.pivotB, _jB);
+      const ex = B.position.x + b.x - A.position.x - a.x, ey = B.position.y + b.y - A.position.y - a.y, ez = B.position.z + b.z - A.position.z - a.z, f = 0.3 / h;
+      R[3] = S.row(A, B, 1, 0, 0, 0, -a.z, a.y, 0, b.z, -b.y, 0, 0, -1e9, 1e9, L[3], clamp(-ex * f, -4, 4), 0);
+      R[4] = S.row(A, B, 0, 1, 0, a.z, 0, -a.x, -b.z, 0, b.x, 0, 0, -1e9, 1e9, L[4], clamp(-ey * f, -4, 4), 0);
+      R[5] = S.row(A, B, 0, 0, 1, -a.y, a.x, 0, b.y, -b.x, 0, 0, 0, -1e9, 1e9, L[5], clamp(-ez * f, -4, 4), 0);
+    }
+  }
+  // a joint against its stop: it can only be turned back, about u × s
+  stopRow(S, h, i, k, over, u, s) {
+    if (over < 1e-4) return;
+    const { bodyA: A, bodyB: B, lim, lam, rows } = this.parts[i].joint, ax = lim[k], x = u.x * s, y = u.y * s, z = u.z * s;
+    const warm = ax.x * x + ax.y * y + ax.z * z > 0.9 ? lam[8 + k] : 0; ax.set(x, y, z);
+    rows[8 + k] = S.row(A, B, 0, 0, 0, -x, -y, -z, x, y, z, 0, 0, 0, 1e9, warm, Math.min(6, over * 0.25 / h), 1);
+  }
+  keepRows(S) { for (let i = 1; i < NJ; i++) { const { lam, rows } = this.parts[i].joint; for (let k = 0; k < 10; k++) lam[k] = rows[k] < 0 ? 0 : S.lam[rows[k]]; } }
+
   // how much of each part shows its physics rather than the animation (0 = animation, 1 = physics)
   blendWeights(force) {
     const dt = this.lastDt, st = this.state;
@@ -10822,13 +10964,11 @@ class Dummy {
   dispose() {
     if (this.gone) return; this.gone = true;
     for (const m of this.meshes) m.geometry.dispose();
-    if (this.jointsOff) { this.jointsOff = false; for (const c of this.constraints) world.addConstraint(c); world.addConstraint(this.limits); }
     if (this.cop) disposeCopKit(this);
     this.dropAnat();
     if (this.trackMat) this.trackMat.dispose();
     for (const m of this.meshes) if (m.material.userData.holes) m.material.dispose();
-    for (const c of this.constraints) world.removeConstraint(c);
-    world.removeConstraint(this.limits);
+    SKELETONS.delete(this);
     for (const p of this.parts) world.removeBody(p.body);
     scene.remove(this.vis);
     usedBits.delete(this.bit);
@@ -10840,21 +10980,28 @@ class Dummy {
 // ---- muscles: every physics sub-step ----
 const _qr = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _qc = new CANNON.Quaternion(), _qe = new CANNON.Quaternion(), _va = new CANNON.Vec3(), _vb = new CANNON.Vec3();
 const _qv = new THREE.Quaternion(), _pv = new THREE.Vector3(), _fwZ = new CANNON.Vec3(0, 0, 1), _upY = new CANNON.Vec3(0, 1, 0), _cq = new CANNON.Quaternion(), _cqo = new CANNON.Quaternion();
-// passive muscle tone: joints resist moving fast against each other, as flesh and muscle do even in someone limp.
-// It soaks up the energy of a fall at every joint, so a body folds and settles instead of rolling or flinging its legs.
+// what's left when the muscles aren't working: skin, ligaments and slack muscle still resist a joint moving, and the spine and
+// neck still spring back toward straight. It soaks up a fall at every joint, so a limp body folds and settles instead of
+// swinging about like a chain. A slack elbow or knee rests a little bent, so with weight on it, it buckles instead of propping
+// a dead body up on a straight arm. (damping N·m·s/rad, spring N·m/rad, where a hinge rests)
+const TONE = { abdomen: [4, 11], chest: [4, 13], head: [0.6, 2], uarm: [0.8, 0], farm: [0.35, 5, -0.7], thigh: [2.2, 0], shin: [0.8, 6, 0.45], foot: [0.35, 2] };
 function jointTone(d) {
-  const st = d.state;
-  let c = st === 'dead' ? Math.max(1, 2.5 - d.stateT * 0.4) : st === 'throes' || st === 'dying' ? 2.5 : d.localMode ? 3 : 0;
-  if (c <= 0) return;
-  for (let i = 1; i < d.parts.length; i++) {
-    const C = d.parts[i].body, P = d.parts[d.parts[i].seg.pi].body;
-    if (C.sleepState === CANNON.Body.SLEEPING && P.sleepState === CANNON.Body.SLEEPING) continue;
-    const ic = (C.inertia.x + C.inertia.y + C.inertia.z) / 3, ip = (P.inertia.x + P.inertia.y + P.inertia.z) / 3;
-    const k = c * ic * ip / (ic + ip);                                  // the lighter of the two sets how much it can resist
-    const tx = k * (C.angularVelocity.x - P.angularVelocity.x), ty = k * (C.angularVelocity.y - P.angularVelocity.y), tz = k * (C.angularVelocity.z - P.angularVelocity.z);
-    C.torque.x -= tx; C.torque.y -= ty; C.torque.z -= tz;
-    P.torque.x += tx; P.torque.y += ty; P.torque.z += tz;
+  const st = d.state, m = st === 'dead' || st === 'throes' || st === 'dying' ? 1 : d.localMode ? 0.7 : 0.25;
+  for (let i = 1; i < NJ; i++) {
+    const p = d.parts[i], M = p.mus, T = TONE[p.seg.n.replace(/[LR]$/, '')];
+    p.body.bears = 0; M.tx = M.ty = M.tz = M.k = 0; M.c = T[0] * m; M.cap = 60;
+    if (!T[1] || !d.localMode) continue;
+    let q = p.joint.bodyA.quaternion; if (T[2]) q = q.mult(_rest.set(Math.sin(T[2] / 2), 0, 0, Math.cos(T[2] / 2)), _rest2);
+    toward(q, p.body, _tn); const k = T[1] * m;
+    M.k = k; M.tx = k * _tn.x; M.ty = k * _tn.y; M.tz = k * _tn.z;
   }
+}
+// the turn (axis × angle, world) that takes body b to the rotation q
+const _tn = new CANNON.Vec3(), _tnq = new CANNON.Quaternion(), _rest = new CANNON.Quaternion(), _rest2 = new CANNON.Quaternion();
+function toward(q, b, out) {
+  b.quaternion.conjugate(_tnq); q.mult(_tnq, _tnq);
+  const s = Math.hypot(_tnq.x, _tnq.y, _tnq.z), k = (_tnq.w < 0 ? -1 : 1) * (s > 1e-6 ? 2 * Math.atan2(s, Math.abs(_tnq.w)) / s : 2);
+  return out.set(_tnq.x * k, _tnq.y * k, _tnq.z * k);
 }
 // ---- joint muscles (falling, tumbling, on the ground) ----
 // A joint's muscles move everything beyond it, not just the next bone: the hip swings the whole leg, the waist the whole upper
@@ -10895,27 +11042,21 @@ function jointMuscle(d, i, part, b, s, ex, ey, ez) {
   const c = d.cl, par = d.parts[part.seg.pi].body, M = c.M[i];
   b.quaternion.vmult(part.pivB, _jp); _jp.vadd(b.position, _jp);
   const Ic = chainI(c, i, _jp), Ir = Math.max(1e-3, chainI(c, 0, _jp) - Ic), I = Ic * Ir / (Ic + Ir);   // (the chain, against the rest of the body)
-  // (the torque goes on one bone, so its spring and damper can't be stiffer than that bone, or its parent, can take in one step
-  // without overshooting; the weight term below is what really holds a limb up)
-  const Ib = Math.min(b.inertia.x + b.inertia.y + b.inertia.z, par.inertia.x + par.inertia.y + par.inertia.z) / 3;
-  const wa = 9, ka = Math.min(s * I * wa * wa, 0.1 * Ib * PHYS_HZ * PHYS_HZ), kd = Math.min(s * I * 2 * wa, 0.35 * Ib * PHYS_HZ);
-  const wx = b.angularVelocity.x - par.angularVelocity.x, wy = b.angularVelocity.y - par.angularVelocity.y, wz = b.angularVelocity.z - par.angularVelocity.z;
+  const wa = 9, ka = s * I * wa * wa;
   // its weight, at its centre of mass; a chain already lying on the ground isn't held up (or it would lift itself off it)
   const cy = c.S[i * 3 + 1] / M - c.gy, F = c.on[i] ? 0 : M * G * c.felt * s * smooth((cy - 0.14) / 0.22) * (d.state === 'fall' || !d.localMode ? 1 : 0.35), rx = c.S[i * 3] / M - _jp.x, rz = c.S[i * 3 + 2] / M - _jp.z;
-  let tx = ka * ex - kd * wx - rz * F, ty = ka * ey - kd * wy, tz = ka * ez - kd * wz + rx * F;
-  const z = part.seg.zone, tm = Math.hypot(tx, ty, tz), cap = (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6);   // (what a person's muscles can do at that joint, N·m)
-  if (tm > cap) { const k = cap / tm; tx *= k; ty *= k; tz *= k; }
-  b.torque.x += tx; b.torque.y += ty; b.torque.z += tz;
-  par.torque.x -= tx; par.torque.y -= ty; par.torque.z -= tz;                                                // equal and opposite: a real joint
+  const z = part.seg.zone, m = part.mus;
+  m.tx += ka * ex - rz * F; m.ty += ka * ey; m.tz += ka * ez + rx * F; m.k += ka;
+  // (and muscle pulls less the faster it shortens, and more when it's being stretched: it brakes a landing, it can't spring back from one)
+  m.c += s * I * 2 * wa + ka * Math.hypot(ex, ey, ez) / 9;
+  m.cap = (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6) + 20;     // (what a person's muscles can do at that joint, N·m)
 }
-world.addEventListener('preStep', () => {
+// (before anything is solved: the solver takes the muscles together with the joints and the floor)
+world.subsystems.push({ update() {
   noteTouching();
   for (const d of dummies) {
     jointTone(d);
     if (d.localMode) chainLoads(d); else if (d.cl) d.cl.vy = null;
-    if ((d.state === 'dying' || d.state === 'throes' || d.state === 'dead') && simTime - (d.kickT ?? -9) > 0.5) {
-      for (const p of d.parts) { const v = p.body.velocity; if (v.y > 0.4) v.y = 0.4 + (v.y - 0.4) * 0.25; }   // (filmed: they go down and stay down)
-    }
     const S = d.effStr;
     if (S <= 0.001) continue;
     const local = d.localMode, hold = d.hold;
@@ -10960,6 +11101,7 @@ world.addEventListener('preStep', () => {
         const cr = d.state === 'crawl' && d.crawl;
         const planted = (part.seg.zone === 'leg' && d.pg && d.pgW > 0.5 && !d.pg.feet[part.seg.side > 0 ? 0 : 1].sw) || (cr && cr.pl && cr.pl[i]);
         // (crawling, the trunk is carried by the limbs under it: hold its weight up nearly fully however tired, so it keeps its shape)
+        if (planted && !cr) b.bears = d.totalMass * G * 0.5;
         if (!planted) b.force.y += b.mass * G * (cr ? Math.min(1, 0.4 + s * 1.2) : s) * (d.state === 'dying' ? d.gravSup : 1);
         const wl = pelvis ? 9 : part.seg.zone === 'leg' ? 8 : 5.5, m = pelvis ? d.totalMass * 0.7 : b.mass;
         const kp = wl * wl * m * s, kd = 2 * wl * m * s, tv = part.tv;
@@ -10993,7 +11135,7 @@ world.addEventListener('preStep', () => {
       b.torque.vadd(_va, b.torque);
     }
   }
-});
+} });
 
 // ---- standing on its own two feet ----
 // No invisible strings on the trunk, arms or head: every joint's muscles turn it toward the planned pose and hold up the
@@ -11049,7 +11191,7 @@ function muscleStand(d, S, W = 1) {
   for (const [ft, L] of LEGS) {
     const fp = P[J[ft]], fb = fp.body, sw = d.pg && d.pgW > 0.5 && d.pg.feet[L === 'L' ? 0 : 1].sw;
     if (sw || !(TOUCHING.has(fb.id) || fb.position.y - groundY(fb.position.x, fb.position.z, fb.position.y + 0.3) < 0.11)) continue;
-    capSum += d.legCap(L);
+    capSum += d.legCap(L); fb.bears = d.legCap(L) * c.M[0] * G * 0.5;
     fb.quaternion.vmult(fp.pivB, _jp); _jp.vadd(fb.position, _jp);               // the ankle
     const ax = fb.position.x - _jp.x, az = fb.position.z - _jp.z, al = Math.hypot(ax, az) || 1, ux = ax / al, uz = az / al;
     for (const [x, z] of [[_jp.x - ux * 0.05, _jp.z - uz * 0.05], [fb.position.x + ux * 0.1, fb.position.z + uz * 0.1]]) for (const sd of [1, -1]) pts.push([x - uz * 0.045 * sd, z + ux * 0.045 * sd]);
@@ -11092,12 +11234,11 @@ function muscleStand(d, S, W = 1) {
   pb.torque.x += _va.x * keep * grip; pb.torque.y += _va.y * grip; pb.torque.z += _va.z * keep * grip;
 }
 
-// ---- after every physics sub-step: keep every joint connected, cap runaway speeds ----
-const _jA = new CANNON.Vec3(), _jB = new CANNON.Vec3(), _jE = new CANNON.Vec3(), _jR = new CANNON.Vec3(), _jV = new CANNON.Vec3(), _jW = new CANNON.Vec3();
-const MAX_V = 28, MAX_W = 32, JOINT_SLACK = 0.03;   // joints may give a little (the skin hides it); past that they're pulled back together
+// ---- how far each joint bends ----
+const _jA = new CANNON.Vec3(), _jB = new CANNON.Vec3(), _jE = new CANNON.Vec3(), _jV = new CANNON.Vec3();
+const MAX_V = 28, MAX_W = 32;
 // joint stops: split each joint's rotation into swing (bend + side) and twist, clamp both to the human range, and rotate the child
 // back about the joint itself. The stop is inelastic, like a joint locking out: it doesn't bounce.
-const _lqa = new CANNON.Quaternion(), _lq = new CANNON.Quaternion(), _lqn = new CANNON.Quaternion(), _lpv = new CANNON.Vec3(), _lpw = new CANNON.Vec3();
 function swingTwist(q, out) {
   let qx = q.x, qy = q.y, qz = q.z, qw = q.w;
   if (qw < 0) { qx = -qx; qy = -qy; qz = -qz; qw = -qw; }
@@ -11152,146 +11293,15 @@ function clampJoint(q, rom, margin, out) {
   const d = Math.abs(out.x * q.x + out.y * q.y + out.z * q.z + out.w * q.w);
   return 2 * Math.acos(Math.min(1, d));
 }
-// Safety net, after each step, for the rare violent case (a point-blank blast, a hard drag) that overpowers the solver's
-// limits by more than ~17°: the joint is turned back to that margin about itself, and whatever is still carrying it outward
-// is stopped (only that part of the motion, shared by weight). It never acts in ordinary falls, so it can't make limbs shake.
-const LIG_MARGIN = 0.2, _hq = new CANNON.Quaternion(), _hax = new CANNON.Vec3();
-function limitJoints(d) {
-  let hits = 0;
-  for (let i = 1; i < d.parts.length; i++) {
-    const part = d.parts[i], rom = part.seg.rom, c = part.joint;
-    if (!rom || !c) continue;
-    const P = d.parts[part.seg.pi].body, C = part.body;
-    P.quaternion.conjugate(_lqa); _lqa.mult(C.quaternion, _lq);
-    if (_lq.w < 0) { _lq.x = -_lq.x; _lq.y = -_lq.y; _lq.z = -_lq.z; _lq.w = -_lq.w; }
-    const ex = clampJoint(_lq, rom, LIG_MARGIN, _lqn);
-    if (ex <= 0) continue;
-    hits++;
-    // the correction as an axis-angle in the world
-    _lq.conjugate(_lqa); _lqn.mult(_lqa, _hq);
-    if (_hq.w < 0) { _hq.x = -_hq.x; _hq.y = -_hq.y; _hq.z = -_hq.z; _hq.w = -_hq.w; }
-    const sl = Math.hypot(_hq.x, _hq.y, _hq.z); if (sl < 1e-9) continue;
-    _hax.set(_hq.x / sl, _hq.y / sl, _hq.z / sl);                                    // in the parent's frame
-    // turn part of the way back, about the joint
-    const half = Math.min(ex, 0.12) / 2, sh = Math.sin(half);                    // (a step at a time: a big correction at once is a visible snap)
-    _hq.set(_hax.x * sh, _hax.y * sh, _hax.z * sh, Math.cos(half));
-    C.quaternion.vmult(c.pivotB, _lpv); _lpv.vadd(C.position, _lpw);
-    _lq.set(_lq.x, _lq.y, _lq.z, _lq.w); _hq.mult(_lq, _lqn);                        // partial ⊗ current (parent frame)
-    P.quaternion.mult(_lqn, C.quaternion); C.quaternion.normalize();
-    C.quaternion.vmult(c.pivotB, _lpv); _lpw.vsub(_lpv, C.position);
-    // stop only the outward part of the motion, shared out by how heavy each part is to turn
-    P.quaternion.vmult(_hax, _hax);
-    const pw = P.angularVelocity, cw = C.angularVelocity;
-    const wr = (cw.x - pw.x) * _hax.x + (cw.y - pw.y) * _hax.y + (cw.z - pw.z) * _hax.z;
-    if (wr < 0) {
-      const ip = (P.inertia.x + P.inertia.y + P.inertia.z), ic = (C.inertia.x + C.inertia.y + C.inertia.z), it = ip + ic;
-      cw.x -= _hax.x * wr * ip / it; cw.y -= _hax.y * wr * ip / it; cw.z -= _hax.z * wr * ip / it;
-      pw.x += _hax.x * wr * ic / it; pw.y += _hax.y * wr * ic / it; pw.z += _hax.z * wr * ic / it;
-    }
-  }
-  return hits;
-}
-// Joint limits inside the physics solver. Each joint has a one-way rotational limit that switches on only once the joint is
-// past its human range and pushes it back in. Because the solver works it out together with the joints and every contact,
-// a limb pressed against the floor or the body is held at its limit without being yanked between the two (no shaking).
-class JointLimitEq extends CANNON.Equation {
-  constructor(bi, bj) { super(bi, bj, 0, 1e6); this.over = 0; }
-  computeGq() { return -this.over; }                                             // negative while past the limit
-  // (the solver passes only the step). The push back in is capped: a joint jammed past its stop by a limb pinned on the ground
-  // was pushed out in one step, which threw the whole body back up off the floor (a fall bounced half a metre). Now it
-  // eases back over a few steps, like a joint giving, and the body stays down.
-  computeB(h) { return Math.min(this.over, 0.03) * this.a - this.computeGW() * this.b - h * this.computeGiMf(); }
-}
 const _jlq = new CANNON.Quaternion(), _jlc = new CANNON.Quaternion(), _jli = new CANNON.Quaternion(), _jld = new CANNON.Quaternion(), _jlx = new CANNON.Vec3();
-class JointLimits extends CANNON.Constraint {
-  constructor(d) {
-    super(d.parts[0].body, d.parts[1].body, { collideConnected: true, wakeUpBodies: false });
-    this.d = d; this.equations = [];
-    for (let i = 1; i < d.parts.length; i++) {
-      const part = d.parts[i]; if (!part.seg.rom) continue;
-      const eq = new JointLimitEq(d.parts[part.seg.pi].body, part.body);
-      eq.part = part; eq.enabled = false; eq.setSpookParams(/^farm/.test(part.seg.n) ? 2e8 : 6e7, 3, 1 / PHYS_HZ);   // (elbows as stiff as their hinge: softer, a bent elbow under weight lost the fight and slid sideways. Not the knees: stiff, a getup on stairs threw the knee backwards)
-      this.equations.push(eq);
-    }
-  }
-  update() {
-    for (const eq of this.equations) {
-      const P = eq.bi, C = eq.bj, rom = eq.part.seg.rom;
-      P.quaternion.conjugate(_jli); _jli.mult(C.quaternion, _jlq);
-      if (_jlq.w < 0) { _jlq.x = -_jlq.x; _jlq.y = -_jlq.y; _jlq.z = -_jlq.z; _jlq.w = -_jlq.w; }
-      const th = clampJoint(_jlq, rom, 0, _jlc);
-      if (th < 1e-3) { eq.enabled = false; continue; }
-      // the way back in, as a world axis: (clamped ⊗ current⁻¹), seen from the parent
-      _jlq.conjugate(_jli); _jlc.mult(_jli, _jld);
-      if (_jld.w < 0) { _jld.x = -_jld.x; _jld.y = -_jld.y; _jld.z = -_jld.z; _jld.w = -_jld.w; }
-      const sl = Math.hypot(_jld.x, _jld.y, _jld.z); if (sl < 1e-9) { eq.enabled = false; continue; }
-      _jlx.set(_jld.x / sl, _jld.y / sl, _jld.z / sl); P.quaternion.vmult(_jlx, _jlx);
-      eq.enabled = true; eq.over = th;
-      eq.jacobianElementA.spatial.set(0, 0, 0); eq.jacobianElementB.spatial.set(0, 0, 0);
-      eq.jacobianElementA.rotational.set(-_jlx.x, -_jlx.y, -_jlx.z); eq.jacobianElementB.rotational.copy(_jlx);
-    }
-  }
-}
-function projectJoints(d) {
-  limitJoints(d);                                                                // safety net for the extreme cases
-  floorParts(d);
-  const CS = d.constraints;
-  for (let pass = 0; pass < 3; pass++) {
-    // (pass 2, bottom-up: a part the floor holds up holds up the one above it, instead of being dragged back down into the floor)
-    for (let k = 0; k < CS.length; k++) {
-      const c = pass === 2 ? CS[CS.length - 1 - k] : CS[k];
-      if (c.isHinge) continue;
-      if (pass === 2 && !(c.bodyB.userData.floor && !c.bodyA.userData.floor)) continue;
-      if (pass === 1 && c.bodyB.userData.floor && !c.bodyA.userData.floor) continue;
-      const A = c.bodyA, B = c.bodyB;
-      A.quaternion.vmult(c.pivotA, _jA); _jA.vadd(A.position, _jA);
-      B.quaternion.vmult(c.pivotB, _jB); _jB.vadd(B.position, _jB);
-      _jA.vsub(_jB, _jE);
-      const err = _jE.length();
-      if (err < JOINT_SLACK) continue;
-      { const sc = (pass === 2 ? Math.min(err - JOINT_SLACK, 0.02) : err - JOINT_SLACK) / err; _jE.x *= sc; _jE.y *= sc; _jE.z *= sc; }   // (the floor's push up the leg: 2 cm a step at most)
-      const iA = A.invMass, iB = B.invMass, sum = iA + iB || 1;
-      // first pass shares the correction by mass; the second closes what is left by moving the child (top-down, so the chain stays put)
-      const wA = pass === 0 ? iA / sum : pass === 2 ? 1 : 0, wB = pass === 0 ? iB / sum : pass === 2 ? 0 : 1;
-      A.position.x -= _jE.x * wA; A.position.y -= _jE.y * wA; A.position.z -= _jE.z * wA;
-      B.position.x += _jE.x * wB; B.position.y += _jE.y * wB; B.position.z += _jE.z * wB;
-      if (pass === 0) {
-        // stop the two ends flying apart along the gap
-        const el = _jE.length() || 1, nx = _jE.x / el, ny = _jE.y / el, nz = _jE.z / el;
-        A.quaternion.vmult(c.pivotA, _jR); A.angularVelocity.cross(_jR, _jV); _jV.vadd(A.velocity, _jV);
-        B.quaternion.vmult(c.pivotB, _jR); B.angularVelocity.cross(_jR, _jW); _jW.vadd(B.velocity, _jW);
-        const vn = (_jV.x - _jW.x) * nx + (_jV.y - _jW.y) * ny + (_jV.z - _jW.z) * nz;
-        if (vn > 0) {
-          A.velocity.x -= nx * vn * iA / sum; A.velocity.y -= ny * vn * iA / sum; A.velocity.z -= nz * vn * iA / sum;
-          B.velocity.x += nx * vn * iB / sum; B.velocity.y += ny * vn * iB / sum; B.velocity.z += nz * vn * iB / sum;
-        }
-      }
-    }
-  }
-  for (const p of d.parts) {
+const _hX = new CANNON.Vec3(1, 0, 0);
+world.addEventListener('postStep', () => {
+  for (const d of dummies) if (!d.jointsOff) for (const p of d.parts) {
     const b = p.body, v = b.velocity.length(), w = b.angularVelocity.length();
     if (v > MAX_V) b.velocity.scale(MAX_V / v, b.velocity);
     if (w > MAX_W) b.angularVelocity.scale(MAX_W / w, b.angularVelocity);
   }
-  floorParts(d);
-}
-// the floor, as a safety net: the whole weight of a body dropping onto its knees overwhelmed the contacts under the light
-// shins and feet, and they ended up 10-50 cm into the ground. A slow part more than 2.5 cm into the surface under it is
-// eased back up, 2 cm a step at most so nothing jumps.
-function floorParts(d) {
-  for (const p of d.parts) {
-    if (p.seg.zone === 'arm') continue;                                     // (light, and the contacts hold them: lifted, the elbows over-bent)
-    const b = p.body; b.updateAABB();
-    const lo = b.aabb.lowerBound.y, gy = groundY(b.position.x, b.position.z, lo + 0.3), depth = gy - lo;
-    // (only a part settling into it: in an impact the contacts do the work, and taking one part's speed away while the rest
-    // of the body was still coming down at 9 m/s made the joints yank it)
-    const slow = b.velocity.lengthSquared() < 2.25;
-    b.userData.floor = slow && depth > -0.005;                              // (resting on it: see projectJoints)
-    if (depth <= 0.025 || !slow) continue;                                 // (a body at rest sits a centimetre or two into its contacts: left alone, or it buzzes)
-    b.position.y += Math.min(0.02, (depth - 0.02) * 0.6);                   // (at most 2 cm a step: deep, it eases out over a few)
-  }
-}
-world.addEventListener('postStep', () => { for (const d of dummies) if (d.state !== 'dead' || d.parts.some(p => p.body.sleepState !== CANNON.Body.SLEEPING)) projectJoints(d); });
+});
 
 // ---- fear helpers ----
 function segPointDist2D(ax, az, bx, bz, px, pz) {
@@ -11515,10 +11525,12 @@ function explode(p) {
     for (const part of d.parts) {
       const b = part.body, rx = b.position.x - c.x, ry = b.position.y - c.y, rz = b.position.z - c.z;
       const near = 1 - Math.min(1, b.position.distanceTo(toC(p)) / R);
-      const k = 0.85 + 0.3 * near;                                                     // the side nearest the blast takes a bit more
+      // the side nearest the blast takes a bit more, and light limbs are thrown harder than the heavy trunk they hang from: it flails
+      const z = part.seg.zone, k = (0.85 + 0.3 * near) * (z === 'arm' ? 1.5 : /^(shin|foot)/.test(part.seg.n) ? 1.35 : z === 'torso' || z === 'pelvis' ? 0.88 : 1);
       const wx = ax * om * 0.5, wz = az * om * 0.5;                                   // ω × r: the body turns over as a whole
       b.velocity.x += dv.x * s * k - wz * ry; b.velocity.y += dv.y * s * k + wz * rx - wx * rz; b.velocity.z += dv.z * s * k + wx * ry;
-      b.angularVelocity.x += wx; b.angularVelocity.z += wz;
+      const lo = z === 'arm' || z === 'leg' ? s * 0.6 : 0;
+      b.angularVelocity.x += wx + (Math.random() - 0.5) * lo; b.angularVelocity.y += (Math.random() - 0.5) * lo; b.angularVelocity.z += wz + (Math.random() - 0.5) * lo;
       b.wakeUp();
     }
   }
@@ -17755,7 +17767,7 @@ function simStep(dt, rdt) {
   if (bike) bike.update(dt);
   maintainCrowd(dt);
   holdUpdate();
-  { const t = performance.now(); world.step(1 / PHYS_HZ, dt, 4); PERF.phys += performance.now() - t; }
+  { const t = performance.now(); world.step(1 / PHYS_HZ, dt, 8); PERF.phys += performance.now() - t; }
   simTime += dt; simTimeReal += rdt;
   while (pending.length) pending.shift()();
   for (const d of dummies) d.syncMeshes();
