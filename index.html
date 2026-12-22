@@ -15091,8 +15091,12 @@ const GUN_SPECS = {
     // a tight two-hand grip (as in the range clip and police bodycam footage): both hands wrapped round behind the grip,
     // wrists together behind the backstrap and palms pressed flat on the panels (the soft palm gives round the corners),
     // the strong hand high with its finger on the trigger, the support hand over its fingers, thumbs forward on the left
-    R: [[-0.0072, -0.0315, 0.0794], [0.0309, 0.1347, -0.9904], [-0.9292, 0.369, 0.0212], {thumb: [1.1008, -0.468, -0.169, -0.1999, -0.1183], index: [-0.3036, 0.7456, 1.0987, -0.3004], middle: [1.0576, 1.1846, 0.7108, -0.0197], ring: [0.9724, 1.3418, 0.8051, -0.1148], pinky: [1.1401, 1.3307, 0.7984, -0.148]}, { fit: true, pole: [0.25, -1, 0.1] }],
-    L: [[-0.0233, -0.0555, 0.0588], [0.5896, 0.1296, -0.7973], [0.8069, -0.0494, 0.5887], {thumb: [-0.7065, -0.6088, -0.1809, -0.1012, -0.0536], index: [0.987, 0.7861, 0.5657, -0.2084], middle: [1.2219, 0.657, 0.3942, -0.0747], ring: [1.1467, 0.6073, 0.3644, -0.0057], pinky: [0.9761, 0.3713, 0.2228, -0.0399]}, { fit: true, pole: [-0.25, -1, 0.1] }],
+    R: [[-0.0091, -0.0191, 0.0859], [0.3019, 0.0228, -0.9531], [-0.9272, -0.2252, -0.2992], { thumb: [0.3499, -0.3758, -0.1464, -0.1007, -0.1691], index: [-0.1278, 0.7507, 0.4328, -0.2503], middle: [0.4836, 1.1019, 0.6612, -0.233], ring: [0.166, 1.1215, 0.6729, 0.0051], pinky: [0.1033, 0.8757, 0.5254, 0.2095] }, { fit: true }],
+    L: [[-0.0138, -0.0244, 0.0666], [0.5275, -0.1622, -0.8339], [0.8475, 0.1687, 0.5033], { thumb: [-0.7024, -0.6045, -0.1766, 0.0457, -0.0448], index: [1.0228, 0.7073, 0.2923, 0.0907], middle: [0.8303, 0.9629, 0.5777, -0.0092], ring: [0.5854, 0.9766, 0.586, 0.0349], pinky: [0.4657, 0.6452, 0.3871, 0.185] }, { fit: true }],
+    // up at the eye: wrists behind the gun and elbows low, so they stay out of the way of the sights
+    aimGrip: {
+      R: [[-0.0072, -0.0315, 0.0794], [0.0309, 0.1347, -0.9904], [-0.9292, 0.369, 0.0212], {thumb: [1.1008, -0.468, -0.169, -0.1999, -0.1183], index: [-0.3036, 0.7456, 1.0987, -0.3004], middle: [1.0576, 1.1846, 0.7108, -0.0197], ring: [0.9724, 1.3418, 0.8051, -0.1148], pinky: [1.1401, 1.3307, 0.7984, -0.148]}, { fit: true, pole: [0.25, -1, 0.1] }],
+      L: [[-0.0233, -0.0555, 0.0588], [0.5896, 0.1296, -0.7973], [0.8069, -0.0494, 0.5887], {thumb: [-0.7065, -0.6088, -0.1809, -0.1012, -0.0536], index: [0.987, 0.7861, 0.5657, -0.2084], middle: [1.2219, 0.657, 0.3942, -0.0747], ring: [1.1467, 0.6073, 0.3644, -0.0057], pinky: [0.9761, 0.3713, 0.2228, -0.0399]}, { fit: true, pole: [-0.25, -1, 0.1] }], },
     sight: [0, 0.0507, 0.0628], eye: 0.4, adsShoulderR: [0.2, -0.5, 0.08], adsShoulderL: [-0.2, -0.5, 0.08], muzzle: [0, 0.033, -0.1073], hip: [0.09, -0.12, -0.38], hipRot: [0.02, 0.06, -0.06],
     mag: ['mag_full'], magTint: [0.2, 0.27, 0.45],   // (its tan paint reads orange)
      slide: ['slide'], slideBack: 0.034,
@@ -15148,6 +15152,8 @@ function gunFromGlb(gltf, sp) {
   if (sp.pump) { m.pump = part(sp.pump); m.pumpHome = m.pump.position.clone(); }
   if (sp.slideBack) m.slideBack = sp.slideBack;
   if (sp.charge) m.charge = part(sp.charge);
+  if (sp.aimGrip) {                                    // hands that shift on the grip as it comes up to the eye
+    m.aimGrip = {}; for (const S of ['R', 'L']) { const U = m[S].userData, [at, f, n, curl, o] = sp.aimGrip[S]; m.aimGrip[S] = [{ at: U.home.clone(), f: U.f.clone(), n: U.n.clone(), curl: U.curl0, pole: ARMS && ARMS.pole[S] }, { at: V(at), f: V(f), n: V(n), curl, pole: V(o.pole).normalize() }]; } }
   if (sp.holds) {                                      // the support hand's other holds: where, and the turn of the hand from its grip that puts it there
     const basis = (f, n) => { const a = f.clone().normalize(), b = n.clone().addScaledVector(a, -n.dot(a)).normalize(); return new THREE.Matrix4().makeBasis(a, b, a.clone().cross(b)); }, L = m.L.userData;
     m.holds = {}; m.pull = sp.pull;
@@ -16248,6 +16254,12 @@ function handHold(mdl, a, b, k, m, pull) {
   U.curl = e <= 0 ? curl(a) : e >= 1 ? curl(b) : blendCurl(blendCurl(curl(a), curl(b), e), CURL.open, 0.75 * arc);       // (the hand opens on its way)
   U.free = true; mdl.busy = true;
 }
+function gripFor(m, k) {
+  if (!m.aimGrip || m.gripK === k) return; m.gripK = k;
+  for (const S of ['R', 'L']) { const U = m[S].userData, [a, b] = m.aimGrip[S];
+    U.home.lerpVectors(a.at, b.at, k); U.f.lerpVectors(a.f, b.f, k); U.n.lerpVectors(a.n, b.n, k); U.pole = (U.pole || v3()).lerpVectors(a.pole || b.pole, b.pole, k); U.curl0 = blendCurl(a.curl, b.curl, k);
+    if (S === 'R' || !m.busy) { m[S].position.copy(U.home); U.curl = U.curl0; } }
+}
 function restHand(m) {
   if (!m || !m.L) return; const U = m.L.userData;
   m.L.position.copy(U.home); m.L.quaternion.identity(); U.curl = U.curl0; U.free = false; m.busy = false;
@@ -16376,6 +16388,7 @@ function updateViewmodel(dt, mdx, mdy) {
   rx += S.rot[0] * spW + S.pitch * (Math.sin(ph * 2 - 1.1) * 0.6 - 0.9 * jolt) * mo; ry += S.rot[1] * spW - S.yaw * Math.sin(ph - 0.5) * mo; rz += S.rot[2] * spW - S.roll * Math.sin(ph - 0.35) * mo;
   pos.y += 0.05 * vm.land * (1 - vm.ads * 0.5); rx += 0.08 * vm.land;                      // (vm.land goes negative: the dip)
   pos.y -= 0.015 * player.crouch;
+  gripFor(mdl, vm.ads);
   if (vm.reload) { const g = reloadStep(W, mdl, dt); pos.x += g[0]; pos.y += g[1]; pos.z += g[2]; rx += g[3]; ry += g[4]; rz += g[5]; }
   if (!vm.reload && mdl.busy) restHand(mdl);                                        // (done, or cut short)
   // shotgun pump after each shot
