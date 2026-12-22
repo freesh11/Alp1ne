@@ -11243,6 +11243,7 @@ function playerAimingAt(d, tol = 0.22) {
 }
 // gunfire scares everyone in earshot, and a near miss much more
 function hearShot(from, to, src = player.pos) {
+  if (src !== player.pos) { const p = player.pos, m = segPointDist2D(from.x, from.z, to.x, to.z, p.x, p.z); vm.stress = Math.min(1, vm.stress + (m < 2.5 ? 0.22 : 0.05 * Math.exp(-Math.hypot(from.x - p.x, from.z - p.z) / 30))); }   // (somebody else's: your nerves)
   for (const d of dummies) {
     if (!d.alive) continue;
     const c = d.parts[J.chest].body.position;
@@ -14678,7 +14679,7 @@ const VM_ANIM = {
     sprint: { pos: [0, -0.06, 0.05], rot: [-0.25, 0.12, 0.1], pump: 0.018, swing: 0.026, fwd: 0.04, roll: 0.08, yaw: 0.06, pitch: 0.05 } },
 };
 const RL_ZERO = [0, 0, 0, 0, 0, 0];
-const vm = { rlG: [0, 0, 0, 0, 0, 0], rlV: [0, 0, 0, 0, 0, 0], spW0: 0, rb: 0, rbv: 0, rr: 0, rrv: 0, rs: 0, rsv: 0, rl: 0, rlv: 0, w: 1, raise: 1, switchTo: 0, ads: 0, kick: 0, kickRot: 0, swayX: 0, swayY: 0, reload: null, pump: 0, throwT: 0, flashT: 0, bob: 0 };
+const vm = { stress: 0, look: [0, 0, 0], lookV: [0, 0, 0], jolt: [0, 0, 0], joltV: [0, 0, 0], rlG: [0, 0, 0, 0, 0, 0], rlV: [0, 0, 0, 0, 0, 0], spW0: 0, rb: 0, rbv: 0, rr: 0, rrv: 0, rs: 0, rsv: 0, rl: 0, rlv: 0, w: 1, raise: 1, switchTo: 0, ads: 0, kick: 0, kickRot: 0, swayX: 0, swayY: 0, reload: null, pump: 0, throwT: 0, flashT: 0, bob: 0 };
 
 // ================= player =================
 const player = { pos: new THREE.Vector3(6, 0, 14), vel: new THREE.Vector3(), yaw: 0.55, pitch: -0.08, onGround: true };
@@ -14830,7 +14831,7 @@ function movePlayer(dt) {
   const Wc = WEAPONS[vm.w], sus = vm.sus || 0;
   if (Wc && Wc.burst && sus > 0) { const k = Wc.burst.push * smooth(sus); camera.position.x += sy * k; camera.position.z += cy * k; camera.position.y -= k * 0.15; }
   vm.sus = Math.max(0, sus - dt * (firing ? 0.6 : 3));
-  camera.rotation.set(player.pitch + recoil + sk, player.yaw + sx, P.roll, 'YXZ');
+  camera.rotation.set(player.pitch + recoil + sk - vm.look[0] + vm.jolt[0], player.yaw + sx - vm.look[1] + vm.jolt[1], P.roll + vm.look[2] + vm.jolt[2], 'YXZ');
   shake = Math.max(0, shake - dt * 1.5); recoil = Math.max(0, recoil - dt * (Wc && Wc.burst ? recoil * Wc.burst.recover : 0.3));   // (a rifle eases back to the aim, settling at a degree or two of climb in a long burst)
   updateMoveHud();
 }
@@ -15440,7 +15441,7 @@ function fire() {
   if (player.sprintW > 0.35) return false;                     // bring the gun up from the sprint first
   if (ammo[vm.w] <= 0) { sound('click'); startReload(); return; }
   if (W.pellet && vm.sgDry) { vm.pump = 0.001; vm.hullOut = true; return false; }   // (shells in the tube, none in the chamber: rack it first)
-  ammo[vm.w]--;
+  ammo[vm.w]--; vm.stress = Math.min(1, vm.stress + (W.pellet ? 0.09 : 0.022));
   sound(W.snd);
   policeReport();
   const hsp = Math.hypot(player.vel.x, player.vel.z);
@@ -15496,7 +15497,8 @@ function startReload() {
   const W = WEAPONS[vm.w];
   if (!W.mag || vm.reload || ammo[vm.w] >= W.mag || vm.raise < 1 || vm.pump > 0) return;
   if (W.pellet && ammo[vm.w] === 0) vm.sgDry = true;                                  // (pumped dry: the chamber's empty until it's racked again)
-  vm.reload = { t: 0, live: ammo[vm.w] > 0, done: 0 };                                // (live: racking it throws out the round that was in the chamber)
+  // (hot: how rattled you are, 0 to 1; it holds for the whole reload)
+  vm.reload = { t: 0, live: ammo[vm.w] > 0, done: 0, hot: clamp(vm.stress + (1 - player.stamina) * 0.3, 0, 1) };                              // (live: racking it throws out the round that was in the chamber)
   firing = false;
 }
 
@@ -15561,6 +15563,9 @@ function setWeapon(w) {
 // The gun stays the way it's carried; the hand does the work, and what it holds moves with it. There are fifteen ways to
 // reload each gun, each a row below: how the old magazine goes, where the next comes from, how it's seated, how the action
 // is worked, and how the gun gives in the hands. They come up in a shuffled order, none again until all have been.
+// Each is done calm or rattled (hot). Calm: unhurried, eyes on the magazine well, the old magazine kept, a look at the rounds.
+// Rattled: quick and rough, eyes on the threat, the old one thrown clear, hands shaking so the new one can miss the well.
+// The gun keeps its angle; it's the head that tips down to it (vm.look), and the body camera takes every knock (vm.jolt).
 const POUCH = { belt: [-0.1, -0.34, 0.1, 0.35], chest: [-0.03, -0.33, 0.16, 0.2], side: [-0.32, -0.15, 0.05, 0.15], back: [-0.2, -0.3, 0.26, 0.5], low: [-0.02, -0.42, 0.02, 0.1] };
 // [old magazine, pouch, seating, action, pace, the gun's give while loading [x, y, z, pitch, yaw, roll], extra]
 const MAG_WAYS = {
@@ -15627,8 +15632,10 @@ function nextWay(k) {
 }
 // one row, written out as keys. gun: [t, pose]; mag: [t, x, y, z, tilt] from where it seats; hand: [t, hold, offset]; pull: [t, how far
 // back the action's hauled]; grips: when the hand has hold of it; kicks: [t, a knock to the gun, in m/s and rad/s]
-function magKeys(k, i, live) {
-  const [out, from, seat, act0, pace, give, extra] = MAG_WAYS[k][i], act = live && (act0 === 'catch' || act0 === 'thumb') ? 'rack' : act0;   // (the bolt's only locked back on an empty gun)
+function magKeys(k, i, live, hot = 0) {
+  const [out0, from, seat0, act0, pace, give, extra0] = MAG_WAYS[k][i], rough = hot > 0.4;
+  const out = rough ? (out0 === 'pull' ? 'strip' : out0) : out0 === 'strip' || out0 === 'flick' ? 'pull' : out0, seat = !rough && seat0 === 'miss' ? 'push' : seat0, extra = rough ? undefined : extra0;
+  const miss = seat === 'miss' || (rough && Math.random() < 0.45 * hot), act = live && (act0 === 'catch' || act0 === 'thumb') ? 'rack' : act0;   // (the bolt's only locked back on an empty gun)
   const { axis, work } = MAG_GUN[k], ax = (d, tilt = 0) => [...axis.map(v => v * d), tilt], jit = () => 1 + (Math.random() - 0.5) * 0.12;
   const P = POUCH[from].map((v, j) => v * (j < 3 ? jit() : 1)), K = { mag: [], hand: [[0, 'home']], pull: [[0, 0]], grips: [], snd: [], kicks: [] }; let t;
   const hand = (at, n, o) => K.hand.push([at, n, o]), mag = (at, m) => K.mag.push([at, ...m]), kick = (at, ...v) => K.kicks.push([at, v]), snd = (at, n) => K.snd.push([at, n]);
@@ -15644,7 +15651,8 @@ function magKeys(k, i, live) {
   const by = { belt: [-0.11, -0.1, 0.03, 0.3], chest: [-0.07, -0.13, 0.05, 0.22], side: [-0.17, -0.06, 0.01, 0.12], back: [-0.14, -0.09, 0.07, 0.4], low: [-0.06, -0.15, 0.01, 0.15] }[from];                 // (up past the left of the gun, in view, then in under it)
   if (extra !== 'look') { t += 0.24; mag(t, by.map((v, j) => v * jit() + (j === 1 && k === 'rifle' ? 0.07 : 0))); }
   t += 0.26; const under = ax(0.09, seat === 'rock' ? 0.42 : 0.1); under[0] -= 0.008; mag(t, under);
-  if (seat === 'miss') { mag(t + 0.1, [0.004, -0.05, -0.028, 0.05]); snd(t + 0.1, 'click'); kick(t + 0.1, 0, 0.12, -0.05, 0.3, 0, 0); mag(t + 0.24, ax(0.085, 0.08)); t += 0.24; }
+  K.line = t - 0.26;
+  if (miss) { mag(t + 0.1, [0.004, -0.05, -0.028, 0.05]); snd(t + 0.1, 'click'); kick(t + 0.1, 0, 0.12, -0.05, 0.3, 0, 0); mag(t + 0.24, ax(0.085, 0.08)); t += 0.24; }
   if (seat === 'slap') { mag(t + 0.12, ax(0.016)); hand(t + 0.13, 'mag'); hand(t + 0.29, 'palm', ax(0.06)); mag(t + 0.31, ax(0.016)); t += 0.37; hand(t, 'palm'); mag(t, ax(0)); hand(t + 0.05, 'palm'); }
   else { mag(t + 0.1, ax(0.04, seat === 'rock' ? 0.2 : 0)); t += seat === 'rock' ? 0.26 : 0.21; mag(t, ax(0)); hand(t + 0.06, 'mag'); }
   K.seat = t; snd(t - 0.01, 'mag'); { const h = seat === 'slap' ? 1.5 : 1; kick(t, 0, 0.34 * h, 0, 0.8 * h, 0, 0.15 * h); }
@@ -15663,9 +15671,9 @@ function magKeys(k, i, live) {
   }
   pose.push([t, ...B]); t += act === 'thumb' ? 0.25 : 0.42; if (act !== 'thumb') hand(t, 'home');
   K.pull.push([t + 1, K.pull[K.pull.length - 1][1]]); pose.push([t, 0, 0, 0, 0, 0, 0]); K.gun = pose; K.dur = t + 0.02;
-  const q = pace * 0.92 * (1 + (Math.random() - 0.5) * 0.06);                                                                                        // (no two quite the same speed)
+  const q = pace * (1.12 - 0.3 * hot) * (1 + (Math.random() - 0.5) * 0.06);                                                                                        // (no two quite the same speed)
   for (const n of ['mag', 'hand', 'pull', 'snd', 'gun', 'kicks']) for (const e of K[n]) e[0] *= q;
-  for (const e of K.grips) { e[0] *= q; e[1] *= q; } if (K.drop) K.drop.t *= q; K.seat *= q; K.let *= q; K.dur *= q;
+  for (const e of K.grips) { e[0] *= q; e[1] *= q; } if (K.drop) K.drop.t *= q; K.seat *= q; K.line *= q; K.let *= q; K.dur *= q; K.from = from;
   return K;
 }
 // one shell: up from where the hand is to the port, and thumbed into the tube; then back for another, or on to the next in the hand
@@ -15681,17 +15689,47 @@ function keyAt(K, t) {
 }
 { const K = [[0, 0], [1, 1], [2, 1], [3, 0]]; console.assert(keyAt(K, -1)[0] === 0 && keyAt(K, 1.5)[0] === 1 && keyAt(K, 9)[0] === 0 && Math.abs(keyAt(K, 0.5)[0] - 0.5) < 1e-9, 'keyAt'); }
 const _rlP = new THREE.Vector3(), _rlQ = new THREE.Quaternion(), _rlA = new THREE.Vector3(), _rlB = new THREE.Vector3(), _rlQa = new THREE.Quaternion(), _rlQb = new THREE.Quaternion(), RL_PIVOT = new THREE.Vector3(0, -0.06, 0.03);
+// what the body does in a reload. w: how far into the job (0 to 1), busy: the free hand's off the gun, eyes: how far the head's tipped to it, reach: how
+// far round for a pouch. The gun hangs heavy on one hand and wanders; the numbers are radians and metres, small on purpose
+const RL_REACH = { belt: 0.5, chest: 0.15, side: 0.8, back: 1, low: 0.6 };
+function bodyWork(r, g, w, busy, eyes, reach) {
+  const t = r.t, h = r.hot, a = (0.75 + 0.6 * h) * w, wob = (f, p) => wander(t * f * 0.45, r.seed + p * 11) * 0.75 + wander(t * f * 1.3, r.seed + p * 17) * 0.35;
+  r.eyes = [(0.19 - 0.08 * h) * eyes + 0.008 * a * wob(3.1, 0), (0.07 - 0.03 * h) * eyes + 0.008 * a * wob(2.3, 2), 0.055 * reach * w + 0.01 * a * wob(2.7, 4)];
+  // (the shoulders are joined: as the free hand goes out the gun is drawn after it, and turns a little to meet it coming back)
+  const o = r.off || RL_ZERO, c = w * (1.5 + 0.6 * wander(5, r.seed));
+  g = [g[0] + 0.05 * o[0] * c, g[1] + 0.045 * o[1] * c, g[2] + 0.04 * o[2] * c, g[3] + 0.16 * o[1] * c, g[4] - 0.22 * o[0] * c, g[5] + 0.32 * o[0] * c];
+  return [g[0] + 0.005 * a * wob(3.7, 1), g[1] - 0.012 * busy + 0.005 * a * wob(4.3, 3), g[2], g[3] - 0.055 * busy + 0.022 * a * wob(4.1, 5), g[4] + 0.018 * a * wob(3.3, 6), g[5] - 0.07 * busy + 0.022 * a * wob(3.9, 2)];
+}
+const tremble = (r, m, k) => { const a = (0.0012 + 0.006 * r.hot) * k, t = r.t; return [m[0] + a * Math.sin(t * 47 + r.seed), m[1] + a * 0.7 * Math.sin(t * 59 + 1), m[2] + a * Math.sin(t * 41 * (1 + 0.1 * wander(t * 3, r.seed)) + 2), m[3] + a * 6 * Math.sin(t * 37 + 3), m[4] || 0, m[5] || 0]; };   // (hands that won't hold still)
 // a thing carried in the hand, moved by [x, y, z, tilt] from where it belongs
-function carry(o, m) { o.quaternion.setFromAxisAngle(_cz, m[3]); o.position.copy(RL_PIVOT).applyQuaternion(o.quaternion).negate().add(RL_PIVOT); o.position.x += m[0]; o.position.y += m[1]; o.position.z += m[2]; }
+function turned(m, q) { return q.setFromEuler(_vmE.set(m[4] || 0, m[5] || 0, m[3], 'XYZ')); }
+// Nobody's hand runs on rails: it's thrown at where it's going, swings wide, overshoots and settles, and the wrist trails after it.
+// The keys say where it's wanted; a loose spring takes it there, drawing tight as it touches the gun so the fit is exact
+function loose(r, m, dt, tight) {
+  const F = r.F || (r.F = [...m, 0, 0]), V = r.V || (r.V = [0, 0, 0, 0, 0, 0]), n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+  const free = tight ? 0 : smooth((Math.hypot(m[0], m[1], m[2]) - 0.02) / 0.09), w = 75 - 58 * free, z = 1 - 0.42 * free, S = r.seed;
+  for (let k = 0; k < n; k++) {
+    const to = [m[0] + 0.012 * free * wander(r.t * 1.7, S), m[1] + 0.012 * free * wander(r.t * 1.5, S + 9), m[2] + 0.01 * free * wander(r.t * 1.3, S + 18), m[3] + free * (0.16 * wander(r.t * 1.4, S + 27) - V[0] * 0.22), free * (0.2 * wander(r.t * 1.2, S + 36) + V[1] * 0.2), free * (0.24 * wander(r.t, S + 45) - V[0] * 0.25)];
+    for (let i = 0; i < 6; i++) { V[i] += (w * w * (to[i] - F[i]) - 2 * z * w * V[i]) * h; F[i] += V[i] * h; } }
+  return F;
+}
+// smooth noise about -1 to 1 that never repeats itself: a new knot each unit of t
+function wander(t, seed) { const i = Math.floor(t), f = t - i, g = n => { const x = Math.sin((n + seed) * 127.1) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }; return g(i) + (g(i + 1) - g(i)) * f * f * f * (f * (f * 6 - 15) + 10); }
+console.assert(Math.abs(wander(3, 5) - wander(3 - 1e-7, 5)) < 1e-4, 'wander');
+function carry(o, m) { turned(m, o.quaternion); o.position.copy(RL_PIVOT).applyQuaternion(o.quaternion).negate().add(RL_PIVOT); o.position.x += m[0]; o.position.y += m[1]; o.position.z += m[2]; }
 // the support hand part-way (k) from one hold to another; m moves it with what it's carrying, pull slides it back with the action
-function handHold(mdl, a, b, k, m, pull, oa, ob) {
+function handHold(mdl, a, b, k, m, pull, oa, ob, sd = 0) {
+  k = 1 - (1 - k) ** 1.2;                                                            // (thrown out fast, slowing as it feels for the hold)
   const L = mdl.L, U = L.userData;
-  const at = (n, p, q, o) => { const h = mdl.holds[n]; if (!h) { p.copy(U.home); return q.identity(); } p.copy(h.at); q.copy(h.q); if (o) { p.x += o[0]; p.y += o[1]; p.z += o[2]; } if (n === 'rack' || n === 'over') p.z += pull; else if (m && (n === 'mag' || n === 'shell')) { _rlQ.setFromAxisAngle(_cz, m[3]); p.sub(RL_PIVOT).applyQuaternion(_rlQ).add(RL_PIVOT); p.x += m[0]; p.y += m[1]; p.z += m[2]; q.premultiply(_rlQ); } return q; };
+  const at = (n, p, q, o) => { const h = mdl.holds[n]; if (!h) { p.copy(U.home); return q.identity(); } p.copy(h.at); q.copy(h.q); if (o) { p.x += o[0]; p.y += o[1]; p.z += o[2]; } if (n === 'rack' || n === 'over') p.z += pull; else if (m && (n === 'mag' || n === 'shell')) { turned(m, _rlQ); p.sub(RL_PIVOT).applyQuaternion(_rlQ).add(RL_PIVOT); p.x += m[0]; p.y += m[1]; p.z += m[2]; q.premultiply(_rlQ); } return q; };
   const curl = n => mdl.holds[n] ? mdl.holds[n].curl : U.curl0, e = k * k * k * (k * (k * 6 - 15) + 10), arc = a === b ? 0 : Math.sin(Math.PI * e) ** 2;
   at(a, _rlA, _rlQa, oa); at(b, _rlB, _rlQb, ob);
-  L.position.lerpVectors(_rlA, _rlB, e); { const far = Math.min(1, _rlA.distanceTo(_rlB) * 8); L.position.x -= 0.05 * arc * far; L.position.y -= 0.015 * arc * far; }   // (out round the gun, not through it)
+  L.position.lerpVectors(_rlA, _rlB, e); { const far = Math.min(1, _rlA.distanceTo(_rlB) * 8); const s = (vm.reload ? vm.reload.seed : 0) + sd * 7; L.position.x -= (0.05 + 0.022 * wander(1, s)) * arc * far; L.position.y -= (0.015 + 0.03 * wander(2, s)) * arc * far; L.position.z += 0.025 * wander(3, s) * arc * far; }   // (out round the gun, not through it)
   L.quaternion.slerpQuaternions(_rlQa, _rlQb, e);
-  U.curl = e <= 0 ? curl(a) : e >= 1 ? curl(b) : blendCurl(blendCurl(curl(a), curl(b), e), CURL.open, 0.75 * arc);       // (the hand opens on its way)
+  if (a !== b) { const s = (vm.reload ? vm.reload.seed : 0) + sd * 7; L.quaternion.multiply(_rlQ.setFromEuler(_vmE.set(0.22 * wander(4, s) * arc, 0.22 * wander(5, s) * arc, (0.12 + 0.2 * wander(6, s)) * arc, 'XYZ'))); }
+  if (e <= 0 || e >= 1) U.curl = curl(e <= 0 ? a : b);
+  else { const A = curl(a), B = curl(b), o = {}; ['pinky', 'ring', 'middle', 'index', 'thumb'].forEach((f, j) => { const q = smooth((e - 0.07 * j) / 0.72); o[f] = blendCurl(blendCurl({ [f]: A[f] }, B, q), CURL.open, 0.75 * arc * (1 - 0.09 * j))[f]; }); U.curl = o; }   // (little finger first, thumb last)
+        // (the hand opens on its way)
   U.free = true; mdl.busy = true;
 }
 function gripFor(m, k) {
@@ -15708,12 +15746,15 @@ function restHand(m) {
 }
 // one step of a reload; returns where the gun wants to be (updateViewmodel's spring takes it there)
 function reloadStep(W, mdl, dt) {
-  const r = vm.reload, was = r.t; r.t += dt; const t = r.t, H = mdl.holds; if (r.way === undefined) r.way = nextWay(W.key);
-  const kick = v => { for (let i = 0; i < 6; i++) vm.rlV[i] += v[i]; };
+  const r = vm.reload, was = r.t; if (r.seed === undefined) r.seed = Math.random() * 1000;
+  // the pace comes and goes: hurried on the way to the pouch, careful as the magazine nears the well
+  dt *= 1 + 0.3 * wander(r.t * 1.6, r.seed + 60) + (r.K && r.K.line ? (r.t < r.K.line ? 0.14 : r.t < r.K.seat - 0.08 ? -0.22 + 0.12 * r.hot : 0) : 0);
+  r.t += dt; const t = r.t, H = mdl.holds; if (r.way === undefined) r.way = nextWay(W.key);
+  const hard = 1.25 + 0.5 * r.hot, kick = v => { for (let i = 0; i < 6; i++) vm.rlV[i] += v[i] * hard; vm.joltV[0] += (v[3] * 0.3 + v[1] * 0.5) * hard; vm.joltV[1] += (Math.random() - 0.5) * 0.12 * hard; vm.joltV[2] += (v[5] * 0.25 + (Math.random() - 0.5) * 0.2) * hard; };
   if (W.pellet) {
     // r.done counts shells; it stops for a full gun, or for the trigger. Then the pump, whichever it was
     const [from, trip, how, each, give, pump] = MAG_WAYS.shotgun[r.way], P = POUCH[from], IN = 0.42, OUT = 0.36, G = addv(MAG_GUN.shotgun.work, give);
-    const start = () => { const last = ammo[vm.w] >= W.mag - 1, more = last || trip - 1 - (r.done % trip) > 0, first = r.done % trip === 0; r.c = 0; r.in = false; r.d = each * (first ? 1 : 0.8) * (0.94 + Math.random() * 0.12); r.K = shellKeys(how, r.d, r.m, more ? [-0.05, -0.09, 0.07, 0.2] : P); r.len = r.K[5][0]; };
+    const start = () => { const last = ammo[vm.w] >= W.mag - 1, more = last || trip - 1 - (r.done % trip) > 0, first = r.done % trip === 0; r.c = 0; r.in = false; r.d = each * (1.12 - 0.27 * r.hot) * (first ? 1 : 0.8) * (0.94 + Math.random() * 0.12); r.K = shellKeys(how, r.d, r.m, more ? [-0.05, -0.09, 0.07, 0.2] : P); r.len = r.K[5][0]; };
     if (!r.m) r.m = P;
     if (r.end === undefined && t > IN) { if (!r.K) start(); r.c += dt; }
     if (r.K && r.end === undefined) {
@@ -15725,27 +15766,30 @@ function reloadStep(W, mdl, dt) {
     }
     if (H) {
       const L = mdl.L.userData;
-      if (r.end !== undefined) { mdl.shell.visible = false; r.c += dt; r.m = keyAt(r.K, r.c); handHold(mdl, 'shell', 'home', clamp((t - r.end) / OUT, 0, 1), r.m, 0); }                            // (it carries on out of the port, and curves away to the fore-end)
-      else if (!r.K) { handHold(mdl, 'home', 'shell', t / IN, r.m, 0); mdl.shell.visible = t > IN * 0.8; carry(mdl.shell, r.m); }
-      else { const m = r.m = keyAt(r.K, r.c), sat = r.K[4][0]; handHold(mdl, 'shell', 'shell', 0, [m[0], Math.min(m[1], 0.008), m[2], m[3]], 0); carry(mdl.shell, m);
+      if (r.end !== undefined) { mdl.shell.visible = false; r.c += dt; r.m = keyAt(r.K, r.c); handHold(mdl, 'shell', 'home', clamp((t - r.end) / OUT, 0, 1), loose(r, r.m, dt), 0, 0, 0, 1); }                            // (it carries on out of the port, and curves away to the fore-end)
+      else if (!r.K) { handHold(mdl, 'home', 'shell', t / IN, r.m, 0, 0, 0, 2); mdl.shell.visible = t > IN * 0.8; carry(mdl.shell, r.m); }
+      else { const sat = r.K[4][0], m = tremble(r, loose(r, r.m = keyAt(r.K, r.c), dt, r.c > r.K[3][0] - 0.03 && r.c < sat + 0.03), 1 - smooth((r.c - sat + 0.2) / 0.15)); handHold(mdl, 'shell', 'shell', 0, [m[0], Math.min(m[1], 0.008), m[2], m[3], m[4], m[5]], 0); carry(mdl.shell, m);
         mdl.shell.visible = r.c < sat || (r.c > sat + 0.08 && ammo[vm.w] < W.mag && !firing);
         const o = smooth((r.c - sat + 0.08) / 0.1) * (1 - smooth((r.c - sat - 0.04) / 0.1)); if (o > 0) L.curl = blendCurl(H.shell.curl, CURL.open, 0.5 * o); }           // (the thumb follows it in, and the fingers let go)
     }
     if (t > r.end + OUT) { vm.reload = null; vm.pump = 0.001; vm.hullOut = vm.sgDry = true; vm.rackUp = { speed: pump[0], q: pump[1], hold: pump[2] }; }
-    return r.end === undefined ? G : MAG_GUN.shotgun.work;
+    if (H) r.off = mdl.L.position.clone().sub(mdl.L.userData.home).toArray();
+    const on = smooth(t / 0.4), off = r.end === undefined ? 1 : 1 - smooth((t - r.end) / OUT), away = r.K && r.end === undefined && r.done % trip === 0 ? 1 - smooth(r.c / (0.35 * r.d)) : 0;
+    return bodyWork(r, r.end === undefined ? G : MAG_GUN.shotgun.work, on * off, on * off, on * off, RL_REACH[from] * away);
   }
-  const K = r.K || (r.K = magKeys(W.key, r.way, r.live)), back = mdl.slideBack || 0.03, hp = keyAt(K.pull, t)[0], grip = K.grips.some(g => t >= g[0] && t < g[1]);
+  const K = r.K || (r.K = magKeys(W.key, r.way, r.live, r.hot)), back = mdl.slideBack || 0.03, hp = keyAt(K.pull, t)[0], grip = K.grips.some(g => t >= g[0] && t < g[1]);
   for (const [at, kind] of K.snd) if (was < at && t >= at) sound(kind);
   for (const [at, v] of K.kicks) if (was < at && t >= at) kick(v);
   if (H) {
     let i = 0; while (i < K.hand.length - 2 && t > K.hand[i + 1][0]) i++;
-    const m = keyAt(K.mag, t), A = K.hand[i], B = K.hand[i + 1], D = K.drop;
-    handHold(mdl, A[1], B[1], clamp((t - A[0]) / (B[0] - A[0]), 0, 1), m, hp * mdl.pull, A[2], B[2]);
+    const m = tremble(r, loose(r, keyAt(K.mag, t), dt, t > K.seat - 0.05), smooth((t - K.line) / 0.1) * (1 - smooth((t - K.seat + 0.14) / 0.1))), A = K.hand[i], B = K.hand[i + 1], D = K.drop;
+    handHold(mdl, A[1], B[1], clamp((t - A[0]) / (B[0] - A[0]), 0, 1), m, hp * mdl.pull, A[2], B[2], i);
     if (D && t < K.mag[K.mag.findIndex(e => e[0] > D.t + 0.05)][0]) {                       // (let go of: it falls, until the hand has the next)
       const f = Math.max(0, t - D.t), g = 4.9 * f * f;
       carry(mdl.mag, t < D.t && D.held ? m : [0, 1, 2].map(j => D.from[j] + D.v[j] * f + D.along[j] * g).concat(D.from[3] + D.spin * f));
     } else carry(mdl.mag, m);
   }
+  if (H) r.off = mdl.L.position.clone().sub(mdl.L.userData.home).toArray();
   if (t >= K.seat && !r.done) { r.done = 1; ammo[vm.w] = W.mag; }
   // the action: hauled back with the hand, then let go to slam home by itself
   r.rack = grip;
@@ -15753,11 +15797,13 @@ function reloadStep(W, mdl, dt) {
   if (mdl.charge) mdl.charge.position.z = grip ? hp * mdl.pull : mdl.charge.position.z * Math.max(0, 1 - dt * 30);
   if (t >= K.let && !r.let) { r.let = true; mdl.slideLock = false; mdl.slideT = 0.3; if (r.live) ejectBrass(W.brass, mdl); }
   if (t >= K.dur) vm.reload = null;
-  return keyAt(K.gun, t);
+  // (eyes down to the well until it's seated, then most of the way back up while the action's worked)
+  const on = smooth(t / 0.35), off = 1 - smooth((t - K.dur + 0.5) / 0.4), after = smooth((t - K.seat) / 0.3);
+  return bodyWork(r, keyAt(K.gun, t), on * off, on * (1 - after), on * off * (1 - after * (0.45 + 0.4 * r.hot)) * (0.88 + 0.24 * wander(6, r.seed)) * (1 - (0.4 + 0.3 * wander(7, r.seed)) * smooth((t - K.line * 0.3) / 0.25) * (1 - smooth((t - K.line * 0.62) / 0.25))), RL_REACH[K.from] * smooth(t / (K.line * 0.6)) * (1 - smooth((t - K.line * 0.85) / 0.3)));
 }
 
 // ---- viewmodel animation ----
-const _vmR = new THREE.Vector3(), _vmF = new THREE.Vector3();
+const _vmE = new THREE.Euler(), _vmR = new THREE.Vector3(), _vmF = new THREE.Vector3();
 const ammoNum = document.getElementById('ammoNum'), ammoMax = document.getElementById('ammoMax'), ammoName = document.getElementById('ammoName'), ammoEl = document.getElementById('ammo');
 function updateViewmodel(dt, mdx, mdy) {
   if (ARMS) ARMS.dt = dt;
@@ -15844,8 +15890,14 @@ function updateViewmodel(dt, mdx, mdy) {
   gripFor(mdl, vm.ads);
   // (the gun has weight: it's drawn to where the reload wants it by a spring, so it swings from one thing to the next without a corner)
   { const g = vm.reload ? reloadStep(W, mdl, dt) : RL_ZERO, G = vm.rlG, V = vm.rlV, n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
-    for (let k = 0; k < n; k++) for (let i = 0; i < 6; i++) { V[i] += (14 * 14 * (g[i] - G[i]) - 2 * 0.8 * 14 * V[i]) * h; G[i] += V[i] * h; }
+    for (let k = 0; k < n; k++) for (let i = 0; i < 6; i++) { { const w = i < 3 ? 13 : 10.5; V[i] += (w * w * (g[i] - G[i]) - 2 * (vm.reload ? 0.58 : 0.75) * w * V[i]) * h; } G[i] += V[i] * h; }
     pos.x += G[0]; pos.y += G[1]; pos.z += G[2]; rx += G[3]; ry += G[4]; rz += G[5]; }
+  // the head turns to the job and back (the gun stays where it is in the world, so it comes up the picture); knocks ring through the body camera
+  { vm.stress *= Math.exp(-dt / 6); const e = (vm.reload && vm.reload.eyes) || RL_ZERO, n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+    for (let k = 0; k < n; k++) for (let i = 0; i < 3; i++) {
+      vm.lookV[i] += (81 * (e[i] - vm.look[i]) - 2 * 0.9 * 9 * vm.lookV[i]) * h; vm.look[i] += vm.lookV[i] * h;
+      vm.joltV[i] += (-400 * vm.jolt[i] - 2 * 0.4 * 20 * vm.joltV[i]) * h; vm.jolt[i] += vm.joltV[i] * h; }
+    pos.applyEuler(_vmE.set(vm.look[0], vm.look[1], 0, 'YXZ')); rx += vm.look[0]; ry += vm.look[1]; }
   if (!vm.reload && mdl.busy) restHand(mdl);                                        // (done, or cut short)
   // shotgun pump after each shot
   if (vm.pump > 0 && mdl.pump) {
@@ -16821,7 +16873,7 @@ Object.assign(player, { hp: 100, hurtT: -99, dead: false, deadT: 0, hurtFx: 0, k
 const hurtEl = document.getElementById('hurt'), fadeEl = document.getElementById('fade'), hpEl = document.getElementById('hp'), downEl = document.getElementById('downMsg');
 function hurtPlayer(dmg, who, dir, zone) {
   if (player.dead) return;
-  player.hp -= dmg; player.hurtT = simTime;
+  player.hp -= dmg; player.hurtT = simTime; vm.stress = Math.min(1, vm.stress + 0.45);
   player.hurtFx = Math.min(1, player.hurtFx + 0.35 + dmg / 40);
   shake = Math.max(shake, 0.2 + dmg * 0.015);
   player.pitch += (Math.random() - 0.3) * 0.012 * dmg / 10; player.yaw += (Math.random() - 0.5) * 0.012 * dmg / 10;
