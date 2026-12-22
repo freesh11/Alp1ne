@@ -7175,7 +7175,7 @@ const GAIT = { walk: { stride: 1.62, off: 0.217 }, run: { stride: 2.5, off: 0.28
 const _gq1 = new THREE.Quaternion(), _gq2 = new THREE.Quaternion(), _gq3 = new THREE.Quaternion(), _gqT = new THREE.Quaternion(), _gqS = new THREE.Quaternion(), _gqF = new THREE.Quaternion(), _gqP = new THREE.Quaternion(), _gqW = new THREE.Quaternion();
 const _gv1 = new THREE.Vector3(), _gv2 = new THREE.Vector3(), _gv3 = new THREE.Vector3(), _gv4 = new THREE.Vector3(), _X1 = new THREE.Vector3(1, 0, 0);
 const _tr1 = new CANNON.Vec3(), _tr2 = new CANNON.Vec3();
-const _cq1 = new THREE.Quaternion(), _cq2 = new THREE.Quaternion(), _cz = new THREE.Vector3(0, 0, 1), _cv1 = new THREE.Vector3(), _cv2 = new THREE.Vector3(), _cv3 = new THREE.Vector3(), _cv4 = new THREE.Vector3();
+const _cqR = new THREE.Quaternion(), _cq1 = new THREE.Quaternion(), _cq2 = new THREE.Quaternion(), _cz = new THREE.Vector3(0, 0, 1), _cv1 = new THREE.Vector3(), _cv2 = new THREE.Vector3(), _cv3 = new THREE.Vector3(), _cv4 = new THREE.Vector3();
 const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _p = v3(), _q = new THREE.Quaternion(), _s = v3(), _e = new THREE.Euler(), _eG = new THREE.Euler();
 const events = [];
 function logEvent(who, text, kind) { events.unshift({ t: performance.now(), who, text, kind }); if (events.length > 30) events.pop(); }
@@ -8745,7 +8745,7 @@ class Dummy {
     if (supine && !(this.dis.para || this.dis.hemi || this.dis.pelvis || this.dis.legL || this.dis.legR)) { mode = 'scoot'; this.root.yaw = Math.atan2(-hx, -hz); }
     else if (supine) { mode = 'belly'; this.root.yaw = Math.atan2(hx, hz); }                      // sits up toward its feet, shoves backwards
     else { mode = this.hp < 18 || this.inj.T > 1.2 || this.dis.para || this.dis.hemi || this.dis.pelvis || this.dis.legL || this.dis.legR ? 'belly' : 'fours'; this.root.yaw = Math.atan2(hx, hz); }
-    this.crawl = { mode, belly: mode === 'belly', ph: 0, rest: 0, go: 1.2 + Math.random() * 1.2, scramble: true, dist: 0 };
+    this.crawl = { mode, belly: mode === 'belly', up: 0, sank: 0, ph: 0, rest: 0, go: 1.2 + Math.random() * 1.2, scramble: true, dist: 0 };
     this.localMode = false; this.ikLocal = null; this.clutch = null; this.path = null; this.moveSpeed = 0; this.str = Math.min(this.str, 0.15);
     this.setState('crawl');
     logEvent(this.name, mode === 'scoot' ? 'scrambles backwards away from you' : 'scrambles away on the ground', 'mood');
@@ -8822,7 +8822,7 @@ class Dummy {
     if (this.state === 'down' && this.alive && this.sitHold) return 'Sitting on the ground · holding itself';
     if (this.state === 'down') return grab && grab.dummy === this ? 'Struggling' : this.stunT > 0 ? 'Stunned' : this.canStand() ? 'Down · in pain' : 'Down · can\'t stand';
     if (this.state === 'getup' && this.gu && this.gu.hold && this.gu.rest > 0 && this.gu.path[this.gu.i] === 'sit') return 'Sitting on the ground · holding itself';
-    if (this.state === 'getup') return this.gu && this.gu.rest > 0 ? 'Getting up · catching breath' : ({ fours: 'Getting up · hands and knees', sit: 'Getting up · sitting up', kneel: 'Getting up · on one knee', stand: 'Getting up' })[this.gu ? this.gu.path[this.gu.i] : 'stand'];
+    if (this.state === 'getup') return this.gu && this.gu.rest > 0 ? 'Getting up · catching breath' : ({ fours: 'Getting up · hands and knees', sit: 'Getting up · sitting up', kneel: 'Getting up · on its knees', step: 'Getting up · a foot under it', stand: 'Getting up' })[this.gu ? this.gu.path[this.gu.i] : 'stand'];
     if (this.state === 'crawl') return !this.crawl ? 'Crawling' : this.crawl.mode === 'scoot' ? 'Scrambling backwards' : this.crawl.belly ? 'Dragging itself' : this.crawl.scramble ? 'Scrambling away' : 'Crawling away';
     if (this.blind && this.state === 'stand') return 'Blinded · feeling its way';
     if (this.dazed && this.state === 'stand') return 'Dazed · brain injury';
@@ -9137,29 +9137,32 @@ class Dummy {
       }
       case 'getup': {
         // a staged, effortful get-up: hands and knees (or sit up), one knee, then up. It can fail.
-        const g = this.gu, ph = g.path[g.i];
-        const strMax = 0.5 + 0.45 * clamp(this.hp / 100, 0, 1);
-        if (g.rest > 0) {
-          g.rest -= dt; this.str = strMax;
-          if (g.rest <= 0) { g.i++; g.t = 0; }
+        const g = this.gu, ph = g.path[g.i], strMax = 0.55 + 0.4 * clamp(this.hp / 100, 0, 1);
+        this.str = Math.min(strMax, this.str + dt * (this.runOn ? 2.4 : 1.1));
+        const next = () => { g.i++; g.t = g.u = 0; if (g.path[g.i] === 'fours') this.toFours(); };
+        if (g.rest > 0) { g.rest -= dt; if (g.rest <= 0) next(); break; }
+        g.t += dt;
+        const fail = why => { this.attempts++; logEvent(this.name, why, 'hit'); this.gu = null; this.crawl = null; this.state = 'stand'; this.knockDown(); };
+        const breathe = () => { g.rest = this.runOn ? 0 : (g.slow > 1.2 ? 0.2 + Math.random() * 0.5 : Math.random() * 0.12) * g.slow; if (g.rest <= 0) next(); };   // a hurt one stops to catch its breath; a fit one barely pauses
+        if (ph === 'sit') { if (g.t >= g.dur.sit * g.slow) { g.rest = Math.max(0.05, (g.hold || 0) - simTime); } break; }          // (sat down: it stays sitting a while)
+        if (ph === 'fours') {
+          const c = this.crawl;
+          if (!c || c.mode !== 'fours') { fail('tries to get up and collapses'); break; }
+          if (c.up >= 1 && c.lm && !c.due.length && !Object.values(c.lm).some(m => m.sw) && (g.ok = (g.ok || 0) + dt) > (this.runOn ? 0.02 : 0.12)) {
+            const i = this.inj, pFail = clamp((40 - this.hp) / 60 + Math.max(i.L, i.R) * 0.18 + this.pain * 0.12 - this.attempts * 0.05, 0, 0.6);
+            g.weak = Math.random() < pFail ? 0.35 + Math.random() * 0.5 : 9;                                           // (where the leg will give, if it's going to)
+            breathe();
+          }
           break;
         }
-        g.t += dt;
-        const D = g.dur[ph] * g.slow;
-        this.str = g.i === 0 ? 0.15 + (strMax - 0.15) * smooth(g.t / D) : strMax;
-        if (g.t >= D) {
-          const i = this.inj;
-          const pFail = clamp((45 - this.hp) / 60 + Math.max(i.L, i.R) * 0.2 + this.pain * 0.2 - this.attempts * 0.05, 0, 0.7);
-          if (ph !== 'stand' && Math.random() < pFail) {
-            this.attempts++; logEvent(this.name, 'tries to get up and collapses', 'hit');
-            this.gu = null; this.state = 'stand'; this.knockDown(); break;
-          }
-          if (ph === 'stand') { this.gu = null; this.setState('stand'); this.moveSpeed = 0;
+        // (g.u: how far through this part it is; riseSteps moves it on only as the body really follows)
+        if (ph === 'stand' && g.u > g.weak) { const s = -g.kneelSide, y = this.root.yaw; g.weak = 9; this.attempts++; logEvent(this.name, 'nearly makes it up, and its leg gives', 'hit'); this.gu = null; this.crawl = null; this.fall(Math.cos(y) * s, -Math.sin(y) * s, 0, 0, 0.2); break; }
+        if (g.lagT > 1.1) { fail('loses its balance getting up'); break; }
+        if (g.u >= 1) {
+          if (ph === 'stand') { this.gu = null; this.crawl = null; this.setState('stand'); this.moveSpeed = 0;
             const r = this.runOn; this.runOn = null;
             if (r) { this.mood = r.mood; this.target = r.target; this.root.yaw = r.yaw; this.moveSpeed = Math.min(r.speed, this.maxSpeed()) * 0.6; logEvent(this.name, 'is back up and running', 'mood'); } }
-          else { g.rest = this.runOn ? 0 : (g.slow > 1.25 ? 0.25 + Math.random() * 0.6 : Math.random() * 0.2) * g.slow;   // a hurt one stops to catch its breath; a fit one barely pauses
-            if (g.hold && ph === 'sit') g.rest = Math.max(g.rest, g.hold - simTime);    // (sat down: it stays sitting a while)
-            if (g.rest <= 0) { g.i++; g.t = 0; } }                                       // (scrambling up: straight on to the next stage)
+          else if (ph === 'step') breathe(); else next();
         }
         break;
       }
@@ -9176,7 +9179,7 @@ class Dummy {
         if (Math.hypot(wp.x - this.root.x, wp.z - this.root.z) < 0.5) this.path.shift();
         const P = player.pos, pd = this.playerDist(), panic = c.scramble ? 1.5 : 1;
         const speed = (c.mode === 'belly' ? 0.16 : c.mode === 'scoot' ? 0.36 : 0.42) * (0.5 + 0.5 * clamp(this.hp / 100, 0, 1)) * panic;
-        if (c.rest > 0) { c.rest -= dt; this.moveSpeed = 0; }
+        if (c.rest > 0) { c.rest -= dt; this.moveSpeed = 0; c.go2 = 0; }
         else {
           c.go -= dt;
           if (c.go <= 0) { c.rest = (c.scramble ? 0.25 + Math.random() * 0.5 : 1 + Math.random() * 2) + (1 - this.hp / 100) * (c.scramble ? 0.6 : 2.5); c.go = c.scramble ? 0.8 + Math.random() * 1.2 : 2 + Math.random() * 3; }
@@ -9184,17 +9187,17 @@ class Dummy {
           const gAhead = groundY(this.root.x + Math.sin(this.root.yaw) * 0.7 * bk, this.root.z + Math.cos(this.root.yaw) * 0.7 * bk);
           const ledge = gAhead < gy0 - 0.4 || gAhead > gy0 + 0.3;          // no crawling off a drop or up a wall
           if (ledge) { c.dist += dt * 2; this.moveSpeed = 0; if (c.mode !== 'scoot') this.path = null; }    // doesn't crawl off a drop
-          else if (this.str > strMax * 0.75) {
+          else if (this.str > strMax * 0.75 && !c.rolling && (c.mode !== 'fours' || c.up >= 1) && Math.hypot(pel.x - this.root.x - (c.shx || 0), pel.z - this.root.z - (c.shz || 0)) < 0.13) {
             if (c.mode === 'scoot') {
               this.turnTo(P.x, P.z, 1.2, dt);                                  // keeps facing you
               const sg = c.lm ? c.surge : 0.5;
               this.root.x -= Math.sin(this.root.yaw) * speed * sg * dt; this.root.z -= Math.cos(this.root.yaw) * speed * sg * dt;
             } else {
-              this.turnTo(wp.x, wp.z, 0.6 * (c.lm ? 0.6 + 0.4 * Math.min(1.5, c.surge) : 1), dt);     // turns as it pushes, not in between
-              const sg = c.lm ? c.surge : 0.5;
+              this.turnTo(wp.x, wp.z, (c.due && c.due.length > 1 ? 0.12 : 0.45) * (c.mode === 'fours' ? c.room ?? 1 : 1) * (c.lm ? 0.6 + 0.4 * Math.min(1.5, c.surge) : 1), dt);     // turns as it pushes, not in between
+              const sg = (c.lm ? c.surge : 0.5) * (c.go2 || 0) * (c.mode === 'fours' ? c.room ?? 1 : 1);
               this.root.x += Math.sin(this.root.yaw) * speed * sg * dt; this.root.z += Math.cos(this.root.yaw) * speed * sg * dt;
             }
-            this.moveSpeed = speed; c.ph += dt * (c.mode === 'belly' ? 5 : c.mode === 'scoot' ? 9 : 7) * panic; c.dist += speed * dt;
+            c.go2 = Math.min(1, (c.go2 || 0) + dt * 1.6); this.moveSpeed = speed; c.ph += dt * (c.mode === 'belly' ? 5 : c.mode === 'scoot' ? 9 : 7) * panic; c.dist += speed * dt;
           }
         }
         // glance back at you while crawling away
@@ -9532,17 +9535,26 @@ class Dummy {
     this.clutch = null; this.target = null; this.wait = 2; this.path = null; this.moveSpeed = 0;
     this.localMode = false; this.ikLocal = null; this.push.x = this.push.z = 0; this.str = Math.min(this.str, 0.15);
     const i = this.inj;
-    this.gu = { path: supine ? ['sit', 'kneel', 'stand'] : ['fours', 'kneel', 'stand'], i: 0, t: 0, rest: 0,
-      slow: 1 + this.pain * 0.6 + (100 - this.hp) / 120, kneelSide: i.L >= i.R ? 1 : -1,     // kneels on the hurt leg, pushes with the good one
-      dur: { sit: 0.85, fours: 0.95, kneel: 0.8, stand: 1.0 } };
+    // over onto hands and knees first, however it's lying; then a foot up beside the hands, up onto the back knee, over the front
+    // foot and up. (Sat down for a while, it sits up first and does the rest when it's ready)
+    const sit = supine && this.sitHold;
+    this.gu = { path: sit ? ['sit', 'fours', 'kneel', 'step', 'stand'] : ['fours', 'kneel', 'step', 'stand'], i: 0, t: 0, rest: 0, u: 0,
+      slow: 1 + this.pain * 0.5 + (100 - this.hp) / 140, kneelSide: i.L >= i.R ? 1 : -1,     // kneels on the hurt leg, pushes with the good one
+      dur: { sit: 0.85, step: 0.95, kneel: 1.0, stand: 0.85 } };
+    if (!sit) this.toFours();
     this.setState('getup');
+  }
+  // onto hands and knees, to get up from
+  toFours() {
+    const pel = this.parts[J.pelvis].body.position, ch = this.parts[J.chest].body.position; this.root.yaw = Math.atan2(ch.x - pel.x, ch.z - pel.z); this.root.x = pel.x; this.root.z = pel.z;
+    this.crawl = { mode: 'fours', still: true, belly: false, up: 0, sank: 0, ph: 0, rest: 0, go: 99, dist: 0 };
   }
   beginCrawl() {
     const pel = this.parts[J.pelvis].body.position, chest = this.parts[J.chest].body.position;
     this.root.yaw = Math.atan2(chest.x - pel.x, chest.z - pel.z);
     this.root.x = pel.x; this.root.z = pel.z; this.root.y = groundY(pel.x, pel.z, pel.y + 0.4);
     const belly = this.hp < 18 || this.inj.T > 1.2 || this.dis.para || this.dis.hemi || this.dis.pelvis || this.dis.legL || this.dis.legR || (this.parts[J.uarmL].base < 0.5 && this.parts[J.uarmR].base < 0.5);
-    this.crawl = { mode: belly ? 'belly' : 'fours', belly, ph: 0, rest: 0, go: 2 + Math.random() * 2, dist: 0 };
+    this.crawl = { mode: belly ? 'belly' : 'fours', belly, up: 0, sank: 0, ph: 0, rest: 0, go: 2 + Math.random() * 2, dist: 0 };
     this.localMode = false; this.ikLocal = null; this.clutch = null; this.path = null; this.moveSpeed = 0; this.str = Math.min(this.str, 0.15);
     this.setState('crawl');
     logEvent(this.name, belly ? 'drags itself along the ground' : 'crawls away on its hands and knees', 'mood');
@@ -9569,6 +9581,24 @@ class Dummy {
     o.q2.copy(o.q1).multiply(this.q[2]); o.p2.copy(SEGS[2].p).sub(SEGS[1].c).applyQuaternion(o.q1).add(o.p1); o.t.copy(SEGS[2].c).sub(SEGS[2].p).applyQuaternion(o.q2); o.p2.add(o.t);
     return o;
   }
+  // how far round its long axis it's lying: 0 on its front, ±π on its back
+  rollAngle() { const n = this.parts[0].body.quaternion.vmult(_fwZ, _va), y = this.root.yaw; return Math.atan2(n.x * Math.cos(y) - n.z * Math.sin(y), -n.y); }
+  // over onto its front, the way people do it: the far knee bends and that foot shoves, the arm on that side is thrown across,
+  // and the shoulders lead the hips round. The turning itself comes from what's on the ground (supportStep), like everything else.
+  rollOver(c, dt, layer) {
+    const now = this.rollAngle(), sg = c.rs || (c.rs = Math.sign(now) || 1); let a = (now * sg + 2 * Math.PI) % (2 * Math.PI); if (a > 5) a = 0;
+    c.rt = (c.rt || 0) + dt; c.rho = a < 1.05 ? 0 : sg * a;
+    if (c.rt > 5) { this.crawl = null; this.gu = null; this.localMode = true; this.setState('down'); this.downNeed = 2 + Math.random() * 2; return; }   // (can't get over: lies there a while, tries again)
+    const far = sg > 0 ? 'L' : 'R', near = sg > 0 ? 'R' : 'L', k = smooth(c.rt / 0.35), lead = Math.min(a, 1.0);
+    layer(POSE_PRONE, 1);
+    const set = (n, x, y, z) => this.q[J[n]].slerp(_q.setFromEuler(_e.set(x, y, z)), k), ss = sg;   // (ss: which way is out, for the far limb: the one on top)
+    set('thigh' + far, -1.25, 0, -0.25 * ss); set('shin' + far, 1.3, 0, 0); set('thigh' + near, -0.05, 0, 0); set('shin' + near, 0.15, 0, 0);
+    set('uarm' + far, -1.5, 0, -0.55 * ss); set('farm' + far, -0.5, 0, 0); set('uarm' + near, -2.4, 0, -0.2 * ss); set('farm' + near, -0.4, 0, 0);
+    this.q[J.abdomen].premultiply(_cq1.setFromAxisAngle(U3, -sg * 0.2 * k)); this.q[J.chest].premultiply(_cq1.setFromAxisAngle(U3, -sg * 0.3 * k)); this.q[J.head].premultiply(_cq1.setFromAxisAngle(U3, -sg * 0.35 * k));
+    this.q[0].premultiply(_cq1.setFromAxisAngle(_cz, sg * (a - lead * k)));
+    const p = this.parts[0].body.position; this.root.x = p.x; this.root.z = p.z; this.off.x = this.off.z = 0; c.rolling = true;
+    if (!c.rho) { c.rolling = false; c.lm = null; c.rs = 0; c.rt = 0; this.root.x = p.x; this.root.z = p.z; }
+  }
   crawlGait(dt) {
     const c = this.crawl, R = this.root, Ld = legDims(), mode = c.mode;
     const F = this._cfk || (this._cfk = { yq: new THREE.Quaternion(), q0: new THREE.Quaternion(), q1: new THREE.Quaternion(), q2: new THREE.Quaternion(), p0: v3(), p1: v3(), p2: v3(), t: v3() });
@@ -9580,14 +9610,14 @@ class Dummy {
     // how the body is really travelling (whatever moved it)
     if (c.lx === undefined) { c.lx = R.x; c.lz = R.z; c.vx = 0; c.vz = 0; }
     const kv = Math.min(1, dt * 8); c.vx += ((R.x - c.lx) / Math.max(dt, 1e-4) - c.vx) * kv; c.vz += ((R.z - c.lz) / Math.max(dt, 1e-4) - c.vz) * kv; c.lx = R.x; c.lz = R.z;
-    const speed = this.moveSpeed;
+    const speed = c.still ? 0 : this.moveSpeed;
     c.ikW = Math.min(1, (c.ikW || 0) + dt / 0.45);
     // which limbs take part
     const armOK = side => this.parts[side > 0 ? J.uarmL : J.uarmR].base >= 0.5 && !(this.clutch && this.clutch.side === side) && !(this.ikLocal && this.ikLocal[side > 0 ? 'L' : 'R'] && this.ikLocal[side > 0 ? 'L' : 'R'].w > 0.3);
     const legOK = side => !this.dis.para && !(side > 0 ? this.dis.legL : this.dis.legR) && this.dis.hemi !== side && !this.dis.pelvis;
     // ---- the limbs: where each one is on the ground ----
     if (!c.lm) {
-      c.lm = {};
+      c.lm = {}; c.set = false; c.due = [];
       const add = (key, kind, side, part, local) => {
         const b = this.parts[part].body, w = b.pointToWorldFrame(new CANNON.Vec3(...local));
         c.lm[key] = { kind, side, p: new THREE.Vector3(w.x, groundY(w.x, w.z), w.z), sw: null, pi: part, land: 0 };
@@ -9600,7 +9630,9 @@ class Dummy {
       c.cyc = mode === 'scoot' ? 0.4 : Math.random() * 0.2; c.pc = 0; c.surge = 0; c.give = null; c.next = 0; c.var = 1;
       c.pl = {};
     }
-    const L = c.lm;
+    const L = c.lm, rising = mode === 'fours' && c.up < 1;
+    // pushing up: the knees stay where they are and the hips come back over them
+    if (rising) { const kx = (L.kL.p.x + L.kR.p.x) / 2, kz = (L.kL.p.z + L.kR.p.z) / 2, ah = (R.x - kx) * fx + (R.z - kz) * fz; const b = clamp(ah - 0.42 * (1 - smooth(c.up)), 0, 0.5) * Math.min(1, dt * 5); R.x -= fx * b; R.z -= fz * b; }
     // apply last frame's trunk-pitch correction, then see where hips and shoulders are
     pre('abdomen', _X1, c.pc * 0.6); pre('chest', _X1, c.pc * 0.4);
     this.trunkFK(F);
@@ -9609,10 +9641,10 @@ class Dummy {
     const nominal = (m, o) => {
       if (m.kind === 'hand') {
         const S = Sh[m.side];
-        if (mode === 'fours') o.set(S.x + fx * 0.09 + lx * m.side * 0.035, 0, S.z + fz * 0.09 + lz * m.side * 0.035);
+        if (mode === 'fours') { const a = rising ? 0.02 : 0.07, b = rising ? 0.1 : 0.085; o.set(S.x + fx * a + lx * m.side * b, 0, S.z + fz * a + lz * m.side * b); }
         else if (mode === 'belly') o.set(S.x + fx * 0.36 + lx * m.side * 0.1, 0, S.z + fz * 0.36 + lz * m.side * 0.1);
         else { const h = H[m.side > 0 ? 'L' : 'R']; o.set(h.x - fx * 0.2 + lx * m.side * 0.2, 0, h.z - fz * 0.2 + lz * m.side * 0.2); }
-      } else if (m.kind === 'knee') { const h = H[m.side > 0 ? 'L' : 'R']; o.set(h.x + fx * 0.05 + lx * m.side * 0.025, 0, h.z + fz * 0.05 + lz * m.side * 0.025); }
+      } else if (m.kind === 'knee') { const h = H[m.side > 0 ? 'L' : 'R']; o.set(h.x + fx * 0.04 + lx * m.side * 0.055, 0, h.z + fz * 0.04 + lz * m.side * 0.055); }
       else { const h = H[m.side > 0 ? 'L' : 'R']; o.set(h.x + fx * 0.42 + lx * m.side * 0.08, 0, h.z + fz * 0.42 + lz * m.side * 0.08); }
       o.y = groundY(o.x, o.z); return o;
     };
@@ -9631,25 +9663,57 @@ class Dummy {
     };
     // advance the cycle and start the limbs that are due
     const prev = c.cyc;
-    if (speed > 0.02 && !c.give) {
+    c.due = c.due || [];
+    if (speed > 0.02 && !c.give && !rising && c.due.length < 2) {                // (the rhythm waits for the body, not the body for the rhythm)
       c.cyc += dt / T;
       for (const k in L) {
         const m = L[k], sq = SEQ[k]; if (!sq || m.sw || !used(m)) continue;
         const o = sq[0], crossed = (prev % 1) < o ? (c.cyc % 1) >= o || Math.floor(c.cyc) > Math.floor(prev) : Math.floor(c.cyc) > Math.floor(prev) && (c.cyc % 1) >= o;
-        if (crossed) lift(m, clamp(sq[1] * T * (0.85 + Math.random() * 0.3), 0.16, 0.7), m.kind === 'hand' ? (mode === 'belly' ? 0.09 : 0.05 + 0.03 * (c.scramble ? 1 : 0)) : m.kind === 'knee' ? 0.02 : 0.04);
+        if (crossed) { const go = [clamp(sq[1] * T * (0.85 + Math.random() * 0.3), 0.16, 0.7), m.kind === 'hand' ? (mode === 'belly' ? 0.09 : 0.05 + 0.03 * (c.scramble ? 1 : 0)) : m.kind === 'knee' ? 0.008 : 0.04]; if (mode === 'fours') c.due.push([m, go, simTime]); else lift(m, ...go); }
       }
       if (Math.floor(c.cyc) > Math.floor(prev)) c.var = 0.85 + Math.random() * 0.3;      // no two strides alike
     }
     // a limb left too far behind (turning, shoved, a long surge) gets moved now; resting, it shuffles into place
     for (const k in L) {
-      const m = L[k]; if (m.sw || !used(m)) continue;
+      const m = L[k]; if (m.sw || !used(m) || (rising && (m.kind === 'knee' || c.set)) || (c.still && c.up >= 1)) continue;
       const n = nominal(m, v3()), e = Math.hypot(m.p.x - n.x, m.p.z - n.z);
       // (or out of reach altogether: an arm left behind, a knee trailing past what the thigh allows)
       const far = m.kind === 'hand' ? Sh[m.side].distanceTo(_cv1.set(m.p.x, m.p.y + (mode === 'belly' ? 0.06 : 0.11), m.p.z)) > (UPPER_L + LOWER_L) * 0.97
         : m.kind === 'knee' ? Math.hypot(H[m.side > 0 ? 'L' : 'R'].x - m.p.x, H[m.side > 0 ? 'L' : 'R'].z - m.p.z) > 0.3 : false;
       const other = L[k[0] + (k[1] === 'L' ? 'R' : 'L')];
-      if (far && !(other && other.sw)) { lift(m, 0.3 + Math.random() * 0.08, m.kind === 'hand' ? 0.05 : 0.02); continue; }
-      if ((e > (mode === 'fours' ? 0.32 : 0.46) && swinging < 2) || (speed <= 0.02 && swinging === 0 && e > 0.11 && simTime - m.land > 0.4)) lift(m, 0.32 + Math.random() * 0.1, m.kind === 'hand' ? 0.05 : 0.02);
+      const ask = (...go) => { if (mode !== 'fours' || rising) lift(m, ...go); else if (!c.due.some(q => q[0] === m)) c.due.push([m, go, simTime]); };
+      if (far && !(other && other.sw)) { ask(0.3 + Math.random() * 0.08, m.kind === 'hand' ? 0.05 : 0.02); continue; }
+      if ((e > (mode === 'fours' ? 0.32 : 0.46) && swinging < 2) || (speed <= 0.02 && swinging === 0 && e > 0.11 && simTime - m.land > 0.4)) ask(0.32 + Math.random() * 0.1, m.kind === 'hand' ? 0.05 : 0.02);
+    }
+    // Balance: before a hand or knee comes up, the weight has to be over the other three. So it leans that way first, and the limb
+    // stays down until it's there (or, hurried, very nearly there).
+    let wx = 0, wz = 0;
+    if (mode === 'fours' && !rising) {
+      this.com(_gv1, _gv2); _gv1.x += _gv2.x * 0.18; _gv1.z += _gv2.z * 0.18;   // (where its weight is about to be)
+      const rest = skip => { const o = []; for (const k in L) if (L[k] !== skip && !L[k].sw && used(L[k])) { const q = L[k].p; o.push([q.x, q.z]); if (L[k].kind === 'knee') o.push([q.x - fx * 0.34, q.z - fz * 0.34]); } return o; };   // (a kneeling leg is down from knee to toe)
+      { const pts = rest(null); c.room = pts.length < 3 ? 0 : clamp((hullMargin(pts, _gv1.x + fx * 0.06, _gv1.z + fz * 0.06) - 0.01) / 0.07, 0, 1); }   // (how much further forward it can go on the hands it has down)
+      const lean = pts => { if (pts.length < 3) return -1; const g = hullMargin(pts, _gv1.x, _gv1.z); if (g < 0.06) { let gx = 0, gz = 0; for (const q of pts) { gx += q[0] / pts.length; gz += q[1] / pts.length; } const dl = Math.hypot(gx - _gv1.x, gz - _gv1.z) || 1, a = Math.min(0.12, 0.07 - g); wx = (gx - _gv1.x) / dl * a; wz = (gz - _gv1.z) / dl * a; } return g; };
+      if (c.due.length) {
+        // whichever of them can come up soonest: the one that leaves its weight best held by the rest
+        let best = null, bg = -9; for (const q of c.due) { const pts = rest(q[0]), g = pts.length < 3 ? -1 : hullMargin(pts, _gv1.x, _gv1.z) - (q === c.due[0] ? 0 : 0.015) + clamp((nominal(q[0], _cv3).x - q[0].p.x) * fx + (_cv3.z - q[0].p.z) * fz, -0.1, 0.4) * 0.25; if (g > bg) { bg = g; best = q; } }
+        // (one at a time, except that as a hand comes down the knee across from it is already sliding up)
+        const air = Object.values(L).filter(m => m.sw), cross = air.length === 1 && air[0].kind === 'hand' && air[0].sw.t > 0.6 * air[0].sw.dur && best[0].kind === 'knee' && best[0].side !== air[0].side;
+        if (swinging && !cross) lean(rest(null)); else {
+          const [m, go, at] = best, g = lean(rest(m)), late = simTime - at, sway = Math.hypot(_gv2.x - c.vx, _gv2.z - c.vz);
+          if (g > (c.scramble ? 0 : 0.018) || (g > 0 && late > 0.4 && sway < 0.2)) { lift(m, ...go); c.due.splice(c.due.indexOf(best), 1); }
+          else if (late > 2.5) c.due.length = 0;
+        }
+      } else lean(rest(null));
+      // going over: whatever's in the air comes straight back down, a hand out to the side it's falling
+      if (swinging && lean(rest(null)) < -0.02) for (const k in L) { const m = L[k]; if (m.sw && m.sw.dur - m.sw.t > 0.09) { m.sw.dur = m.sw.t + 0.09; if (m.kind === 'hand') { m.sw.to.copy(Sh[m.side]); m.sw.to.x += _gv2.x * 0.3 + lx * m.side * 0.08; m.sw.to.z += _gv2.z * 0.3 + lz * m.side * 0.08; m.sw.to.y = groundY(m.sw.to.x, m.sw.to.z); m.sw.t = Math.max(m.sw.t, m.sw.dur * 0.76); } } }
+    }
+    { const ax = wx - (c.shx || 0), az = wz - (c.shz || 0), k = Math.min(1, dt * 5, (c.scramble ? 0.4 : 0.25) * dt / (Math.hypot(ax, az) || 1)); c.shx = (c.shx || 0) + ax * k; c.shz = (c.shz || 0) + az * k; }   // (weight is shifted over, not thrown: thrown, it goes on past)
+    if (rising && !c.set) {                                                  // hands down beside the chest, and really there, before it pushes
+      let ok = true, one = false; c.setT = (c.setT || 0) + dt;
+      for (const k of ['hL', 'hR']) { const m = L[k]; if (!used(m)) continue; const b = this.parts[m.pi], w = b.body.pointToWorldFrame(_va.set(0, SEGS[m.pi].p.y - SEGS[m.pi].c.y - LOWER_L, 0), _vb);
+        if (m.sw || Math.hypot(w.x - m.p.x, w.z - m.p.z) > 0.12) { ok = false; if (!m.sw && c.setT > 0.7) c.free = m.side; } else one = true; }
+      if (ok || (one && c.setT > 0.9) || c.setT > 1.8)   // (one arm still caught under it: it pushes up on the other to let it out)
+        { c.set = true; c.setT = 0; c.free = 0; }
     }
     // swinging limbs travel to a point ahead of where the body will be when they land
     c.pl = {};
@@ -9659,7 +9723,8 @@ class Dummy {
         const sw = m.sw; sw.t += dt; const u = Math.min(1, sw.t / sw.dur);
         if (u < 0.75) { nominal(m, sw.to); const lead = (sw.dur - sw.t) + (mode === 'fours' ? 0.3 * T : 0); sw.to.x += c.vx * lead; sw.to.z += c.vz * lead; sw.to.y = groundY(sw.to.x, sw.to.z); }
         const e = smooth(u);
-        m.p.lerpVectors(sw.from, sw.to, e); m.p.y = groundY(m.p.x, m.p.z) + Math.sin(Math.PI * Math.pow(u, 0.8)) * sw.h;
+        m.p.lerpVectors(sw.from, sw.to, e); if (rising && m.kind === 'hand') { const w = Math.sin(Math.PI * u) * 0.24 * m.side; m.p.x += lx * w; m.p.z += lz * w; }   // (out round its own body, not under it)
+        m.p.y = groundY(m.p.x, m.p.z) + Math.sin(Math.PI * Math.pow(u, 0.8)) * sw.h * (rising ? 1.6 : 1);
         if (u >= 1) {
           m.p.copy(sw.to); m.sw = null; m.land = simTime; swinging--;
           // a bloody hand leaves its print where it's put down
@@ -9691,7 +9756,8 @@ class Dummy {
     shift -= hurtArm * 0.03 + (hurtLeg || 0) * 0.02; roll -= hurtArm * 0.18;
     const giveK = c.give ? Math.sin(Math.PI * Math.min(1, c.give.t / c.give.dur)) : 0;
     if (c.give) roll -= c.give.side * 0.35 * giveK;
-    this.off.x += shift;
+    c.freeW = (c.freeW || 0) + ((c.free || 0) - (c.freeW || 0)) * Math.min(1, dt * 5); roll += c.freeW * 0.6;          // (an arm caught under it: that shoulder comes up to let it out)
+    this.off.x += shift + ((c.shx || 0) * lx + (c.shz || 0) * lz); this.off.z += (c.shx || 0) * fx + (c.shz || 0) * fz;
     if (mode === 'scoot') { this.off.y += 0.045 * (u < 0.4 ? Math.sin(Math.PI * u / 0.4) : 0) * Math.min(1, speed * 4); pre('abdomen', _X1, -0.12 * (u < 0.4 ? Math.sin(Math.PI * u / 0.4) : 0)); }
     else pre('chest', U3, roll);                                    // (on hands and knees the trunk's long axis is the chest's y)
     if (mode === 'belly') { const pull = Math.min(1, c.surge / 1.6); pre('chest', _X1, -0.16 * pull); pre('head', _X1, -0.35 * nod + 0.2 * pull); }
@@ -9701,10 +9767,10 @@ class Dummy {
     this.trunkFK(F); hipAt('L', H.L); hipAt('R', H.R);
     // hips ride on the knees: as high as the thighs reach from the planted knees
     if (mode === 'fours') {
-      const need = side => { const m = L[side > 0 ? 'kL' : 'kR'], h = H[side > 0 ? 'L' : 'R'], ky = m.p.y + 0.055, d = Math.hypot(h.x - m.p.x, h.z - m.p.z);
+      const rk = smooth(c.up), need = side => { const m = L[side > 0 ? 'kL' : 'kR'], h = H[side > 0 ? 'L' : 'R'], ky = m.p.y + 0.055, d = Math.hypot(h.x - m.p.x, h.z - m.p.z);
         return ky + Math.sqrt(Math.max(0.02, Ld.L.L1 * Ld.L.L1 * 0.985 - d * d)); };
       const nL = need(1), nR = need(-1), dy = (nL + nR) / 2 - (H.L.y + H.R.y) / 2;
-      this.off.y += clamp(dy, -0.25, 0.25);
+      this.off.y += clamp(dy, -0.25, 0.25) * rk;
       this.q[0].premultiply(_cq1.setFromAxisAngle(_cz, clamp((nL - nR) / (2 * Ld.hipW), -0.3, 0.3) * 0.6));
     }
     // shoulders ride on the hands: pitch the back until the arms are nearly straight under them (a folding arm lets them drop)
@@ -9715,11 +9781,14 @@ class Dummy {
       const reach = (UPPER_L + LOWER_L) * (0.86 - 0.22 * giveK - 0.06 * weak);
       for (const side of [1, -1]) { const m = L[side > 0 ? 'hL' : 'hR']; if (!armOK(side)) continue; const S = Sh[side], hz = Math.hypot(S.x - m.p.x, S.z - m.p.z);
         e += S.y - (m.p.y + 0.11 + Math.sqrt(Math.max(0.01, reach * reach - hz * hz))); n++; }
-      if (n) { e /= n; c.pc = clamp(c.pc + clamp(e / 0.47, -0.4, 0.4) * Math.min(1, dt * 7), -0.7, 0.8); }
+      if (rising && !c.set) c.pc *= Math.exp(-dt * 6);                  // (hands first: the chest stays down till they're under it)
+      else if (n) { e /= n; c.pc = clamp(c.pc + clamp(e / 0.47, -0.4, 0.4) * Math.min(1, dt * 7), -0.7, 0.8); }
       else c.pc = Math.min(0.9, c.pc + dt);                         // no arm to hold it up: chest goes down
     }
     // ---- limbs onto their contacts ----
     this.trunkFK(F);
+    // (a planted limb braces toward where the body's meant to be; one in the air is reached out from where the shoulder or hip really is)
+    const real = (t, p, q, b) => t.sub(_cv4.set(b.position.x, b.position.y, b.position.z)).applyQuaternion(_cqR.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w).invert()).applyQuaternion(q).add(p);
     const pqi = _cq2.copy(F.q0).invert();
     this.ik = this.ik || {};
     for (const k of ['hL', 'hR']) {
@@ -9727,6 +9796,8 @@ class Dummy {
       const tgt = m.p.clone(); tgt.y += mode === 'belly' ? 0.06 : 0.11;
       if (this.fear > 0.3 || weak > 0.3) { tgt.x += Math.sin(simTime * 23 + m.side) * 0.004 * (this.fear + weak); tgt.z += Math.sin(simTime * 19 + m.side * 2) * 0.004 * (this.fear + weak); }
       const w = c.ikW * (c.give && c.give.side === m.side ? 1 - 0.75 * giveK : 1);
+      m.off = GROUNDED.has(this.parts[m.pi].body.id) && !m.sw ? Math.max(0, (m.off || 0) - dt * 4) : Math.min(1, (m.off || 0) + dt * 8);
+      if (m.off > 0) { if (!m.sw) tgt.y -= 0.03 * m.off; const t2 = real(_cv3.copy(tgt), F.p2, F.q2, this.parts[J.chest].body); tgt.lerp(t2, m.off); }   // (feels for the ground)
       this.ik[k[1]] = { p: tgt, w, pole: mode === 'belly' ? new THREE.Vector3(m.side, -0.3, 0.6) : mode === 'fours' ? new THREE.Vector3(m.side * 0.5, -1, -0.35) : new THREE.Vector3(m.side * 0.4, -0.3, -1) };
     }
     const legIKto = (side, A, poleW) => {
@@ -9739,9 +9810,11 @@ class Dummy {
       for (const side of [1, -1]) {
         if (!legOK(side)) continue;                                   // a dead leg just drags behind
         const m = L[side > 0 ? 'kL' : 'kR'], h = H[side > 0 ? 'L' : 'R'];
-        const K = _cv1.set(m.p.x, m.p.y + 0.055, m.p.z), ay = groundY(K.x - fx * 0.4, K.z - fz * 0.4) + 0.075, dyA = ay - K.y;
+        const K = _cv1.set(m.p.x, m.p.y + (m.sw || GROUNDED.has(this.parts[m.pi].body.id) ? 0.055 : 0.03), m.p.z), ay = groundY(K.x - fx * 0.4, K.z - fz * 0.4) + 0.075, dyA = ay - K.y;
         const hz = Math.sqrt(Math.max(0, Ld.L.L2 * Ld.L.L2 * 0.995 - dyA * dyA));
         const A = _cv2.set(K.x - fx * hz + lx * side * 0.02, ay, K.z - fz * hz + lz * side * 0.02);
+        m.off = GROUNDED.has(this.parts[m.pi].body.id) && !m.sw ? Math.max(0, (m.off || 0) - dt * 4) : Math.min(1, (m.off || 0) + dt * 8);
+        if (m.off > 0) { A.lerp(real(_cv3.copy(A), F.p0, F.q0, this.parts[0].body), m.off); K.lerp(real(_cv3.copy(K), F.p0, F.q0, this.parts[0].body), m.off); }
         legIKto(side, A, _cv3.copy(K).sub(h).addScaledVector(_cv4.copy(A).sub(h), -0.5).normalize());
       }
     } else if (mode === 'scoot') {
@@ -9761,6 +9834,69 @@ class Dummy {
     }
     c.legS = mode === 'belly' ? { 1: legOK(1) ? 0.75 : 0.22, '-1': legOK(-1) ? 0.75 : 0.22 } : { 1: legOK(1) ? 1 : 0.35, '-1': legOK(-1) ? 1 : 0.35 };
     for (const side of [1, -1]) if (mode === 'fours' || mode === 'belly') c.pl[side > 0 ? J.footL : J.footR] = true;        // feet trail on the ground
+  }
+  // ---- from hands and knees to its feet ----
+  // Everything on the ground stays exactly where it is while the body moves over it: weight off one leg, that foot comes up beside
+  // the hands; the trunk comes up and back over the knee behind; then forward over the front foot, which does the pushing (a hand on
+  // that knee helps), and the back foot steps in. Each part goes on only as the body really gets there.
+  riseSteps(dt) {
+    const g = this.gu, ph = g.path[g.i], R = this.root, Ld = legDims(), c = this.crawl, s = -g.kneelSide, fk = s > 0 ? 'L' : 'R', bk = s > 0 ? 'R' : 'L';   // (s: the side of the foot that comes up)
+    const fx = Math.sin(R.yaw), fz = Math.cos(R.yaw), lx = fz, lz = -fx, F = this._cfk || (this._cfk = { yq: new THREE.Quaternion(), q0: new THREE.Quaternion(), q1: new THREE.Quaternion(), q2: new THREE.Quaternion(), p0: v3(), p1: v3(), p2: v3(), t: v3() });
+    const at = (o, a, b) => new THREE.Vector3(o.x + fx * a + lx * b, 0, o.z + fz * a + lz * b), low = p => { p.y = groundY(p.x, p.z, R.y + 0.4); return p; };
+    if (!g.an) {
+      const lm = c.lm, p = this.parts[0].body.position, fb = this.parts[J['foot' + fk]].body.position;
+      g.an = { K: lm['k' + bk].p.clone(), F0: new THREE.Vector3(fb.x, fb.y, fb.z), hL: lm.hL.p.clone(), hR: lm.hR.p.clone(), P: new THREE.Vector3(p.x, p.y, p.z), pc: c.pc };
+      g.an.K2 = lm['k' + fk].p.clone(); { const K = g.an.K, dx = g.an.K2.x - K.x, dz = g.an.K2.z - K.z; g.an.F = low(at(K, clamp(dx * fx + dz * fz + 0.4, 0.34, 0.46), s * clamp((dx * lx + dz * lz) * s + 0.03, 0.17, 0.27))); }   // (measured from the knee it's staying on, however wide its knees are)
+      g.an.T = low(at(g.an.K, -Ld.L.L2 * 0.98, 0)); g.an.T2 = low(at(g.an.K2, -Ld.L.L2 * 0.98, 0)); g.an.E = low(at(g.an.F, 0.02, -s * 2.3 * Ld.hipW));
+    }
+    const a = g.an, u = g.u, k = smooth(u), P0 = this.parts[0].body, hK = Ld.L.L1 * 0.97 + 0.06 - (SEGS[J['thigh' + bk]].p.y - SEGS[0].c.y), gy = R.y;
+    // where the hips go
+    const mid = at(v3().lerpVectors(a.K, a.K2, 0.5), -0.1, 0), onK = at(a.K, -0.08, s * 0.025), kneelAt = at(a.K, 0.08, s * 0.05), over = at(a.F, -0.03, -s * Ld.hipW * 0.9); let px, pz, py, lean = 0;
+    if (ph === 'kneel') {                                                    // sits back toward its heels, which takes the weight off its hands; then up onto its knees
+      const h = smooth(u / 0.45), b = 0.75 * smooth(u / 0.5) - 0.52 * smooth((u - 0.55) / 0.45), M = at(v3().lerpVectors(a.K, a.K2, 0.5), -Ld.L.L1 * 0.97 * Math.sin(b), 0);
+      px = a.P.x + (M.x - a.P.x) * h; pz = a.P.z + (M.z - a.P.z) * h; const y1 = gy + hK - Ld.L.L1 * 0.97 * (1 - Math.cos(b)); py = a.P.y + (y1 - a.P.y) * h; lean = 0.45 * h - 0.23 * smooth((u - 0.55) / 0.45);
+    }
+    else if (ph === 'step') { const h = smooth(u / 0.32), e = smooth((u - 0.84) / 0.16); px = mid.x + (onK.x - mid.x) * h; pz = mid.z + (onK.z - mid.z) * h; px += (kneelAt.x - px) * e; pz += (kneelAt.z - pz) * e; py = gy + hK; lean = 0.22 - 0.34 * smooth((u - 0.1) / 0.3) + 0.37 * e; }   // (onto the one knee before the other leg moves; forward once that foot is there to take it)
+    else { const h = smooth(u / 0.62), v = smooth((u - 0.12) / 0.88); px = kneelAt.x + (over.x - kneelAt.x) * h; pz = kneelAt.z + (over.z - kneelAt.z) * h; py = gy + hK + (SEGS[0].c.y - 0.012 - hK) * v; lean = 0.25 * (1 - v) + 0.75 * Math.sin(Math.PI * Math.min(1, u * 1.15)) * (1 - 0.35 * u); }
+    // (from its knees on it's the middle of its body that has to be over what's holding it up, and the hips go wherever puts it there)
+    { let cx = 0, cz = 0; const p0 = this.parts[0].tp; for (const p of this.parts) { const m = p.body.mass / this.totalMass; cx += (p.tp.x - p0.x) * m; cz += (p.tp.z - p0.z) * m; }
+      const co = g.co || (g.co = { x: cx, z: cz }), kc = Math.min(1, dt * 14); co.x += (cx - co.x) * kc; co.z += (cz - co.z) * kc;
+      const back = at(a.K, -0.17, -s * 0.01), both = at(v3().lerpVectors(a.K, a.K2, 0.5), -0.18, 0), front = at(a.F, 0.03, -s * 0.02), between = at(a.K, 0.12, s * 0.06);
+      const e = ph === 'kneel' ? smooth((u - 0.5) / 0.3) : 1, C = ph === 'kneel' ? both : ph === 'step' ? both.lerp(back, smooth(u / 0.3)).lerp(between, smooth((u - 0.84) / 0.16)) : between.lerp(front, smooth(u / 0.45)).lerp(at(v3().lerpVectors(a.F, a.E, 0.5), 0.03, 0), smooth((u - 0.8) / 0.2));
+      px += (C.x - co.x - px) * e; pz += (C.z - co.z - pz) * e; }
+    if (ph !== 'stand') { const d = Math.hypot(px - a.K.x + lx * s * Ld.hipW * -1, pz - a.K.z + lz * s * Ld.hipW * -1), r = Ld.L.L1 * 0.97; py = Math.min(py, gy + hK - r + Math.sqrt(Math.max(0.01, r * r - Math.min(d, r) ** 2))); }   // (no higher than a thigh leaning that far reaches)
+    R.x = px; R.z = pz; this.off.set(0, py - gy - SEGS[0].c.y, 0);
+    const pre = (n, w) => { this.q[J[n]].premultiply(_cq1.setFromAxisAngle(_X1, w)); };
+    if (ph === 'kneel') { pre('abdomen', a.pc * 0.6 * (1 - k)); pre('chest', a.pc * 0.4 * (1 - k)); }
+    if (lean) { this.q[0].premultiply(_cq1.setFromAxisAngle(_X1, lean * 0.6)); pre('abdomen', lean * 0.25); pre('chest', lean * 0.15); pre('head', -lean * 0.6); }
+    this.trunkFK(F);
+    // the legs onto their places
+    const pq = _cq2.copy(F.q0).invert(), leg = (key, A, pole) => { legIK(key, _cv1.copy(A).sub(F.p0).applyQuaternion(pq).add(SEGS[0].c), _cv2.copy(pole).applyQuaternion(pq), _gqT, _gqS); this.q[J['thigh' + key]].copy(_gqT); this.q[J['shin' + key]].copy(_gqS); };
+    const flat = (key, pitch) => { this.q[J['foot' + key]].copy(F.q0).multiply(this.q[J['thigh' + key]]).multiply(this.q[J['shin' + key]]).invert().multiply(_cq1.setFromAxisAngle(U3, R.yaw)).multiply(_cqR.setFromAxisAngle(_X1, pitch)); };
+    const fwd = v3().set(fx + lx * s * 0.15, 0.35, fz + lz * s * 0.15), knee = (key, K0, T0) => { const id = 'n' + key, dn = g[id] = clamp((g[id] || 0) + (GROUNDED.has(this.parts[J['shin' + key]].body.id) ? -dt : dt) * 0.3, 0, 0.07), K = K0.clone(); K.y += 0.055 - dn; const A = T0.clone(); A.y += 0.075 - dn; leg(key, A, _cv3.copy(K).sub(F.p0).addScaledVector(_cv4.copy(A).sub(F.p0), -0.5).normalize()); }; g.sw = 0;
+    if (ph === 'kneel') knee(fk, a.K2, a.T2);
+    else { const A = a.F.clone(); A.y += Ld.ankH;
+      if (ph === 'step') { const w = smooth((u - 0.32) / 0.5), S0 = a.T2.clone(); S0.y += 0.075; g.sw = u > 0.3 && u < 0.84 ? s : 0; A.lerpVectors(S0, A, w); const o = s * 0.08 * Math.sin(Math.PI * w); A.x += lx * o; A.z += lz * o; g.trip = clamp((g.trip || 0) + (g.sw && u < 0.78 && GROUNDED.has(this.parts[J['foot' + fk]].body.id) ? dt * 0.9 : -dt * 0.25), 0, 0.16); A.y += Math.sin(Math.PI * Math.sqrt(w)) * (0.07 + g.trip); fwd.lerp(_cv3.set(fx, -0.3, fz), 1 - smooth(w * 2)); }
+      g.fA = (g.fA || v3()).copy(A); leg(fk, A, fwd); if (ph === 'stand') flat(fk, 0); else if (u > 0.3) flat(fk, 0.9 * (1 - smooth((u - 0.3) / 0.25))); }
+    if (ph !== 'stand') {                                                    // kneeling on the other
+      knee(bk, a.K, a.T);
+    } else {
+      const w = smooth((u - 0.5) / 0.42), up = smooth(u / 0.5), A = a.T.clone(); A.x += fx * 0.12 * up; A.z += fz * 0.12 * up; A.y += 0.075 + 0.1 * up; const E = a.E.clone(); E.y += Ld.ankH;   // (up on its toes, then it comes in)
+      A.lerp(E, w); A.y += Math.sin(Math.PI * w) * 0.07; g.sw = u > 0.5 && u < 0.93 ? -s : 0; g.bA = (g.bA || v3()).copy(A); leg(bk, A, _cv3.set(fx, 0.2, fz)); flat(bk, 0.75 * up * (1 - w));
+    }
+    // the hands: down till the trunk is up, then the near one pushes on the knee
+    this.ik = this.ik || {};
+    for (const [key, sd] of [['L', 1], ['R', -1]]) {
+      if (this.parts[sd > 0 ? J.uarmL : J.uarmR].base < 0.5 || (this.clutch && this.clutch.side === sd)) continue;
+      const near = sd === s, down = ph === 'kneel' ? 1 - smooth((u - 0.42) / 0.25) : 0, t = a['h' + key].clone(); t.y += 0.11; let w = down; if (near && ph === 'step') { t.copy(at(a.K2, 0.32, s * 0.14)); t.y = gy + 0.62; }   // (out of the way of the leg coming through, then onto the knee)
+      if (near && ph !== 'kneel') { const wasT = _cv4.copy(t), kn = this.parts[J['shin' + fk]].body.pointToWorldFrame(_va.set(0, SEGS[J['shin' + fk]].p.y - SEGS[J['shin' + fk]].c.y, 0.07), _vb), on = ph === 'step' ? smooth((u - 0.65) / 0.3) : 1 - smooth((u - 0.45) / 0.3); t.copy(wasT).lerp(_cv3.set(kn.x, kn.y + 0.1, kn.z), ph === 'step' ? on : 1); w = ph === 'step' ? smooth(u / 0.25) : on; }
+      if (w > 0) this.ik[key] = { p: t, w, pole: new THREE.Vector3(sd * 0.6, -0.8, -0.4) };
+    }
+    // on with it as the body follows
+    const q = P0.position, cq = this.parts[J.chest].body.position, foot = key => { const b = this.parts[J['foot' + key]], w = b.body.pointToWorldFrame(b.pivB, _vb); return w; };
+    let late = 0; { const w = foot(fk), A = g.fA; if (A && ph !== 'kneel') late = Math.max(late, Math.hypot(w.x - A.x, w.y - A.y, w.z - A.z) - 0.05); } if (ph === 'stand' && g.bA) { const w = foot(bk), A = g.bA; late = Math.max(late, 0.7 * (Math.hypot(w.x - A.x, w.y - A.y, w.z - A.z) - 0.08)); }
+    const lag = Math.max(0, F.p0.y - q.y, Math.hypot(F.p0.x - q.x, F.p0.z - q.z) - 0.05, F.p2.y - cq.y - 0.02, late * (ph === 'step' && u < 0.75 ? 0.6 : 0.8));   // (hips, chest and feet: it waits for whichever is behind)
+    g.u = Math.min(1, u + dt / (g.dur[ph] * g.slow) * clamp(1.35 - lag / 0.1, 0, 1)); g.lagT = lag > 0.17 ? (g.lagT || 0) + dt : 0;
   }
   gaitPlan(dt) {
     const pg = this.pg, R = this.root, L = legDims();
@@ -10236,16 +10372,28 @@ class Dummy {
     };
     if (this.kneel) layer(POSE_KNEEL[this.kneel.side > 0 ? 0 : 1], smooth(this.kneel.w));
     if (this.state === 'getup' && this.gu) {
-      const g = this.gu, poseOf = n => n === 'fours' ? POSE_ALLFOURS : n === 'sit' ? POSE_SIT : n === 'kneel' ? POSE_KNEEL[g.kneelSide > 0 ? 0 : 1] : null;
-      const cur = poseOf(g.path[g.i]), prev = g.i > 0 ? poseOf(g.path[g.i - 1]) : null;
-      const k = g.rest > 0 || g.i === 0 ? 1 : smooth(g.t / (g.dur[g.path[g.i]] * g.slow));
-      if (cur) { if (prev) layer(prev, 1); layer(cur, k); } else if (prev) layer(prev, 1 - k);
-      // heavy breathing between efforts
-      if (g.rest > 0) this.off.y += Math.sin(simTime * 7) * 0.01;
+      const g = this.gu, ph = g.path[g.i], k = smooth(g.u);
+      if (ph === 'sit') layer(POSE_SIT, 1);
+      else if (ph === 'step') layer(POSE_KNEEL[g.kneelSide > 0 ? 0 : 1], 1);
+      else if (ph === 'kneel') { layer(POSE_ALLFOURS, 1); layer(POSE_KNEEL[g.kneelSide > 0 ? 0 : 1], smooth((g.u - 0.15) / 0.75)); }
+      else if (ph === 'stand') layer(POSE_KNEEL[g.kneelSide > 0 ? 0 : 1], 1 - k);
     }
-    if (this.state === 'crawl' && this.crawl) {
+    const onFours = this.onFours = this.crawl && (this.state === 'crawl' || (this.state === 'getup' && this.gu && this.gu.path[this.gu.i] === 'fours'));
+    if (onFours) {
       const c = this.crawl;
-      layer(c.mode === 'scoot' ? POSE_SCOOT : c.belly ? POSE_PRONE : POSE_ALLFOURS, 1);     // (the limbs are placed on the ground by crawlGait)
+      // (the limbs are placed on the ground by crawlGait) Onto hands and knees it pushes itself up, and only as fast as its arms
+      // really bring it: too weak, it never makes it, and stays down on its belly
+      if (c.rho === undefined) c.rho = c.mode === 'scoot' ? 0 : this.rollAngle();
+      // (knocked or tipped onto its back or side: over again first)
+      if (!c.rho && c.mode !== 'scoot') { this.overT = Math.abs(this.rollAngle()) > 1.15 ? (this.overT || 0) + dt : 0; if (this.overT > 0.25) { c.rho = this.rollAngle(); c.up = 0; this.overT = 0; } }
+      if (Math.abs(c.rho) > 0.01) this.rollOver(c, dt, layer);
+      else if (c.mode === 'fours') {
+        layer(POSE_PRONE, 1); layer(POSE_ALLFOURS, smooth(c.up));
+        const lag = Math.max(0, this.parts[0].tp.y - this.parts[0].body.position.y, this.parts[J.chest].tp.y - this.parts[J.chest].body.position.y);
+        if (c.up < 1 && c.set) { c.up = Math.min(1, c.up + dt / 1.1 * clamp(1.25 - lag / 0.12, 0, 1)); c.upT = (c.upT || 0) + dt; }
+        this.lagT = lag > 0.16 ? (this.lagT || 0) + dt : 0;
+        if (this.lagT > (c.up < 1 ? 1.3 : 0.45) || c.upT > 5) { if (c.up < 1) c.sank++; else logEvent(this.name, 'goes down on its chest', 'hit'); c.upT = 0; this.lagT = 0; c.up = 0; c.lm = null; c.rho = undefined; c.rest = 0.3 + Math.random() * 0.6; if (c.sank > 1) { c.mode = 'belly'; c.belly = true; c.lm = null; logEvent(this.name, 'can\'t hold itself up and drags itself instead', 'hit'); } }
+      } else layer(c.mode === 'scoot' ? POSE_SCOOT : POSE_PRONE, 1);
       this.off.y += Math.sin(simTime * (5 + 2 * this.fear)) * 0.006;                         // laboured breathing
     }
     // body language from mood
@@ -10364,7 +10512,7 @@ class Dummy {
       this.ik = c.side > 0 ? { L: ik } : { R: ik };
     } else {
       this.ik = null;
-      const st = this.state, busyHands = this.handsUpW > 0.3 || this.coverW > 0.3 || (this.cop && st === 'stand') || st === 'crawl' || st === 'fall' || (st === 'getup' && this.gu && this.gu.path[this.gu.i] !== 'kneel' && this.gu.path[this.gu.i] !== 'stand');
+      const st = this.state, busyHands = this.handsUpW > 0.3 || this.coverW > 0.3 || (this.cop && st === 'stand') || st === 'crawl' || st === 'fall' || (st === 'getup' && this.gu && this.gu.path[this.gu.i] !== 'step' && this.gu.path[this.gu.i] !== 'stand');
       const w = this.alive && !busyHands ? this.holdWound() : null;
       if (w) {
         let side = w.zone === 'arm' ? -w.side : w.side;
@@ -10461,7 +10609,8 @@ class Dummy {
       pre('abdomen', f.axis, a * 0.4); pre('chest', f.axis, a * 0.6); pre('head', f.axis, a);
     }
     if (this.pg && !this.localMode) this.gaitLegs(this.pgW, dt);
-    if (this.state === 'crawl' && this.crawl && !this.localMode && this.alive) this.crawlGait(dt);
+    if (!this.localMode && this.onFours && this.crawl && this.alive && !this.crawl.rolling) this.crawlGait(dt);
+    if (this.state === 'getup' && this.gu && this.alive && /step|kneel|stand/.test(this.gu.path[this.gu.i])) this.riseSteps(dt);
     // blend out of the old pose over a third of a second (no snap from one way of moving to the other)
     if (this.qFrom) {
       this.blendT += dt; const k = smooth(this.blendT / 0.32);
@@ -11030,8 +11179,12 @@ function chainLoads(d) {
 // to carry its weight, so its muscles don't (or a leg with its foot down would lever the hips up off it)
 const TOUCHING = new Set();
 function noteTouching() {
-  TOUCHING.clear();
-  for (const e of world.contacts) { if (e.bi.mass === 0) TOUCHING.add(e.bj.id); else if (e.bj.mass === 0) TOUCHING.add(e.bi.id); }
+  TOUCHING.clear(); GROUNDED.clear();
+  for (const e of world.contacts) {
+    const b = e.bi.mass === 0 ? e.bj : e.bj.mass === 0 ? e.bi : null; if (!b) continue; TOUCHING.add(b.id);
+    if (Math.abs(e.ni.y) < 0.5) continue;                                  // (a wall holds nobody up)
+    const r = b === e.bi ? e.ri : e.rj, g = GROUNDED.get(b.id); if (g && g.length >= 4) continue; const q = { x: b.position.x + r.x, y: b.position.y + r.y, z: b.position.z + r.z }; if (g) g.push(q); else GROUNDED.set(b.id, [q]);   // (each on its own: a shin lies along the ground, a foot is a foot long)
+  }
 }
 // inertia of a chain about a point, from its sums: Σ m|p − J|² plus the bones' own spin
 const chainI = (c, i, J) => c.T[i] + c.Q[i] - 2 * (J.x * c.S[i * 3] + J.y * c.S[i * 3 + 1] + J.z * c.S[i * 3 + 2]) + c.M[i] * (J.x * J.x + J.y * J.y + J.z * J.z);
@@ -11051,6 +11204,124 @@ function jointMuscle(d, i, part, b, s, ex, ey, ez) {
   m.c += s * I * 2 * wa + ka * Math.hypot(ex, ey, ez) / 9;
   m.cap = (z === 'arm' ? 70 : z === 'head' ? 45 : z === 'leg' ? 200 : 220) * Math.min(1, s * 1.6) + 20;     // (what a person's muscles can do at that joint, N·m)
 }
+// ---- held up by whatever is on the ground (crawling, getting up, kneeling) ----
+// No strings. What the body needs — its weight carried, its middle moved to where the movement wants it, its trunk kept from
+// tipping — can only come from the ground, through the parts really touching it. So the push is shared out among those (each by
+// how strong the limb behind it is), and each limb gets it by its own joints working: hand → elbow → shoulder → spine. Ground
+// only pushes, and only grips as far as it's pressed. Lift a hand and the others must carry its share; if they can't (it's
+// hurt, it gave, it's too far out) the body goes down on that side, because nothing else holds it up.
+const GROUNDED = new Map();                                                // body id → where it's touching the ground, up to four places
+const _spF = new Float64Array(6), _spM = new Float64Array(42), _spV = new CANNON.Vec3(), _spV2 = new CANNON.Vec3(), _spA = new CANNON.Quaternion(), _spB = new CANNON.Quaternion();
+function solve6(M, x) {                                                    // (M: 6 rows of 7, the last column the right-hand side)
+  for (let c = 0; c < 6; c++) {
+    let p = c; for (let r = c + 1; r < 6; r++) if (Math.abs(M[r * 7 + c]) > Math.abs(M[p * 7 + c])) p = r;
+    if (Math.abs(M[p * 7 + c]) < 1e-9) return false;
+    if (p !== c) for (let k = c; k < 7; k++) { const t = M[p * 7 + k]; M[p * 7 + k] = M[c * 7 + k]; M[c * 7 + k] = t; }
+    for (let r = 0; r < 6; r++) if (r !== c) { const f = M[r * 7 + c] / M[c * 7 + c]; if (f) for (let k = c; k < 7; k++) M[r * 7 + k] -= f * M[c * 7 + k]; }
+  }
+  for (let r = 0; r < 6; r++) x[r] = M[r * 7 + 6] / M[r * 7 + r]; return true;
+}
+{ const M = new Float64Array(42), x = new Float64Array(6); for (let r = 0; r < 6; r++) { M[r * 7 + (r + 1) % 6] = 2; M[r * 7 + 6] = r; } console.assert(solve6(M, x) && x.every((v, i) => Math.abs(v - ((i + 5) % 6) / 2) < 1e-9), 'solve6'); }
+// how hard a limb can push the ground (N): an arm holds about half a body for a while, a leg two of them
+function limbForce(d, i) {
+  const n = SEGS[i].n, p = d.parts[i], sd = SEGS[i].side;
+  if (/arm/.test(n)) { const u = d.parts[sd > 0 ? J.uarmL : J.uarmR], f = d.parts[sd > 0 ? J.farmL : J.farmR], g = d.crawl && d.crawl.give; return 520 * Math.min(u.str, f.str) * (g && g.side === sd ? 0.05 : 1) * (0.55 + 0.45 * clamp(d.hp / 60, 0, 1)); }
+  if (SEGS[i].zone === 'leg') return 1500 * Math.max(0.03, d.legCap(sd > 0 ? 'L' : 'R')) * (n[0] === 'f' ? 1 : 0.8);
+  return n === 'head' ? 0 : 900 * p.str;                                   // (lying or sitting on it: it only has to be there)
+}
+function supportStep(d, S) {
+  chainLoads(d); const c = d.cl, P = d.parts, M = d.totalMass; c.felt = 1;
+  // where its middle is and is going, and where the movement has it
+  let x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, tx = 0, ty = 0, tz = 0, ux = 0, uy = 0, uz = 0;
+  for (const p of P) { const b = p.body, m = b.mass / M, q = b.position, v = b.velocity; x += q.x * m; y += q.y * m; z += q.z * m; vx += v.x * m; vy += v.y * m; vz += v.z * m; tx += p.tp.x * m; ty += p.tp.y * m; tz += p.tp.z * m; ux += p.tv.x * m; uy += p.tv.y * m; uz += p.tv.z * m; }
+  const K = d._sup || (d._sup = []); K.length = 0; const lm = d.crawl && d.crawl.lm;
+  for (let i = 0; i < NJ; i++) {
+    const g = GROUNDED.get(P[i].body.id); if (!g) continue; let slide = 1;
+    if (lm) { let sw = 0; for (const k in lm) { const m = lm[k]; if (m.sw && SEGS[i].side === m.side && (m.pi === i || (m.kind !== 'hand' && SEGS[i].zone === 'leg'))) sw = m.kind === 'knee' ? 1 : 2; } if (sw === 2) continue; if (sw) slide = 0.35; }   // (on its way somewhere else; a knee is slid along, and still takes some of the weight)
+    if (d.gu && d.gu.sw && SEGS[i].zone === 'leg' && SEGS[i].side === d.gu.sw) continue;
+    const trunk = !/arm|foot|shin|thigh/.test(SEGS[i].n); let cap = limbForce(d, i) * (trunk ? 1 : Math.min(1, S * 1.3)) * slide; if (cap < 12) continue;
+    if (trunk && ty > y + 0.02) cap *= 0.15;                              // (getting up off it: the limbs take the weight, it doesn't lie there)
+    for (const q of g) K.push({ i, x: q.x, y: q.y, z: q.z, cap: cap / Math.sqrt(g.length), trunk, fx: 0, fy: 0, fz: 0 });
+  }
+  d.supN = K.length; const rolling = d.crawl && d.crawl.rolling;
+  // each joint toward its angle in the pose, as the bone above it really is
+  for (let i = 1; i < NJ; i++) {
+    const p = P[i], pi = p.seg.pi, s = S * p.str * (d.state === 'crawl' && d.crawl && d.crawl.legS && p.seg.zone === 'leg' ? d.crawl.legS[p.seg.side] ?? 1 : 1); if (s <= 0.001) continue;
+    P[pi].tq.conjugate(_spA); _spA.mult(p.tq, _spB); P[pi].body.quaternion.mult(_spB, _spA); toward(_spA, p.body, _spV);
+    jointMuscle(d, i, p, p.body, s, _spV.x, _spV.y, _spV.z);   // (leaves the joint's place in _jp)
+    const placed = d.gu && d.gu.sw && p.seg.zone === 'leg' && p.seg.side === d.gu.sw;   // (a leg being put somewhere is as firm as one being stood on)
+    if (placed && SEGS[i].n[0] === 'f') { const l = Math.hypot(p.mus.tx, p.mus.ty, p.mus.tz) || 1, m = Math.min(8, 45 / l); if (m > 1) { p.mus.tx *= m; p.mus.ty *= m; p.mus.tz *= m; p.mus.k *= m; p.mus.c *= Math.sqrt(m) * 1.4; } }   // (toes pulled up clear of the floor)
+    if (c.on[i] || placed) { p.mus.k *= 3; p.mus.tx *= 3; p.mus.ty *= 3; p.mus.tz *= 3; p.mus.c *= 1.8; }   // (a limb with weight on it is braced: it's holding up far more than itself)
+    // (and a chain with a hand or foot down still weighs what it weighs: the chest and head hang from the spine whoever holds the shoulders)
+    if (c.on[i]) { const F = c.M[i] * G * Math.min(1, s * 1.6), rx = c.S[i * 3] / c.M[i] - _jp.x, rz = c.S[i * 3 + 2] / c.M[i] - _jp.z; p.mus.tx -= rz * F; p.mus.tz += rx * F; }
+  }
+  if (!K.length) return;
+  const wn = 8, W = _spF; const k = M * wn * wn * S, kd = M * 1.8 * wn * Math.sqrt(S);
+  W[0] = clamp(k * (tx - x) - kd * (vx - ux), -0.55 * M * G, 0.55 * M * G); W[1] = clamp(M * G + k * (ty - y) - kd * (vy - uy), 0, 1.7 * M * G); W[2] = clamp(k * (tz - z) - kd * (vz - uz), -0.55 * M * G, 0.55 * M * G);
+  // turning the trunk toward the pose: hips and chest together
+  toward(P[0].tq, P[0].body, _spV); toward(P[J.chest].tq, P[J.chest].body, _spV2);
+  const I = 7, w0 = P[0].body.angularVelocity, w2 = P[J.chest].body.angularVelocity, wr = 9;
+  for (let a = 0; a < 3; a++) { const n = 'xyz'[a]; W[3 + a] = clamp(I * S * (wr * wr * (_spV[n] + _spV2[n]) / 2 - 2 * wr * (w0[n] + w2[n]) / 2), -170, 170); }
+  // shared out: least effort for its strength, and again without whichever would have had to pull
+  if (rolling) {
+    // shortcut: turning over, the foot's shove and the thrown arm are one turn about the long axis, no stronger than a foot out to the
+    // side can give; upgrade with a contact patch as wide as the back (each part's touch is a single point here)
+    const C = d.crawl, fx = Math.sin(d.root.yaw), fz = Math.cos(d.root.yaw), a = Math.abs(C.rho);
+    let w = 0; for (const n of [0, 1, 2]) { const v = P[n].body.angularVelocity; w -= C.rs * (v.x * fx + v.z * fz) / 3; }
+    const t = -C.rs * clamp((58 * Math.min(1, a * 1.3) - 16 * w) * 2.6, -60, 145) * Math.min(1, S * 1.3);
+    for (const [n, k] of [[0, 0.35], [1, 0.2], [2, 0.45]]) { const q = P[n].body.torque; q.x += fx * t * k; q.z += fz * t * k; }
+    return;
+  }
+  // on its chest with its arms still under it: it arches and tenses to take its weight off them, and rocks to the free side
+  const free = d.crawl && d.crawl.lm && !d.crawl.set && !rolling && d.crawl.mode !== 'scoot' && !d.crawl.give;
+  if (free) {
+    const w = d.crawl.freeW || 0, fx = Math.sin(d.root.yaw), fz = Math.cos(d.root.yaw), b = P[J.chest].body, up = 0.42 * M * G * Math.min(1, S * 1.3) * smooth((c.gy + 0.34 - b.position.y) / 0.12);
+    b.force.y += up; b.torque.x -= fx * w * 22; b.torque.z -= fz * w * 22;
+    for (const n of ['uarmL', 'farmL', 'uarmR', 'farmR']) { const m = P[J[n]].mus; m.k *= 2.5; m.c *= 1.6; m.tx *= 2.5; m.ty *= 2.5; m.tz *= 2.5; m.cap *= 1.6; }
+  }
+  const want = [...W];
+  // no more than what's under it can give: pushed along, or turned, harder than that, it would tip over the edge of its own hands and knees
+  const pts = K.map(q => [q.x, q.z]);
+  if (pts.length >= 3 && W[1] > 50) {
+    const h = Math.max(0.05, y - c.gy); let m = hullMargin(pts, x - W[0] * h / W[1], z - W[2] * h / W[1]);
+    if (m < 0.01) { W[0] = W[1] * (x - _hm.x) / h; W[2] = W[1] * (z - _hm.z) / h; const l = Math.hypot(W[0], W[2]), k = 0.55 * M * G; if (l > k) { W[0] *= k / l; W[2] *= k / l; } m = 0.01; }
+    const tm = Math.hypot(W[3], W[5]), tk = W[1] * (m + 0.03); if (tm > tk) { W[3] *= tk / tm; W[5] *= tk / tm; }
+  }
+  let use = K; const f = [0, 0, 0, 0, 0, 0];
+  for (let pass = 0; pass < 9 && use.length; pass++) {
+    const A = _spM; A.fill(0);
+    for (const q of use) {
+      const rx = q.x - x, ry = q.y - y, rz = q.z - z, cy = q.cap * q.cap * 1e-4, ch = cy * (q.trunk ? 0.04 : 0.5);
+      // columns of [force; r × force] for a push along x, y, z
+      const C = [[1, 0, 0, 0, rz, -ry], [0, 1, 0, -rz, 0, rx], [0, 0, 1, ry, -rx, 0]], w = [ch, cy, ch];
+      for (let a = 0; a < 3; a++) for (let r = 0; r < 6; r++) if (C[a][r]) for (let s = 0; s < 6; s++) A[r * 7 + s] += w[a] * C[a][r] * C[a][s];
+      q.C = C; q.w = w;
+    }
+    for (let r = 0; r < 6; r++) { A[r * 7 + r] += r < 3 ? 0.02 : 0.004; A[r * 7 + 6] = W[r]; }
+    if (!solve6(A, f)) return;
+    let bad = null;
+    for (const q of use) { const [a, b, e] = [0, 1, 2].map(j => q.w[j] * q.C[j].reduce((s, v, r) => s + v * f[r], 0)); q.fx = a; q.fz = e; if (b < -1 && (!bad || b < bad.fy)) bad = q; q.fy = Math.min(b, q.cap);
+      const h = Math.hypot(q.fx, q.fz), m = 0.7 * Math.max(0, q.fy); if (h > m) { q.fx *= m / h; q.fz *= m / h; } }
+    if (!bad) break; bad.fx = bad.fy = bad.fz = 0; use = use.filter(q => q !== bad);     // (the one pulling hardest first: often the rest were only answering it)
+  }
+  // shortcut: palms, shins and toes are patches that resist tipping, each only a point here. What they'd add steadies the trunk: a
+  // fifth of its weight at most, none at all once an arm has gone or there's nothing much under it. Upgrade with contact patches.
+  const wide = d.state === 'getup' && d.gu && d.gu.path[d.gu.i] !== 'fours' ? 2.4 : 1, limbs = new Set(use.filter(q => !q.trunk && q.fy > 5).map(q => q.i)).size, g = d.crawl && d.crawl.give ? 0 : smooth(wide > 1 ? limbs : (limbs - 1) / 2) * Math.min(1, S * 1.3);
+  if (g > 0) {
+    let fx = 0, fy = 0, fz = 0, qx = 0, qy = 0, qz = 0;
+    for (const q of use) { const rx = q.x - x, ry = q.y - y, rz = q.z - z; fx += q.fx; fy += q.fy; fz += q.fz; qx += ry * q.fz - rz * q.fy; qy += rz * q.fx - rx * q.fz; qz += rx * q.fy - ry * q.fx; }
+    const lim = (v, m) => clamp(v, -m, m) * g, mg = M * G, ax = lim(want[0] - fx, 0.12 * wide * mg), ay = lim(want[1] - fy, 0.2 * mg), az = lim(want[2] - fz, 0.12 * wide * mg), bx = lim(want[3] - qx, 65 * wide), by = lim(want[4] - qy, 20 * wide), bz = lim(want[5] - qz, 65 * wide);
+    for (const [n, k] of [[0, 0.5], [J.chest, 0.5]]) { const b = P[n].body; b.force.x += ax * k; b.force.y += ay * k; b.force.z += az * k; b.torque.x += bx * k; b.torque.y += by * k; b.torque.z += bz * k; }
+  }
+  // the limb's own joints do the pushing: at each, what the ground's push would bend it with, held back
+  for (const q of use) for (let i = q.i; i > 0; i = SEGS[i].pi) {
+    const p = P[i], b = p.body; b.quaternion.vmult(p.pivB, _jp); _jp.vadd(b.position, _jp);
+    const rx = q.x - _jp.x, ry = q.y - _jp.y, rz = q.z - _jp.z, m = p.mus;
+    m.tx -= ry * q.fz - rz * q.fy; m.ty -= rz * q.fx - rx * q.fz; m.tz -= rx * q.fy - ry * q.fx;
+    m.cap = Math.max(m.cap, (p.seg.zone === 'arm' ? 130 : p.seg.zone === 'leg' ? 260 : 300) * Math.min(1, 0.35 + S));
+  }
+}
+
 // (before anything is solved: the solver takes the muscles together with the joints and the floor)
 world.subsystems.push({ update() {
   noteTouching();
@@ -11059,6 +11330,7 @@ world.subsystems.push({ update() {
     if (d.localMode) chainLoads(d); else if (d.cl) d.cl.vy = null;
     const S = d.effStr;
     if (S <= 0.001) continue;
+    if (d.state === 'crawl' || d.state === 'getup') { supportStep(d, S); continue; }
     const local = d.localMode, hold = d.hold;
     const muscle = !local && d.state === 'stand' && d.alive && !(grab && grab.dummy === d);
     // (walking and running, the trunk is held to the planned stride again, blended in with speed: the steps are planned, not
