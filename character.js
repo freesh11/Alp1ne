@@ -14,7 +14,9 @@ export const DRESS = {
 export const HAIR = { none: 0, short: 0.6, medium: 1.1, long: 1.7 };                 // how far down the back of the head it comes
 export const SHAPE = ['build', 'muscle', 'belly', 'hips', 'head'];
 // scanned people (Renderpeople free models), refitted to the mannequin's bones: they wear their own clothes and hair
-export const BODIES = { eric: 'Eric', carla: 'Carla', claudia: 'Claudia' };
+export const BODIES = { eric: 'Eric', carla: 'Carla', claudia: 'Claudia',
+  marcus: 'Marcus', kenji: 'Kenji', walt: 'Walt', dana: 'Dana', amara: 'Amara', lena: 'Lena' };   // (these six: built in Blender from MakeHuman's CC0 library, each on a skeleton of their own)
+export const OWN_SKELETON = new Set(['marcus', 'kenji', 'walt', 'dana', 'amara', 'lena']);
 const isBody = b => typeof b === 'string' && Object.prototype.hasOwnProperty.call(BODIES, b);
 // one scan from its base64 script (scan-<key>-model.js): its skin, with white vertex colours for blood to stain, and its photo texture
 export function loadScan(key) {
@@ -28,13 +30,21 @@ export function loadScan(key) {
           let m = null; gl.scene.traverse(o => { if (o.isSkinnedMesh) m = o; });
           if (!m) return reject(new Error(sc.src + ' has no body'));
           const geo = m.geometry; geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
-          resolve({ geo, map: m.material.map });
+          // someone with their own skeleton: where their joints are, and a material for see-through hair and cloth relief
+          const own = !!m.userData.own, B = own && Object.fromEntries(m.skeleton.bones.map(b => [b.name.replace(/^mixamorig:?/, ''), b.position.clone()]));
+          resolve({ geo, map: m.material.map, bones: B || null, inv: own ? m.skeleton.boneInverses : null, opt: own ? { normalMap: m.material.normalMap, alphaTest: 0.5, side: THREE.DoubleSide } : {} });
         }, reject);
       } catch (e) { reject(e); }
     };
     sc.onerror = () => reject(new Error(sc.src + ' did not load'));
     document.head.appendChild(sc);
   });
+}
+// put a body on a skeleton: move its bones (byName) to where that person's joints are, and tell its skins. The bones keep their
+// names, order and turn, so the same animations drive everyone
+export function wearSkeleton(byName, meshes, bones, inv) {
+  for (const n in bones) if (byName[n]) { byName[n].position.copy(bones[n]); byName[n].userData.p0 = null; }
+  meshes.forEach((m, i) => { m.skeleton = new THREE.Skeleton(m.skeleton.bones, Array.isArray(inv[0]) ? inv[i] : inv); });
 }
 const KEY = 'alp1ne-characters', OLD_KEY = 'ragdoll-city-characters';   // (saved under the game's old name: moved over once)
 try { const v = localStorage.getItem(OLD_KEY); if (v !== null) { if (localStorage.getItem(KEY) === null) localStorage.setItem(KEY, v); localStorage.removeItem(OLD_KEY); } } catch (e) { /* storage blocked */ }
@@ -170,6 +180,7 @@ export function shapeBody(mesh, L, info = restInfo(mesh)) {
 
 // the whole look: colours, hair, then shape (the hair is found on the unshaped head)
 export function dressMesh(mesh, look) {
+  if (look.body && mesh.userData.own) return;                                                // (built to their own shape already)
   if (look.body && mesh.userData.scan) { shapeBody(mesh, look, restInfo(mesh)); return; }    // (a scan keeps its own colours)
   const C = h => new THREE.Color(h);
   const skin = C(look.skin), top = C(look.top), bottom = C(look.bottom), shoe = C(look.shoe), short = look.sleeves === 'short';
