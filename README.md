@@ -1,6 +1,6 @@
 # alp1ne
 
-A browser physics sandbox: people with physically simulated bodies, four maps (Sandbox, Office, Library, Neighborhood), an M4A1, Glock 17 and 12 gauge, and a motorcycle.
+A browser physics sandbox: people with physically simulated bodies, four maps (Sandbox, Office, Library, Neighborhood) where everything is solid exactly as drawn, an M4A1, Glock 17 and 12 gauge, and a motorcycle.
 Built with [three.js](https://threejs.org) 0.160 and [cannon-es](https://github.com/pmndrs/cannon-es) 0.20 (both loaded from jsDelivr).
 
 **Play:** open `index.html` through a web server (GitHub Pages works). Opening the file straight from disk won't load the models.
