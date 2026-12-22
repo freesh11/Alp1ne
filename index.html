@@ -13230,20 +13230,20 @@ function rail(parent, u0, u1, v, mat, w = 0.021) {
 function gripMarker(parent, pos, f, n, curl, opt = {}) {
   const o = new THREE.Object3D(); o.position.set(...pos);
   o.userData = { f: new THREE.Vector3(...f).normalize(), n: new THREE.Vector3(...n).normalize(), curl, home: o.position.clone(),
-    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, palmK: opt.palmK, yawLim: opt.yawLim, keep: opt.keep, wrap: opt.wrap, trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
+    axis: opt.axis ? new THREE.Vector3(...opt.axis).normalize() : null, r: opt.r, spinLim: opt.spinLim, spinW: opt.spinW, palmK: opt.palmK, yawLim: opt.yawLim, curl0: curl, fit: opt.fit, keep: opt.keep, wrap: opt.wrap, trigger: opt.trigger ? new THREE.Vector3(...opt.trigger) : null };
   parent.add(o); return o;
 }
-// Finger poses: thumb = [oppose, curl1, curl2], others = [curl1, curl2, curl3, spread toward the thumb] (radians)
+// Finger poses: thumb = [oppose, curl1, curl2, curl3, spread], others = [curl1, curl2, curl3, spread toward the thumb] (radians)
 const CURL = {
   trigger: { thumb: [0.9, 0.35, 0.5], index: [0.25, 0.55, 0.35], middle: [0.95, 1.0, 0.7], ring: [1.0, 1.0, 0.7], pinky: [1.1, 1.0, 0.7] },
   under: { thumb: [0.5, 0.2, 0.3], index: [0.85, 1.0, 0.55], middle: [0.95, 1.05, 0.55], ring: [1.0, 1.05, 0.55], pinky: [1.05, 1.0, 0.5] },
   support: { thumb: [0.2, 0.05, 0.1], index: [0.9, 1.0, 0.5], middle: [1.0, 1.05, 0.55], ring: [1.05, 1.05, 0.55], pinky: [1.1, 1.0, 0.5] },
   open: { thumb: [0.25, 0.05, 0.05], index: [0.15, 0.18, 0.1], middle: [0.15, 0.18, 0.1], ring: [0.18, 0.2, 0.1], pinky: [0.22, 0.2, 0.1] },
-  fist: { thumb: [1.0, 0.5, 0.6], index: [1.35, 1.5, 0.9], middle: [1.4, 1.5, 0.9], ring: [1.45, 1.5, 0.9], pinky: [1.5, 1.45, 0.9] },
+  fist: { thumb: [1.4, -0.6, 0.06, 0.13, -0.19], index: [1.35, 1.5, 0.9], middle: [1.4, 1.5, 0.9], ring: [1.45, 1.5, 0.9], pinky: [1.5, 1.45, 0.9] },
   ball: { thumb: [0.8, 0.3, 0.35], index: [0.75, 0.85, 0.5], middle: [0.8, 0.9, 0.5], ring: [0.85, 0.9, 0.5], pinky: [0.9, 0.85, 0.5] },
   relaxed: { thumb: [0.3, 0.2, 0.2], index: [0.35, 0.45, 0.3], middle: [0.4, 0.5, 0.3], ring: [0.45, 0.5, 0.3], pinky: [0.5, 0.5, 0.3] },
 };
-function blendCurl(a, b, k) { const o = {}; for (const f in a) o[f] = a[f].map((v, i) => v + (b[f][i] - v) * k); return o; }
+function blendCurl(a, b, k) { const o = {}; for (const f in a) o[f] = a[f].map((v, i) => v + ((b[f][i] ?? 0) - v) * k); return o; }
 
 // ---- rifle: AR-15 pattern carbine with a red-dot sight ----
 function buildRifle() {
@@ -14673,7 +14673,7 @@ function poseArm(S, marker) {
   const fresh = A.lastMarker !== marker; A.lastMarker = marker;
   // the palm comes down onto the gun's surface where the grip is (the marker says where; the gun's own shape says how far)
   const mdl = ARMS.mdl;
-  if (mdl && mdl.contact) {
+  if (mdl && mdl.contact && !U.fit) {                                          // (a fitted grip already sits exactly on it)
     const nW = _snN.copy(U.n).applyQuaternion(T.mq).normalize(); let sh = 0;
     for (let i = 0; i < 3; i++) { const d = contactAt(mdl.contact, _snP.copy(T.P0).addScaledVector(nW, sh).applyMatrix4(mdl.groupInv)); if (d > 0.03 && i === 0) break; sh = clamp(sh + d - 0.0008, U.wrap ? -0.002 : -0.012, 0.015); }   // (a wrapping grip may sit into the gun: the soft palm gives round it)
     T.P0.addScaledVector(nW, sh);
@@ -14718,11 +14718,12 @@ function poseArm(S, marker) {
       j.bone.quaternion.copy(j.bindQ);
       if (fname === 'thumb' && k === 0) j.bone.quaternion.multiply(_qb.setFromAxisAngle(j.oppose, vals[0]));
       if (fname !== 'thumb' && k === 0 && vals[3]) j.bone.quaternion.multiply(_qb.setFromAxisAngle(j.spread, vals[3]));   // sideways, toward the thumb
+      if (fname === 'thumb' && k === 0 && vals[4]) j.bone.quaternion.multiply(_qb.setFromAxisAngle(j.spread, vals[4]));
       const ang = fname === 'thumb' ? (vals[k + 1] ?? 0) : (vals[k] ?? 0);
       j.bone.quaternion.multiply(_qb.setFromAxisAngle(j.axis, ang));
     });
   }
-  if (mdl && mdl.contact && !U.free) closeFingers(A, fresh, mdl, U.keep, U.curl, S === 'L' ? handCapsules(ARMS.R) : null);
+  if (mdl && mdl.contact && !U.free && !(U.fit && c === U.curl0)) closeFingers(A, fresh, mdl, U.keep, U.curl, S === 'L' ? handCapsules(ARMS.R) : null);
 }
 function solveArms(mdl) {
   if (!ARMS) return;
@@ -14790,9 +14791,11 @@ const GUN_SPECS = {
   1: { // M4A1 carbine ("Modern Warefare M4A1", Nneako): flat-top, flip-up irons, PMAG, real centimetres
     // measured: bore 18 mm up, rear aperture centre 81 mm up at 44 mm behind the trigger guard, grip raked ~27°
     flip: true, s: 1, o: [0, 0.002, 0.077],
-    R: [[0.015, -0.052, 0.139], [0, -0.447, -0.894], [-1, 0, 0], { base: 'trigger', index: [-0.2, 0.25, 0.65, 0.6] }, { axis: [0, -0.894, 0.447], r: 0.015, spinLim: [-0.12, 0.12], keep: ['index'] , yawLim: [-0.6, 0.4] }],
-    // support hand: palm under the handguard, held on the pads below the knuckles with the handguard across the palm on the slant (as far round as the wrist allows: see armCost), so the knuckles come out past its right edge and the fingers wrap up that side; thumb forward along the left
-    L: [[-0.016, -0.0065, -0.16], [0.77, -0.12, -0.63], [0.15, 0.99, 0], { base: 'under', thumb: [0, -0.3, 0.1] }, { axis: [0, 0, 1], r: 0.024, spinLim: [-0.3, 0.3], spinW: 0.5, palmK: 1.15, yawLim: [-0.35, 0.35] }],
+    R: [[-0.0038, -0.0457, 0.1762], [0.249, -0.1976, -0.9481], [-0.961, -0.1717, -0.2166], { thumb: [1.0941, -0.3921, -0.1327, -0.1882, -0.1342], index: [-0.0705, 0.8171, 0.7303, -0.1614], middle: [0.2982, 0.8973, 0.5384, -0.2493], ring: [0.0657, 0.949, 0.5694, 0.0017], pinky: [0.0606, 0.7698, 0.4619, 0.235] }, { fit: true }],
+    // (every hand on every gun was fitted to that gun's own surface: where the palm sits, how the wrist is bent and each finger
+    // joint were searched together for the hold with the palm seated, the fingers wrapped and touching, none inside the gun or
+    // each other, the finger's pad on the trigger and the arm comfortable)
+    L: [[-0.0257, 0.0095, -0.1278], [0.7668, -0.0668, -0.6384], [0.16, 0.9831, 0.0893], { thumb: [-0.0976, -0.258, -0.1716, -0.1616, 0.0932], index: [0.2498, 0.6278, 0.8069, -0.3021], middle: [0.4438, 0.7692, 0.4615, -0.0514], ring: [0.4542, 0.7745, 0.4647, 0.055], pinky: [0.4647, 0.5225, 0.3135, 0.244] }, { fit: true }],
     sight: [0, 0.0827, 0.121], eye: 0.25, muzzle: [0, 0.0202, -0.363], hip: [0.13, -0.15, -0.37], hipRot: [0.02, 0.05, -0.06], magTarget: [-0.01, -0.2, 0.0],
     mag: ['magazine_Material', 'magazine_follower', 'magazine_round'], slide: ['bolt_Material'], slideBack: 0.085,
     charge: ['charging_handle'], rack: { at: [-0.012, 0.062, 0.152], f: [1, -0.25, 0.1], n: [0.1, -1, 0.25], pull: 0.075 },
@@ -14805,16 +14808,16 @@ const GUN_SPECS = {
     // a tight two-hand grip (as in the range clip and police bodycam footage): both hands wrapped round behind the grip,
     // wrists together behind the backstrap and palms pressed flat on the panels (the soft palm gives round the corners),
     // the strong hand high with its finger on the trigger, the support hand over its fingers, thumbs forward on the left
-    R: [[0.008, -0.016, 0.062], [0.2, -0.2, -0.96], [-1, 0, 0.25], { base: 'trigger', index: [0.3, 0.5, 0.3, 0.45], thumb: [1.0, 0.3, 0.3] }, { axis: [0, -0.92, 0.39], r: 0.012, spinLim: [-0.12, 0.12], keep: ['index', 'thumb'], trigger: [0, 0.0, -0.018], wrap: true , yawLim: [-0.6, 0.4] }],
-    L: [[-0.008, -0.046, 0.066], [0.0, -0.35, -0.94], [1, 0, 0.3], { base: 'support', thumb: [0.3, -0.3, 0] }, { axis: [0, -0.93, 0.37], r: 0.024, spinLim: [-0.35, 0.35], wrap: true }],
+    R: [[-0.0091, -0.0191, 0.0859], [0.3019, 0.0228, -0.9531], [-0.9272, -0.2252, -0.2992], { thumb: [0.3499, -0.3758, -0.1464, -0.1007, -0.1691], index: [-0.1278, 0.7507, 0.4328, -0.2503], middle: [0.4836, 1.1019, 0.6612, -0.233], ring: [0.166, 1.1215, 0.6729, 0.0051], pinky: [0.1033, 0.8757, 0.5254, 0.2095] }, { fit: true }],
+    L: [[-0.0138, -0.0244, 0.0666], [0.5275, -0.1622, -0.8339], [0.8475, 0.1687, 0.5033], { thumb: [-0.7024, -0.6045, -0.1766, 0.0457, -0.0448], index: [1.0228, 0.7073, 0.2923, 0.0907], middle: [0.8303, 0.9629, 0.5777, -0.0092], ring: [0.5854, 0.9766, 0.586, 0.0349], pinky: [0.4657, 0.6452, 0.3871, 0.185] }, { fit: true }],
     sight: [0, 0.0507, 0.0628], eye: 0.56, muzzle: [0, 0.033, -0.1073], hip: [0.09, -0.12, -0.38], hipRot: [0.02, 0.06, -0.06], magTarget: [-0.01, -0.15, 0.06],
     mag: ['mag_full'], slide: ['slide'], slideBack: 0.034,
     rack: { at: [-0.003, 0.056, 0.05], f: [1, -0.25, 0], n: [0, -1, 0], pull: 0.055 },
   },
   3: { // Ithaca Model 37 riot, 12 gauge (8sianDude)
     flip: false, s: 0.116, o: [0, -0.0497, -0.0546],
-    R: [[0.022, -0.008, 0.196], [0, -0.7, -0.7], [-1, 0, 0], { base: 'trigger', index: [-0.2, 0.5, 0.2, 0.5] }, { axis: [0, -0.7, 0.7], r: 0.022, spinLim: [-0.12, 0.12], keep: ['index'] , yawLim: [-0.5, 0.25] }],
-    L: [[-0.008, -0.0275, -0.24], [0.77, -0.12, -0.63], [0.15, 0.99, 0], { base: 'under', thumb: [0, -0.3, 0.1] }, { axis: [0, 0, 1], r: 0.023, spinLim: [-0.3, 0.3], spinW: 0.5, palmK: 1.3, yawLim: [-0.35, 0.35] }],
+    R: [[0.0184, -0.0181, 0.2006], [-0.1333, -0.2674, -0.9543], [-0.9887, 0.1028, 0.1093], { thumb: [0.8569, -0.5278, 0.0747, -0.1895, 0.0959], index: [-0.1695, 0.2004, 0.2775, -0.2755], middle: [0.9032, 0.6757, 0.4054, -0.0736], ring: [0.7229, 0.7541, 0.4525, 0.0462], pinky: [0.5873, 0.6703, 0.4022, 0.1457] }, { fit: true }],
+    L: [[-0.0107, -0.0213, -0.224], [0.64, -0.0917, -0.7629], [0.2935, 0.9468, 0.1324], { thumb: [-0.3679, -0.4066, -0.1672, 1.0526, -0.0004], index: [0.6672, 0.6023, 0.621, -0.3012], middle: [0.7745, 0.877, 0.5262, -0.0513], ring: [0.8592, 0.8396, 0.5038, -0.0815], pinky: [1.0552, 0.5332, 0.3199, -0.1171] }, { fit: true }],
     sight: [0, 0.058, 0.0904], eye: 0.36, adsOff: [0.004, -0.028, 0], adsShoulderR: [0.17, -0.32, 0.08], muzzle: [0, 0.026, -0.515], hip: [0.13, -0.16, -0.4], hipRot: [0.02, 0.05, -0.06], shellTarget: [0.005, -0.03, 0.025],
     pump: ['Pump'],
   },
@@ -16369,9 +16372,8 @@ function updateWeaponButtons() {
 // and now and then (more often to the head, and more often the more of them land) puts someone on the ground.
 function buildFists() {
   const g = new THREE.Group();
-  const punchCurl = { ...CURL.fist, thumb: [0.6, 1.2, 1.1] };                  // (thumb tucked across the fingers, not stuck out)
-  const R = gripMarker(g, [0.12, 0, 0], [-0.12, 0.2, -0.97], [-1, 0.15, -0.1], punchCurl);
-  const L = gripMarker(g, [-0.13, 0.025, 0.035], [0.12, 0.2, -0.97], [1, 0.15, -0.1], punchCurl);
+  const R = gripMarker(g, [0.12, 0, 0], [-0.12, 0.2, -0.97], [-1, 0.15, -0.1], CURL.fist);
+  const L = gripMarker(g, [-0.13, 0.025, 0.035], [0.12, 0.2, -0.97], [1, 0.15, -0.1], CURL.fist);
   return { group: g, R, L, hip: new THREE.Vector3(0, -0.125, -0.34) };
 }
 function punch() {
