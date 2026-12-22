@@ -1002,6 +1002,7 @@ if (!/cineGrade\( saturate/.test(THREE.ShaderChunk.tonemapping_pars_fragment)) c
 // so it's dark under the desks, warm where the sun hits a wooden floor, and a person walking into a doorway falls into its shade.
 // On High and Ultra the people nearest you also block that light softly themselves (a ball for each part near a surface).
 const giTex0 = v => { const t = new THREE.Data3DTexture(new Float32Array(v), 1, 1, 1); t.type = THREE.FloatType; t.needsUpdate = true; return t; };
+const GI_NONE = giTex0([0, 0, 0, 0]);
 const GI = {
   on: false, run: null, glow: [], occN: 24,
   u: { giA: { value: giTex0([0, 0, 0, 1]) }, giB: { value: giTex0([0, 0, 0, 1]) }, giMin: { value: new THREE.Vector3() }, giInv: { value: new THREE.Vector3(1, 1, 1) }, giCell: { value: 0.25 }, giOn: { value: 0 }, giGain: { value: 1 }, giSpec: { value: 1 },
@@ -1022,7 +1023,7 @@ vec3 giLight( vec3 p, vec3 n ) {                                   // what lands
 }
 float giBlock( vec3 p, vec3 n ) {                                    // how much of it the people nearby leave
 	float o = 1.0;
-	for ( int i = 0; i < giOccN; i ++ ) { vec3 d = giOcc[ i ].xyz - p; float l2 = dot( d, d ), r = giOcc[ i ].w; if ( l2 > r * r * 42.0 ) continue; float l = sqrt( l2 ), h = l / r; o *= 1.0 - 0.85 * max( 0.0, dot( n, d / l ) ) / max( 1.0, h * h ) * smoothstep( 6.4, 4.0, h ); }
+	for ( int i = 0; i < giOccN; i ++ ) { vec3 d = giOcc[ i ].xyz - p; float l2 = dot( d, d ), r = giOcc[ i ].w; if ( l2 > r * r * 42.0 ) continue; float l = sqrt( l2 ), h = l / r; o *= 1.0 - 0.85 * max( 0.0, dot( n, d / l ) ) / max( 1.0, h * h ) * ( 1.0 - smoothstep( 4.0, 6.4, h ) ); }
 	return o;
 }
 ` + C.lights_physical_pars_fragment;
@@ -1144,7 +1145,7 @@ void main() {
 }`;
 // per map: the box to light, the size of a cube, the sky it sees, the sun, how strongly it all comes out
 const GI_MAPS = {
-  range: { box: [-34, 34, 0, 11, -34, 34], cs: 0.4, sun: [31, 62, [1.0, 0.89, 0.74], 4.8], light: () => ({ top: [0.1, 0.17, 0.32], hor: [0.34, 0.36, 0.38], gnd: [0.1, 0.1, 0.09], sun: [4.8, 4.27, 3.55], gain: 1.2 }) },
+  range: { box: [-34, 34, 0, 11, -34, 34], cs: 0.4, sun: [31, 62, [1.0, 0.89, 0.74], 4.8], light: () => ({ top: [0.1, 0.17, 0.32], hor: [0.34, 0.36, 0.38], gnd: [0.1, 0.1, 0.09], sun: [4.8, 4.27, 3.55], gain: 1.2, spec: 2.4 }) },
   office: { box: [-20.6, 20.6, 0, 2.98, -14.6, 14.6], cs: 0.2, sun: [15, 58, [1.0, 0.78, 0.55], 4.6], light: () => ({ top: [0.35, 0.5, 0.8], hor: [0.75, 0.8, 0.85], gnd: [0.2, 0.2, 0.2], sun: [4.6, 3.6, 2.5], panel: [1, 0.94, 0.85], gain: 1.75 }) },
   library: { box: [-32.5, 32.5, 0, 11.02, -22.5, 22.5], cs: 0.46, sun: [38, 22, [1.0, 0.85, 0.66], 4.6], light: () => ({ top: [0.05, 0.06, 0.08], hor: [0.05, 0.06, 0.08], gnd: [0.02, 0.02, 0.02], sun: [4.6, 3.9, 3.0], panel: [0.82, 0.92, 1.05], lamps: [...[-24, -12, 0, 12, 24].map(x => ({ p: [x, 6.0, 0], c: [62, 42, 22], far: 26 })), ...[-1, 1].flatMap(s => [-24, -8, 8, 24].map(x => ({ p: [x, 6.9, s * 20.9], c: [15, 9.5, 4.6], far: 14 })))], lampD: 1, gain: 3 }) },
   street: { box: [-44, 44, 0, 7.5, -34, 34], cs: 0.5, sun: [38, 62, [1.0, 0.88, 0.72], 3.5], light: () => NIGHT_BASE
@@ -1200,12 +1201,15 @@ function giTick(all) {
   renderer.toneMapping = tm; renderer.setRenderTarget(was);
 }
 // ---- the people nearest you, as balls that get in the light's way ----
-const GI_BALLS = [['pelvis', 0.17], ['chest', 0.19], ['shinL', 0.09], ['shinR', 0.09], ['footL', 0.075], ['footR', 0.075]];
+const GI_BALLS = [['Hips', 0.17], ['Spine2', 0.18], ['LeftLeg', 0.09], ['RightLeg', 0.09], ['LeftFoot', 0.08], ['RightFoot', 0.08]];   // (the drawn body's own bones: someone in a chair is drawn sitting, whatever their physics is doing)
 function giPeople() {
   const U = GI.u; if (!GI.on || GFX.level === 'balanced') { U.giOccN.value = 0; return; }
   const near = []; for (const d of dummies) { const p = d.parts && d.parts[0] && d.parts[0].body.position; if (!p) continue; const q = (p.x - camera.position.x) ** 2 + (p.z - camera.position.z) ** 2; if (q < 400) near.push([q, d]); }
   near.sort((a, b) => a[0] - b[0]); let k = 0;
-  for (const [, d] of near.slice(0, 4)) for (const [n, r] of GI_BALLS) { const p = d.parts[J[n]].body.position; U.giOcc.value[k++].set(p.x, p.y, p.z, r); }
+  for (const [, d] of near.slice(0, 4)) {
+    if (!d.giB) d.giB = GI_BALLS.map(([n]) => d.meshes[0].skeleton.bones.find(b => b.name.replace(/^mixamorig:?/, '') === n));
+    GI_BALLS.forEach(([, r], i) => { const b = d.giB[i]; if (b) { const e = b.matrixWorld.elements; U.giOcc.value[k++].set(e[12], e[13], e[14], r); } });
+  }
   U.giOccN.value = k;
 }
 // the frame's own light: the world's, then the gun in your hands lit by the same cell you're standing in
@@ -8602,7 +8606,7 @@ class Dummy {
   dressUp(look = pickLook()) {
     if (!this.geo0) this.geo0 = this.meshes0.map(m => m.geometry);                // (the shared rest body, to dress again from)
     const scan = look.body && SCANS[look.body];
-    this.look = look; this.name = look.name || this.baseName; this.soak = null; this.skinKey = scan ? look.body : ''; this._sk = null;
+    this.look = look; this.name = look.name || this.baseName; if (this.soak) { this.soak.tex.dispose(); this.bloodU.uBon.value = 0; this.bloodU.uBt.value = GI_NONE; } this.soak = null; this.skinKey = scan ? look.body : ''; this._sk = null;
     for (const w of this.wounds || []) w.soak = null;                            // (stains were on the old skin)
     this.meshes0.forEach((m, i) => { if (m.geometry !== this.geo0[i]) m.geometry.dispose(); m.geometry = this.geo0[i]; m.visible = true; m.userData.scan = false; });
     this.meshes = scan ? this.meshes0.filter(m => m.name === 'Beta_Surface') : this.meshes0;
@@ -8651,7 +8655,7 @@ class Dummy {
     { const w = this.wounds[this.wounds.length - 1]; w.bleed += fx.bleed; w.artery = fx.artery; w.clot = fx.artery ? 150 : fx.bleed > 1 ? 80 : 45; w.hit = fx.names.slice(); w.bones = path.filter(st => st.kind === 'bone').map(st => st.name); w.note = fx.note; w.wpn = wpn.name; w.inner = fx.bleed;
       // how much of it comes out of the skin: a limb has nowhere else for it to go, but a hole into the chest, belly or skull
       // bleeds mostly inside (a small entry hole closes up as the skin springs back; an exit is bigger and bleeds more)
-      w.extK = zone === 'arm' || zone === 'leg' ? 1 : clamp((w.bleed - fx.bleed + (fx.vessel || 0)) / Math.max(0.01, w.bleed) + 0.15, 0.15, 1); this.inj = this.injury(); }   // (a cut vessel in the neck or a limb bleeds out; heart, aorta, liver, lung bleed in)
+      w.extK = zone === 'arm' || zone === 'leg' ? 1 : clamp((w.bleed - fx.bleed + (fx.vessel || 0)) / Math.max(0.01, w.bleed) + 0.3, 0.3, 1); this.inj = this.injury(); }   // (a cut vessel in the neck or a limb bleeds out; heart, aorta, liver, lung bleed in)
     const now = simTime;
     this.hits = this.hits.filter(t => now - t < 0.9); this.hits.push(now);
     const label = LABEL[seg.n];
@@ -11084,11 +11088,12 @@ class Dummy {
   // both ends if it went through (you can see daylight), closed with the bullet sitting at the bottom if it didn't.
   holeSkin() {
     if (!this.holeU) this.holeU = { uH: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, uHn: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, uHc: { value: 0 }, uXr: { value: 0 } };
+    if (!this.bloodU) this.bloodU = { uBt: { value: GI_NONE }, uBmin: { value: new THREE.Vector3() }, uBinv: { value: new THREE.Vector3(1, 1, 1) }, uBon: { value: 0 } };
     for (const m of this.meshes) {
       if (m.material.userData.holes) continue;
-      const base = m.material, mat = base.clone(), U = this.holeU;
+      const base = m.material, mat = base.clone(), U = this.holeU, BU = this.bloodU;
       mat.userData = { holes: true };
-      mat.onBeforeCompile = (sh, r) => { base.onBeforeCompile(sh, r); holeInject(sh, U); };
+      mat.onBeforeCompile = (sh, r) => { base.onBeforeCompile(sh, r); bodyBloodInject(sh, BU); holeInject(sh, U); };
       mat.customProgramCacheKey = () => 'holes:' + base.customProgramCacheKey();
       m.material = mat; m.onBeforeRender = () => this.holeUniforms();
     }
@@ -11342,7 +11347,7 @@ class Dummy {
     if (this.gone) return; this.gone = true;
     for (const m of this.meshes) m.geometry.dispose();
     if (this.cop) disposeCopKit(this);
-    this.dropAnat();
+    this.dropAnat(); if (this.soak) this.soak.tex.dispose();
     if (this.trackMat) this.trackMat.dispose();
     for (const m of this.meshes) if (m.material.userData.holes) m.material.dispose();
     SKELETONS.delete(this);
@@ -12382,15 +12387,15 @@ function dropLands(dr, q, n, b) {
   bloodCollect(q.clone(), n, vol, b);
 }
 // ---- blood as a liquid: pools on floors, runs on walls ----
-// Every surface blood reaches gets a grid of 2.5 cm cells (in 2 m tiles), each holding a depth of blood. Once it's thick
+// Every surface blood reaches gets a grid of 1.25 cm cells (2.5 on a phone, in 2 m tiles), each holding a depth of blood. Once it's thick
 // enough to move it runs to any lower neighbour: on a floor, lower means the floor's own relief plus the blood already lying
 // there, so a pool spreads, fingers out along the low spots, collects in the yard's saw cuts and cracks (darker in its
 // texture = lower), drifts down the floor's slight fall, stops at walls and pours off edges. On a wall, lower also means
 // down: a splash sags, and the heavy part of it breaks into runs that wander a little, leave a film behind, slow as they
 // thin, and stop in a bead, or reach the floor and collect in the corner. Volume in ml, depth in mm.
-const FL = { n: 80, sn: 320, size: 2, tiles: new Map(), act: new Set(), acc: 0, max: Math.round(64 * BQ) + 6, boxId: new WeakMap(), boxN: 0 };
+const FL = { n: TOUCH ? 80 : 160, sn: 320, size: 2, tiles: new Map(), act: new Set(), acc: 0, max: Math.round(64 * BQ) + 6, boxId: new WeakMap(), boxN: 0 };
 FL.cell = FL.size / FL.n;
-const FL_MM = 1000 / (FL.cell * FL.cell * 1e6), FL_BLOCK = 1e6;      // (mm of depth per ml in one cell: 1.6)
+const FL_MM = 1000 / (FL.cell * FL.cell * 1e6), FL_BLOCK = 1e6;      // (mm of depth per ml in one cell)
 const flHash = (i, j) => { let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 function flNoise(x, z, sc) {
   const fx = x / sc, fz = z / sc, i = Math.floor(fx), j = Math.floor(fz), u = smooth(fx - i), v = smooth(fz - j);
@@ -12415,6 +12420,7 @@ function flMaterial(T, U, V) {
     sh.uniforms.uU = { value: U }; sh.uniforms.uV = { value: V }; sh.uniforms.uS = { value: T.mtex };
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         uniform vec3 uU, uV; uniform sampler2D uS;
+        float flN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 h = fract(sin(vec4(dot(i, vec2(12.99, 78.23)), dot(i + vec2(1.0, 0.0), vec2(12.99, 78.23)), dot(i + vec2(0.0, 1.0), vec2(12.99, 78.23)), dot(i + 1.0, vec2(12.99, 78.23)))) * 43758.55); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
         // a cubic B-spline through the cells (four taps): one cell of blood reads as a round drop, not a square
         vec4 flSmooth(sampler2D t, vec2 uv) {
           float n = ${FL.n}.0; vec2 p = uv * n - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
@@ -12422,28 +12428,31 @@ function flMaterial(T, U, V) {
           vec2 g0 = w0 + w1, g1 = w2 + w3, h0 = (i - 0.5 + w1 / g0) / n, h1 = (i + 1.5 + w3 / g1) / n;
           return g0.y * (g0.x * texture2D(t, vec2(h0.x, h0.y)) + g1.x * texture2D(t, vec2(h1.x, h0.y))) + g1.y * (g0.x * texture2D(t, vec2(h0.x, h1.y)) + g1.x * texture2D(t, vec2(h1.x, h1.y)));
         }`).replace('#include <map_fragment>', `
-        vec4 fl = flSmooth(map, vMapUv); float e = ${(1 / FL.n).toFixed(5)};
+        // (the edge of a pool is ragged on the scale of the floor's own grain, not of the cells)
+        vec2 wp = vMapUv * 2.0; float w1 = flN(wp * 95.0), w2 = flN(wp * 95.0 + 31.7), w3 = flN(wp * 260.0);
+        vec4 fl = flSmooth(map, vMapUv + (vec2(w1, w2) - 0.5) * 0.009); float e = ${(1 / FL.n).toFixed(5)}, e2 = 1.0 / 80.0 * 0.5;
         float hh = fl.r * fl.r * 6.0, dryK = fl.g;
-        float r1 = texture2D(map, vMapUv + vec2(e, 0.0)).r, r0 = texture2D(map, vMapUv - vec2(e, 0.0)).r, s1 = texture2D(map, vMapUv + vec2(0.0, e)).r, s0 = texture2D(map, vMapUv - vec2(0.0, e)).r;
+        float r1 = flSmooth(map, vMapUv + vec2(e2, 0.0)).r, r0 = flSmooth(map, vMapUv - vec2(e2, 0.0)).r, s1 = flSmooth(map, vMapUv + vec2(0.0, e2)).r, s0 = flSmooth(map, vMapUv - vec2(0.0, e2)).r;
         float gx = (r1 * r1 - r0 * r0) * 6.0, gz = (s1 * s1 - s0 * s0) * 6.0;
         vec2 sm = texture2D(uS, vMapUv).rg;                                   // the stains, in the same blood
-        float pool = max(smoothstep(0.25, 0.7, hh), smoothstep(0.15, 0.55, sm.r));
-        float thick = clamp(max(hh / 3.5, sm.g * 0.7), 0.0, 1.0), rim = clamp(length(vec2(gx, gz)) * 0.6, 0.0, 1.0);
-        vec3 fresh = vec3(0.24, 0.005, 0.004) * (1.0 - 0.55 * thick), dried = vec3(0.06, 0.01, 0.006) * (1.0 - 0.3 * thick);
+        float pool = max(smoothstep(0.2, 0.36, hh + (w3 - 0.5) * 0.14), smoothstep(0.2, 0.42, sm.r + (w3 - 0.5) * 0.12));
+        float depth = max(hh, sm.g * 1.6), thick = clamp(depth / 2.2, 0.0, 1.0), rim = clamp(length(vec2(gx, gz)) * 0.6, 0.0, 1.0);
+        // it's a dye as much as a paint: a smear of it is bright and the floor shows through, two millimetres is nearly black-red
+        vec3 fresh = mix(vec3(0.2, 0.004, 0.003), vec3(0.11, 0.002, 0.002), 1.0 - exp(-depth * 1.5)), dried = vec3(0.055, 0.01, 0.006) * (1.0 - 0.35 * thick);
         diffuseColor.rgb = mix(fresh, dried, dryK) * (1.0 - 0.5 * rim * dryK);    // (dries darkest at its edge)
-        diffuseColor.a *= max(pool, smoothstep(0.012, 0.1, hh) * 0.85);      // (a wiped film: the surface shows through)
+        diffuseColor.a *= max(pool * mix(1.0 - 0.45 * exp(-depth * 3.0), 0.94, dryK), smoothstep(0.012, 0.14, hh) * (0.42 + 0.34 * w3));      // (a wiped film: the surface shows through)
         // soaked into carpet: no standing pool, a dark maroon stain wicking out through the pile, matte
         float soak = smoothstep(0.03, 0.35, fl.a) * (1.0 - pool);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.06, 0.004, 0.004), vec3(0.03, 0.009, 0.006), dryK), soak);
         diffuseColor.a = max(diffuseColor.a, soak * 0.92);
         // serum: once a pool has clotted it squeezes out a clear straw-coloured fluid that creeps a few cm past its edge
-        float s2 = 2.5 * e, nb = 0.0, nc = 0.0;
+        float s2 = 2.5 / 80.0, nb = 0.0, nc = 0.0;
         for (int q = 0; q < 4; q++) { vec2 o = q == 0 ? vec2(s2, 0.0) : q == 1 ? vec2(-s2, 0.0) : q == 2 ? vec2(0.0, s2) : vec2(0.0, -s2); vec4 t2 = texture2D(map, vMapUv + o); float p2 = smoothstep(0.35, 0.6, t2.r); nb = max(nb, p2); nc = max(nc, p2 * t2.b); }
         float serum = nc * (1.0 - smoothstep(0.2, 0.5, hh)) * (1.0 - smoothstep(0.02, 0.2, fl.a)) * (1.0 - 0.7 * dryK);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.3, 0.12), serum * (1.0 - pool));
         diffuseColor.a = max(diffuseColor.a, serum * 0.35);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(0.3, 0.04, pool), 0.6, dryK), 0.9, soak);')
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal - (viewMatrix * vec4(uU * gx * 0.2 + uV * gz * 0.2, 0.0)).xyz);');   // (a wet meniscus catches the light)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(0.35, 0.045, pool), 0.62, smoothstep(0.1, 0.9, dryK)), 0.9, soak);')
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normal - (viewMatrix * vec4(uU * gx * 0.3 + uV * gz * 0.3, 0.0)).xyz);');   // (a wet meniscus catches the light)
   };
   m.customProgramCacheKey = () => 'bloodflow';
   return m;
@@ -12527,6 +12536,7 @@ function flWallCellG(F, gi, gj, make) {
 }
 // blood arriving: on one cell (a drop), or a little splash of cells round it
 const FL_SPLASH = [[0, 0, 4], [1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1]], FL_ONE = [[0, 0, 16]];
+if (FL.n > 80) { const o = []; for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { const l = Math.hypot(i, j); if (l < 3.3) o.push([i, j, 4 / (1 + l * l * 0.6)]); } FL_SPLASH.length = 0; FL_SPLASH.push(...o); FL_ONE.push([1, 0, 5], [-1, 0, 5], [0, 1, 5], [0, -1, 5]); }
 function flPour(cellAt, gi, gj, ml, tight, ragged) {
   const P = tight ? FL_ONE : FL_SPLASH, ws = P.map(e => e[2] * (ragged ? 0.15 + Math.pow(Math.random(), 2) * 3 : 1)), W = ws.reduce((a, b) => a + b, 0);
   for (let q = 0; q < P.length; q++) {
@@ -12698,7 +12708,7 @@ function flPaint(T) {
 }
 function updateFlow(dt) {
   FL.acc = Math.min(FL.acc + dt, 2 / 30);
-  while (FL.acc >= 1 / 30) { FL.acc -= 1 / 30; if (FL.act.size) flStep(1 / 30); }
+  while (FL.acc >= 1 / 30) { FL.acc -= 1 / 30; if (FL.act.size) for (let k = FL.n > 80 ? 2 : 1; k > 0; k--) flStep(1 / 30); }   // (finer cells: the same blood has twice as many of them to cross)
   for (const T of FL.tiles.values()) {
     if (simTime - T.paintT > (FL.act.has(T) ? 1 / 15 : 4)) flPaint(T);   // (still blood only darkens as it dries)
     if (T.maskDirty) { T.mtex.needsUpdate = true; T.maskDirty = false; }
@@ -12894,204 +12904,200 @@ function updateSmears(dt) {
     ws.p.copy(_dB);
   }
 }
-// ---- blood soaking into the body: clothes and skin go red from each wound, outward and downhill ----
-// Each wound's soaked patch grows with the blood it has actually lost. Blood runs down the body, so the patch reaches much
-// further below the wound than above it, and "below" is wherever gravity points for that bone right now: standing, it runs
-// down the shirt; lying on its back, round the side; hanging head down, toward the head. Whatever the patch has reached
-// stays soaked (moving doesn't wash it off), and the side of a body lying in a pool soaks through. It starts wet and bright
-// red and dries dark brown over a few minutes. (Colours live in each dummy's own copy of the mesh: see dressUp.)
-const SOAK = { wet: new THREE.Color('#8a0b0b'), dry: new THREE.Color('#3b120b'), acc: 0, ageAcc: 0 };
-const _sk1 = new THREE.Vector3(), _sk2 = new THREE.Vector3(), _skM = new THREE.Matrix4(), _skQ = new THREE.Quaternion();
-const soakNoise = v => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };   // (a ragged edge, fixed per vertex)
-function soakOf(d) {
-  return d.soak || (d.soak = d.meshes.map(m => { const C = m.geometry.attributes.color, n = C.count; return { base: C.array.slice(), s: new Float32Array(n), t: new Float32Array(n), dirty: false, any: false }; }));
-}
-// straight down, in the rest shape of the body, for this bone as it is posed right now
-function restDown(m, bi, out) {
-  _skM.multiplyMatrices(m.skeleton.bones[bi].matrixWorld, m.skeleton.boneInverses[bi]).multiply(m.bindMatrix).decompose(_sk1, _skQ, _sk2);
-  return out.set(0, -1, 0).applyQuaternion(_skQ.invert());
-}
+// ---- blood on the body: a thin film that soaks, runs and drips ----
+// Round each kind of body lies a shell of small cubes (12 mm) where its skin and clothes are. Every one holds a film of liquid
+// (mm) and, if it's cloth, what has soaked in. Out of a hole the blood first goes into the cloth, which can take about 0.04 ml
+// a square centimetre and then passes it on, slowly, through the weave; what it can't take stands on the surface and runs. A
+// film of depth h runs at u = ρ·g·sinθ·h² / 3μ (1 cm/s at 0.1 mm, 25 cm/s at 0.5) the way down for that part of the body as it
+// lies right now, so it runs down the shirt while they stand and round the side once they're on their back. It needs some depth
+// to wet somewhere dry (so it goes in narrow runs that follow the wet, and stops in a bead), leaves a film behind it, spreads
+// into a sheet if there's a lot of it, crosses small gaps, and from the lowest point it reaches it drips, or goes into the pool.
+const BLD = { cs: TOUCH ? 0.018 : 0.012, shells: new Map(), acc: 0, paint: 0, cap: 0.4, d26: [], up: null };
+for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (i || j || k) { const l = Math.hypot(i, j, k); BLD.d26.push([i, j, k, i / l, j / l, k / l, l]); }
+const BLD_ML = (BLD.cs * 100) ** 2 * 0.1;                                   // (ml in a millimetre over one cube's face)
+const soakNoise = v => { const x = Math.sin(v * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const mainBone = (g, v) => { let bk = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = g.attributes.skinWeight.getComponent(v, k); if (w > bw) { bw = w; bk = k; } } return g.attributes.skinIndex.getComponent(v, bk); };
-// where on the rest body a wound is: the vertex nearest the hole, on the skin of the part that was hit (called again for
-// the exit wound: one wound, bleeding from both holes)
-function woundSoak(d, w, point, part = w.part, exit = false) {
-  const S = skinSetup(d), pi = d.parts.indexOf(part);
-  if (!w.soak) w.soak = { vol: 0, at: [] };
-  if (exit) w.exit = true;
+// (the rest shape: a made character's own proportions aside, everyone of a kind is the same body)
+const restGeo = (d, mi) => d.skinKey ? d.meshes[mi].geometry : d.geo0[d.meshes0.indexOf(d.meshes[mi])];
+function bodyShell(d) {
+  let S = BLD.shells.get(d.skinKey); if (S) return S;
+  const cs = BLD.cs, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  d.meshes.forEach((m, mi) => { const P = restGeo(d, mi).attributes.position; for (let v = 0; v < P.count; v++) { const q = [P.getX(v), P.getY(v), P.getZ(v)]; for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], q[a]); hi[a] = Math.max(hi[a], q[a]); } } });
+  const min = lo.map(v => v - cs * 2), n = hi.map((v, a) => Math.ceil((v - lo[a]) / cs) + 4), grid = new Int32Array(n[0] * n[1] * n[2]).fill(-1);
+  const pos = [], nor = [], bone = [], part = [], skin = [], cnt = [], bones = [], bkey = new Map(), sk = skinSetup(d), at = (x, y, z) => z * n[1] * n[0] + y * n[0] + x;
   d.meshes.forEach((m, mi) => {
-    let best = -1, bd = 0.08 * 0.08;
-    for (const g of S[mi].groups) if (g.part === pi) for (const v of g.verts) { const dd = m.getVertexPosition(v, _sk1).applyMatrix4(m.matrixWorld).distanceToSquared(point); if (dd < bd) { bd = dd; best = v; } }
-    if (best < 0) return;
-    const geo = m.geometry, pos = geo.attributes.position, c = new THREE.Vector3().fromBufferAttribute(pos, best), near = [];
-    for (let v = 0; v < pos.count; v++) if (_sk1.fromBufferAttribute(pos, v).distanceToSquared(c) < 0.55 * 0.55) near.push(v);
-    w.soak.at.push({ mi, v: best, c, bone: mainBone(geo, best), near: Uint32Array.from(near), exit });
-  });
-}
-// ---- blood running over the body ----
-// From each hole it runs down the skin the way gravity takes it in the pose the body is in right now (steepest descent over
-// the mesh, jumping small gaps such as the mannequin's joints), staining a streak as it goes, and leaves at the lowest point
-// it reaches: off a hem, a fingertip or the toe of a shoe as drops, or straight onto the floor where the body touches it.
-// Standing, a chest wound runs down the shirt and the trousers and pools round the shoe; lying, it runs to the floor.
-const BG = new Map();
-// all of a body's skin as one surface: its points (vertices split at UV seams are one point), which touch which, and a
-// grid of where they are in the rest shape, for crossing gaps (the mannequin is shells and joint balls)
-function bodyGraph(d) {
-  let G = BG.get(d.skinKey); if (G) return G;
-  const gm = [], rep = [], adj = [], mem = [], cid = [], bp = [];
-  d.meshes.forEach((m, mi) => {
-    const g = m.geometry, P = g.attributes.position.array, nv = P.length / 3, ci = new Int32Array(nv), map = new Map();
-    for (let v = 0; v < nv; v++) {
-      const k = Math.round(P[v * 3] * 2000) + ',' + Math.round(P[v * 3 + 1] * 2000) + ',' + Math.round(P[v * 3 + 2] * 2000);
-      let c = map.get(k); if (c === undefined) { c = rep.length; rep.push(v); gm.push(mi); adj.push([]); mem.push([]); bp.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); map.set(k, c); }
-      ci[v] = c; mem[c].push(v);
+    const g = restGeo(d, mi), P = g.attributes.position, N = g.attributes.normal, X = g.index, nv = P.count, vb = new Int16Array(nv), vp = new Int8Array(nv).fill(-1);
+    for (let v = 0; v < nv; v++) { const b = mainBone(m.geometry, v), k = mi + ':' + b; let q = bkey.get(k); if (q === undefined) { q = bones.length; bones.push([mi, b, /Head|Neck/.test(m.skeleton.bones[b].name) ? 1 : /Hand/.test(m.skeleton.bones[b].name) ? 2 : 0, m.skeleton.bones[b].name]); bkey.set(k, q); } vb[v] = q; }
+    for (const G of sk[mi].groups) for (const v of G.verts) vp[v] = G.part;
+    const put = (x, y, z, v) => {
+      const i = Math.floor((x - min[0]) / cs), j = Math.floor((y - min[1]) / cs), k = Math.floor((z - min[2]) / cs), a = at(i, j, k); let c = grid[a];
+      if (c < 0) { c = grid[a] = bone.length; pos.push(0, 0, 0); nor.push(0, 0, 0); bone.push(vb[v]); part.push(vp[v]); skin.push(bones[vb[v]][2] ? 1 : 0); cnt.push(0); }
+      pos[c * 3] += x; pos[c * 3 + 1] += y; pos[c * 3 + 2] += z; nor[c * 3] += N.getX(v); nor[c * 3 + 1] += N.getY(v); nor[c * 3 + 2] += N.getZ(v); cnt[c]++;
+    };
+    const T = X ? X.count : nv;
+    for (let t = 0; t < T; t += 3) {
+      const a = X ? X.getX(t) : t, b = X ? X.getX(t + 1) : t + 1, c = X ? X.getX(t + 2) : t + 2, ax = P.getX(a), ay = P.getY(a), az = P.getZ(a), bx = P.getX(b) - ax, by = P.getY(b) - ay, bz = P.getZ(b) - az, cx = P.getX(c) - ax, cy = P.getY(c) - ay, cz = P.getZ(c) - az;
+      const s = Math.min(24, Math.ceil(Math.max(Math.hypot(bx, by, bz), Math.hypot(cx, cy, cz), Math.hypot(bx - cx, by - cy, bz - cz)) / (cs * 0.7)));
+      for (let u = 0; u <= s; u++) for (let v = 0; v <= s - u; v++) { const fu = u / s, fv = v / s; put(ax + bx * fu + cx * fv, ay + by * fu + cy * fv, az + bz * fu + cz * fv, fu > 0.5 ? b : fv > 0.5 ? c : a); }
     }
-    const ix = g.index ? g.index.array : null, nt = (ix ? ix.length : nv) / 3, link = (a, b) => { if (a !== b && !adj[a].includes(b)) { adj[a].push(b); adj[b].push(a); } };
-    for (let t = 0; t < nt; t++) { const a = ci[ix ? ix[t * 3] : t * 3], b = ci[ix ? ix[t * 3 + 1] : t * 3 + 1], c = ci[ix ? ix[t * 3 + 2] : t * 3 + 2]; link(a, b); link(b, c); link(c, a); }
-    cid.push(ci);
   });
-  const H = 0.09, hash = new Map(), hk = (x, y, z) => x + ',' + y + ',' + z;
-  for (let c = 0; c < rep.length; c++) { const k = hk(Math.floor(bp[c * 3] / H), Math.floor(bp[c * 3 + 1] / H), Math.floor(bp[c * 3 + 2] / H)); let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(c); }
-  const part = new Int8Array(rep.length), hand = new Uint8Array(rep.length), S = skinSetup(d);
-  S.forEach((sk, mi) => { const bn = d.meshes[mi].skeleton.bones; for (const g of sk.groups) { const h = /Hand/.test(bn[g.bone].name) ? 1 : 0; for (const v of g.verts) { part[cid[mi][v]] = g.part; hand[cid[mi][v]] = h; } } });
-  G = { gm, rep, adj, mem, cid, bp, hash, H, hk, part, hand };
-  BG.set(d.skinKey, G); return G;
+  const M = bone.length, nb = new Int32Array(M * 26).fill(-1), cell = new Int32Array(M);
+  for (let k = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) { const c = grid[at(i, j, k)]; if (c < 0) continue; cell[c] = at(i, j, k); BLD.d26.forEach(([a, b, e], q) => { nb[c * 26 + q] = grid[at(i + a, j + b, k + e)] ?? -1; }); }
+  for (let c = 0; c < M; c++) { for (let a = 0; a < 3; a++) pos[c * 3 + a] /= cnt[c]; const l = Math.hypot(nor[c * 3], nor[c * 3 + 1], nor[c * 3 + 2]) || 1; for (let a = 0; a < 3; a++) nor[c * 3 + a] /= l; }
+  S = { min, n, grid, M, nb, cell, bones, pos: Float32Array.from(pos), nor: Float32Array.from(nor), bone: Int16Array.from(bone), part: Int8Array.from(part), skin: Uint8Array.from(skin) };
+  BLD.shells.set(d.skinKey, S); return S;
 }
-// skin points within r of c in the rest shape, on any piece
-function bodyNear(G, c, r) {
-  const P = G.bp, x = P[c * 3], y = P[c * 3 + 1], z = P[c * 3 + 2], out = [], H = G.H;
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
-    const l = G.hash.get(G.hk(Math.floor(x / H) + i, Math.floor(y / H) + j, Math.floor(z / H) + k)); if (!l) continue;
-    for (const o of l) { if (o === c) continue; const dx = P[o * 3] - x, dy = P[o * 3 + 1] - y, dz = P[o * 3 + 2] - z; if (dx * dx + dy * dy + dz * dz < r * r) out.push(o); }
-  }
-  return out;
+// this body's own blood: made the first time it's needed
+function bodyBlood(d) {
+  if (d.soak) return d.soak;
+  const S = bodyShell(d); d.holeSkin();
+  d.meshes.forEach((m, mi) => m.geometry.setAttribute('aRest', d.skinKey ? m.geometry.attributes.position : restGeo(d, mi).attributes.position));
+  const data = new Uint8Array(S.n[0] * S.n[1] * S.n[2] * 4); for (let c = 0; c < S.M; c++) data[S.cell[c] * 4 + 3] = 255;
+  const tex = new THREE.Data3DTexture(data, S.n[0], S.n[1], S.n[2]); tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  const U = d.bloodU, cs = BLD.cs; U.uBt.value = tex; U.uBmin.value.set(...S.min); U.uBinv.value.set(1 / (S.n[0] * cs), 1 / (S.n[1] * cs), 1 / (S.n[2] * cs)); U.uBon.value = 1;
+  return d.soak = { S, tex, data, f: new Float32Array(S.M), s: new Float32Array(S.M), t: new Float32Array(S.M), drip: new Map(), on: new Uint8Array(S.M), act: [], B: new Float32Array(S.bones.length * 16), paintT: -9, dirty: false, any: false };
 }
-const _bfP = new THREE.Vector3();
-const bodyPos = (d, G, c, out) => { const m = d.meshes[G.gm[c]]; return m.getVertexPosition(G.rep[c], out).applyMatrix4(m.matrixWorld); };
-function bodyWalk(d, start) {
-  const G = bodyGraph(d), Ys = new Map(), path = [start], seen = new Set([start]);
-  const wy = c => { let y = Ys.get(c); if (y === undefined) { y = bodyPos(d, G, c, _bfP).y; Ys.set(c, y); } return y; };
-  let c = start; const cum = []; let px = 0, py = 0, pz = 0;              // (cum: metres along the path to each point)
-  for (let s = 0; s < 320; s++) {
-    bodyPos(d, G, c, _bfP);
-    // (a real rivulet runs near straight down: the mesh's sideways zig-zag mostly doesn't count; no step is longer than the 9 cm gaps it jumps)
-    cum.push(s ? cum[s - 1] + Math.min(0.1, Math.hypot(_bfP.y - py, 0.3 * Math.hypot(_bfP.x - px, _bfP.z - pz))) : 0); px = _bfP.x; py = _bfP.y; pz = _bfP.z;
-    if (_bfP.y - groundY(_bfP.x, _bfP.z, _bfP.y + 0.1) < 0.025) return { path, cum, ground: true };     // it's reached the floor
-    let best = -1, by = _bfP.y - 0.0004;
-    for (const n of G.adj[c]) if (!seen.has(n)) { const y = wy(n); if (y < by) { by = y; best = n; } }
-    if (best < 0) for (const n of bodyNear(G, c, 0.09)) if (!seen.has(n)) { const y = wy(n); if (y < by - 0.0006) { by = y; best = n; } }   // (over a gap, onto the next piece)
-    if (best < 0) break;                                                 // nowhere lower: it drips from here
-    c = best; seen.add(c); path.push(c);
+const bldWake = (K, c) => { if (!K.on[c]) { K.on[c] = 1; K.act.push(c); } };
+function bldAdd(K, c, mm) { K.f[c] += mm; if (mm > 0.004) K.t[c] = simTime; bldWake(K, c); K.dirty = true; }
+// each bone as it is now: where a rest point goes, and which way is down for it there
+function bldBones(d, K) {
+  const S = K.S, B = K.B;
+  for (let q = 0; q < S.bones.length; q++) { const [mi, b] = S.bones[q], m = d.meshes[mi]; _skM.multiplyMatrices(m.skeleton.bones[b].matrixWorld, m.skeleton.boneInverses[b]).multiply(m.bindMatrix); const e = _skM.elements, o = q * 16; for (let i = 0; i < 16; i++) B[o + i] = e[i]; const l = Math.hypot(e[1], e[5], e[9]) || 1; B[o + 3] = -e[1] / l; B[o + 7] = -e[5] / l; B[o + 11] = -e[9] / l; }
+}
+const _skM = new THREE.Matrix4(), _sk1 = new THREE.Vector3(), _bfP = new THREE.Vector3();
+function bldAt(K, c, out) { const P = K.S.pos, B = K.B, o = K.S.bone[c] * 16, x = P[c * 3], y = P[c * 3 + 1], z = P[c * 3 + 2]; return out.set(B[o] * x + B[o + 4] * y + B[o + 8] * z + B[o + 12], B[o + 1] * x + B[o + 5] * y + B[o + 9] * z + B[o + 13], B[o + 2] * x + B[o + 6] * y + B[o + 10] * z + B[o + 14]); }
+// over a gap (a sleeve's end to the wrist, a joint of the mannequin): somewhere lower within a few centimetres
+function bldJump(K, c, gx, gy, gz) {
+  const S = K.S, n = S.n, a = S.cell[c], ci = a % n[0], cj = (a / n[0] | 0) % n[1], ck = a / (n[0] * n[1]) | 0; let best = -1, bs = 0.3;
+  for (let k = -4; k <= 4; k++) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) {
+    const l = Math.hypot(i, j, k); if (l < 1.8 || l > 4.3) continue; const s = (i * gx + j * gy + k * gz) / l - l * 0.06; if (s <= bs) continue;
+    const e = S.grid[(ck + k) * n[1] * n[0] + (cj + j) * n[0] + ci + i]; if (e >= 0) { bs = s; best = e; }
   }
-  while (cum.length < path.length) cum.push(cum[cum.length - 1] || 0);
-  return { path, cum, ground: false };
+  return best;
+}
+// off a chin or a nose: straight down onto the chest, if that's what is under it
+function bldBelow(K, c, gx, gy, gz) {
+  const S = K.S, n = S.n, a = S.cell[c], ci = a % n[0], cj = (a / n[0] | 0) % n[1], ck = a / (n[0] * n[1]) | 0;
+  for (let k = 4; k < 0.45 / BLD.cs; k++) { const i = Math.round(ci + gx * k), j = Math.round(cj + gy * k), l = Math.round(ck + gz * k); if (i < 0 || j < 0 || l < 0 || i >= n[0] || j >= n[1] || l >= n[2]) return -1; const e = S.grid[(l * n[1] + j) * n[0] + i]; if (e >= 0 && S.bones[S.bone[e]][2] !== 1) return e; }
+  return -1;
+}
+const BLD_FILM = 0.045;
+function bldStep(d, K, st) {
+  const S = K.S, f = K.f, s = K.s, nb = S.nb, B = K.B, act = K.act, D = BLD.d26, cs = BLD.cs; K.step = (K.step || 0) + 1;
+  bldBones(d, K); const wick = K.step % 4 === 0;
+  for (let q = act.length - 1; q >= 0; q--) {
+    const c = act[q], o = S.bone[c] * 16, gx = B[o + 3], gy = B[o + 7], gz = B[o + 11], cloth = !S.skin[c]; let F = f[c];
+    if (cloth && F > 0 && s[c] < BLD.cap) { const t = Math.min(F, BLD.cap - s[c], (0.5 + F) * st * (1.15 - s[c] / BLD.cap)); s[c] += t; F = f[c] -= t; K.dirty = true; }
+    const m = F - BLD_FILM;
+    if (m > 0.02) {
+      let b1 = -1, s1 = 0.12, b2 = -1, s2 = 0.12;
+      for (let i = 0; i < 26; i++) { const e = nb[c * 26 + i]; if (e < 0) continue; const v = D[i], al = v[3] * gx + v[4] * gy + v[5] * gz; if (al < 0.12) continue; const r = al * (0.8 + 0.4 * soakNoise(c * 1.7 + i * 5.3)) + (f[e] > 0.03 ? 0.16 : 0) - Math.max(0, f[e] - F) * 0.6; if (r > s1) { b2 = b1; s2 = s1; b1 = e; s1 = r; } else if (r > s2) { b2 = e; s2 = r; } }
+      if (b1 < 0) b1 = m > 0.08 ? bldJump(K, c, gx, gy, gz) : -1;
+      if (b1 >= 0) {
+        const need = f[b1] > 0.02 ? 0 : S.skin[b1] ? 0.2 : s[b1] > BLD.cap * 0.6 ? 0.2 : 0.3;               // (somewhere dry takes a bead to wet it)
+        if (F > need) {
+          const u = 0.99 * F * F * Math.min(1, s1 + 0.1), mv = m * Math.min(0.85, Math.max(0.03, u * st / cs)), sh = F > 0.7 && b2 >= 0 ? 0.4 : 0;   // (deep: it widens into a sheet)
+          f[c] -= mv; f[b1] += mv * (1 - sh); if (sh) { f[b2] += mv * sh; bldWake(K, b2); K.t[b2] = simTime; }
+          bldWake(K, b1); if (mv > 0.004) { K.t[b1] = simTime; K.t[c] = simTime; } K.dirty = true;
+          const p = d.parts[S.part[b1]]; if (p && mv > 0.01) { p.bloody = Math.max(p.bloody || 0, Math.min(1, 0.3 + F)); if (S.bones[S.bone[b1]][2] === 2) p.handRed = true; }
+        }
+      } else if (m > 0.05) {                                                // the lowest point: into the floor's blood, or a drop that hangs till it's too heavy
+        bldAt(K, c, _bfP); const ml = m * 0.6 * BLD_ML, gr = groundY(_bfP.x, _bfP.z, _bfP.y + 0.1);
+        if (_bfP.y - gr < 0.03) { poolFeed(_bfP.x, _bfP.z, _bfP.y, ml, true); f[c] -= m * 0.6; K.dirty = true; }
+        else if (S.bones[S.bone[c]][2] === 1 && (b1 = bldBelow(K, c, gx, gy, gz)) >= 0) { f[c] -= m * 0.6; bldAdd(K, b1, m * 0.6); }
+        else {
+          // (Tate: a drop hangs until its weight beats surface tension round where it hangs from: ~45 µl off a fingertip, ~70 off a
+          // shoe, ~90 off a hem, up to ~130 off a broad underside. It leaves with the body's own motion, so walking lays a trail)
+          const pt = d.parts[S.part[c]], Vd = S.bones[S.bone[c]][2] === 2 ? 0.045 : pt && /^foot/.test(pt.seg.n) ? 0.07 : d.localMode && d.state !== 'fall' ? 0.13 : 0.09; let h = (K.drip.get(c) || 0) + ml; f[c] -= m * 0.6;
+          const bv = pt ? pt.body.velocity : null;
+          for (let k = 0; h >= Vd && k < 4; k++) { h -= Vd; _bv.set(bv ? bv.x : 0, (bv ? bv.y : 0) - 0.05 - k * 0.25, bv ? bv.z : 0); spawnDrop(_dP.copy(_bfP).add(_dQ.set(0, -0.006 - k * 0.012, 0)), _bv, Math.cbrt(6 * Vd * 1e-6 / Math.PI)); }
+          if (h > 0.3) { poolFeed(_bfP.x, _bfP.z, _bfP.y, h, false); h = 0; }     // (more than drops can carry: it's pouring)
+          K.drip.set(c, h);
+        }
+      }
+    }
+    // through the weave: a soaked bit feeds the drier ones round it, a little more downhill
+    if (wick && cloth && s[c] > BLD.cap * 0.5) for (let i = 0; i < 26; i++) { const e = nb[c * 26 + i], v = D[i]; if (e < 0 || S.skin[e] || v[6] > 1.5) continue; const df = s[c] - BLD.cap * 0.3 - s[e]; if (df <= 0) continue; const x = df * 0.13 * (1 + 0.8 * (v[3] * gx + v[4] * gy + v[5] * gz)) * (0.4 + 1.2 * soakNoise(e)) / v[6]; s[c] -= x; s[e] += x; if (K.t[e] < simTime - 5) K.t[e] = simTime - 5; bldWake(K, e); K.dirty = true; }
+    if (f[c] < BLD_FILM + 0.02 && (!cloth || s[c] < BLD.cap * 0.5) && simTime - K.t[c] > 2) { K.on[c] = 0; act[q] = act[act.length - 1]; act.pop(); }
+  }
+}
+// into the picture: soaked in, standing on it (wet), how dry it is
+function bldPaint(K) {
+  const S = K.S, D = K.data, N = S.M, t = simTime; let any = false;
+  for (let c = 0; c < N; c++) { const f = K.f[c], s = K.s[c]; if (!(f > 0.001 || s > 0.001)) continue; any = true; const a = S.cell[c] * 4; D[a] = Math.min(255, (S.skin[c] ? 0 : s / BLD.cap) * 255); D[a + 1] = Math.min(255, Math.sqrt(f / 1.2) * 255); D[a + 2] = 255 * smooth((t - K.t[c]) / 260); }
+  K.any = any; if (any) K.tex.needsUpdate = true; K.paintT = t; K.dirty = false;
+}
+// where on the rest body a hole is (called again for the exit wound: one wound, bleeding from both holes)
+function woundSoak(d, w, point, part = w.part, exit = false) {
+  const K = bodyBlood(d), S = K.S, pi = d.parts.indexOf(part); bldBones(d, K);
+  if (!w.soak) w.soak = { at: [] }; if (exit) w.exit = true;
+  let best = -1, bd = 0.09 * 0.09; for (let c = 0; c < S.M; c++) { const dd = bldAt(K, c, _bfP).distanceToSquared(point) * (S.part[c] === pi ? 1 : 3); if (dd < bd) { bd = dd; best = c; } }
+  if (best >= 0) { w.soak.at.push({ c: best, exit }); if (!S.skin[best]) for (let i = 0; i < 26; i++) { const e = S.nb[best * 26 + i]; if (e >= 0) { K.s[e] = Math.max(K.s[e], BLD.cap * 0.5 * soakNoise(e)); K.t[e] = simTime; bldWake(K, e); } } K.dirty = true; }
 }
 // How much of a wound's bleeding comes out of one of its holes: an exit wound is bigger and bleeds more than the entry
 function holeShare(w, a) {
   const at = w.soak.at, nE = at.reduce((n, x) => n + (x.exit ? 1 : 0), 0), nI = at.length - nE;
   return (w.extK ?? 1) * (nE && nI ? (a.exit ? 0.7 / nE : 0.3 / nI) : 1 / at.length);
 }
-// Out of the hole, blood first soaks into the clothes round it; what the cloth can't take up fast enough runs. A run on the
-// skin or a soaked shirt is a thin rivulet: for a film of viscous liquid on a slope the flow is Q = ρg·sinθ·h³·w / 3μ, so at
-// a given flow it runs at u = (ρg·sinθ / 3μ)^⅓ · (Q/w)^⅔ — a few cm/s for an ooze, tens of cm/s for a bad bleed
-const WICK = 0.35;                                                         // ml/s the cloth round a hole can draw away while it's still dry
-function bodyFlow(d, w, a, K, st) {
-  const G = bodyGraph(d);
-  if (!a.fl || simTime - a.fl.t > 0.4) {                               // (the pose changes: find its way down again)
-    const nw = bodyWalk(d, G.cid[a.mi][a.v]); nw.dist = a.fl ? Math.min(a.fl.dist, nw.cum[nw.cum.length - 1]) : 0; nw.front = 0; while (nw.front < nw.path.length && nw.cum[nw.front] <= nw.dist) nw.front++;
-    nw.t = simTime; nw.drip = a.fl ? a.fl.drip : 0; a.fl = nw;           // (keeping how far it had got, along the new way down)
-  }
-  const F = a.fl, rate = w.bleed * 8.5 * (d.alive ? 1 : 0.6) * holeShare(w, a), ml = rate * st;   // (ml/s out of this hole)
-  const sat = smooth((a.soakMl || 0) / (a.soakCap || 1) * 1.25), run = rate / (rate + WICK * (1 - sat) + 1e-6);
-  const Q = rate * run * 1e-6, u = clamp(95 * Math.pow(Q / 0.006, 2 / 3) * 0.93, 0.004, 1.2);   // (a 6 mm rivulet; sinθ^⅓ ≈ 0.93 down a body)
-  F.dist += u * st; while (F.front < F.path.length && F.cum[F.front] <= F.dist) F.front++;
-  // the streak it leaves: the line it runs down, and a little either side
-  const n = F.front | 0, paint = (c, sv) => { const k = K[G.gm[c]]; for (const v of G.mem[c]) if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } };
-  for (let i = 0; i < n; i++) { const c = F.path[i]; paint(c, 0.85 + 0.1 * soakNoise(c)); for (const o of G.adj[c]) paint(o, 0.2 + 0.35 * soakNoise(o + i)); }
-  for (let i = 0; i < n; i += 2) { const c = F.path[i], p = d.parts[G.part[c]]; if (p) { p.bloody = Math.max(p.bloody || 0, Math.min(1, 0.35 + w.bleed)); if (G.hand[c]) p.handRed = true; } }   // (a shoe it reaches leaves red prints)
-  if (F.front < F.path.length) return;                                  // not there yet: the clothes are soaking it up
-  const last = F.path[F.path.length - 1];
-  bodyPos(d, G, last, _bfP);
-  if (F.ground) { poolFeed(_bfP.x, _bfP.z, _bfP.y, ml * run); return; }
-  // it drips: a drop hangs until its weight beats surface tension round the place it hangs from (Tate: ρgV ≈ 2πaσ·f). Off a
-  // fingertip that's ~45 µl (a 4.4 mm drop); off a shoe or a hem ~70–90 µl; off a broad underside up to ~150 µl, the most a
-  // flat surface holds (blood drips measured 4.15–6.15 mm). It leaves with the body's own motion, so a walking person lays
-  // a trail of drops stretched the way they were going; a fast bleed from one point comes off as a stream
-  const pt = d.parts[G.part[last]], hand = G.hand[last], foot = pt && /^foot/.test(pt.seg.n);
-  const lying = d.localMode && d.state !== 'fall', Vd = hand ? 0.045 : foot ? 0.07 : lying ? 0.13 : 0.09;
-  F.drip += ml * run;
-  const bv = pt ? pt.body.velocity : null;
-  for (let k = 0; F.drip >= Vd && k < 6; k++) {
-    F.drip -= Vd;
-    _bv.set(bv ? bv.x : 0, (bv ? bv.y : 0) - 0.05 - k * 0.25, bv ? bv.z : 0);             // (a stream: the next drop already on its way down)
-    spawnDrop(_dP.copy(_bfP).add(_dQ.set(0, -0.006 - k * 0.012, 0)), _bv, Math.cbrt(6 * Vd * 1e-6 / Math.PI));
-  }
-}
 // a hand that's been pressed to a wound: red over the palm and fingers (so the prints it leaves come from somewhere)
 function soakHand(d, side, sv) {
   if (!d.soakHandT) d.soakHandT = {}; if (simTime - (d.soakHandT[side] || -9) < 0.5) return; d.soakHandT[side] = simTime;
-  const K = soakOf(d), S = skinSetup(d), re = side === 'L' ? /LeftHand/ : /RightHand/;
-  d.meshes.forEach((m, mi) => { const k = K[mi];
-    for (const g of S[mi].groups) if (re.test(m.skeleton.bones[g.bone].name)) for (const v of g.verts) {
-      const a = sv * (0.6 + 0.5 * soakNoise(v)); if (a > k.s[v] + 0.015) { k.s[v] = Math.min(1, a); if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } } });
+  const K = bodyBlood(d), S = K.S, re = side === 'L' ? /LeftHand/ : /RightHand/, on = S.bones.map(b => re.test(b[3]));
+  for (let c = 0; c < S.M; c++) if (on[S.bone[c]]) { const v = 0.16 * sv * (0.5 + soakNoise(c)); if (K.f[c] < v) bldAdd(K, c, v - K.f[c]); }
 }
 function updateSoak(dt) {
-  SOAK.acc += dt; SOAK.ageAcc += dt; if (SOAK.acc < 0.1) return;
-  const st = SOAK.acc, age = SOAK.ageAcc > 4; SOAK.acc = 0; if (age) SOAK.ageAcc = 0;
+  BLD.acc += dt; if (BLD.acc < 0.05) return; const st = Math.min(BLD.acc, 0.15); BLD.acc = 0;
+  let paint = null;
+  for (const d of dummies) if (!BLD.shells.has(d.skinKey)) { bodyShell(d); break; }   // (worked out as they arrive, not when the first one's hit)
   for (const d of dummies) {
     if (!d.soak && !d.wounds.some(w => w.soak) && !d.parts.some(q => simTime - (q.poolT || -9) < 0.5)) continue;
-    const K = soakOf(d);
-    for (const w of d.wounds) {
-      if (!w.soak || w.bleed < 0.01) continue;
-      w.soak.vol += w.bleed * st * (d.alive ? 1 : 0.5);
-      const V = w.soak.vol, run = 1 + Math.min(3.5, V * 0.25), full = Math.min(1, 0.7 + V * 0.1);
-      const cap = w.zone === 'head' ? 0.015 : 0.04, Rmax = w.zone === 'head' ? 0.1 : w.zone === 'arm' || w.zone === 'leg' ? 0.16 : 0.34;
-      for (const a of w.soak.at) {
-        // how much this hole's cloth has taken in, and how big a patch that makes (area = volume / what each cm² holds)
-        const rate = w.bleed * 8.5 * (d.alive ? 1 : 0.5) * holeShare(w, a), sat = smooth((a.soakMl || 0) / (a.soakCap || 1) * 1.25);
-        a.soakCap = cap * Math.PI * (Rmax * 100) ** 2;
-        a.soakMl = Math.min(a.soakCap, (a.soakMl || 0) + rate * st * WICK * (1 - sat) / (rate + WICK * (1 - sat) + 1e-6) + rate * st * 0.05);
-        const R = Math.max(0.02, Math.min(Rmax, Math.sqrt(a.soakMl / cap / Math.PI) / 100));
-        const m = d.meshes[a.mi], k = K[a.mi], P = m.geometry.attributes.position.array, g = restDown(m, a.bone, _sk2);
-        for (const v of a.near) {
-          const dx = P[v * 3] - a.c.x, dy = P[v * 3 + 1] - a.c.y, dz = P[v * 3 + 2] - a.c.z, d2 = dx * dx + dy * dy + dz * dz;
-          const al = dx * g.x + dy * g.y + dz * g.z;
-          const dist = (al > 0 ? Math.sqrt(Math.max(0, d2 - al * al) + (al / run) * (al / run)) : Math.sqrt(d2) * 1.5) * (0.8 + 0.4 * soakNoise(v));
-          const sv = smooth(1 - dist / R) * full;
-          if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; }
-        }
-        bodyFlow(d, w, a, K, st);
-      }
-    }
-    // in a pool: the side touching the ground soaks through (palms crawling through it, a body lying in it, soles)
-    {
-      const S = skinSetup(d);
-      d.parts.forEach((part, pi) => {
-        if (simTime - (part.poolT || -9) > 0.5 || simTime - (part.soakT || -9) < 1) return;      // (only what's touching the blood)
-        part.soakT = simTime; if (/farm/.test(part.seg.n)) part.handRed = true;
-        d.meshes.forEach((m, mi) => {
-          const k = K[mi], N = m.geometry.attributes.normal.array;
-          for (const g of S[mi].groups) if (g.part === pi) {
-            const dn = restDown(m, g.bone, _sk2);
-            for (const v of g.verts) { const f = N[v * 3] * dn.x + N[v * 3 + 1] * dn.y + N[v * 3 + 2] * dn.z, sv = smooth((f + 0.1 + 0.25 * soakNoise(v)) / 0.45) * 0.9;
-              if (sv > k.s[v] + 0.015) { k.s[v] = sv; if (!k.t[v]) k.t[v] = simTime; k.dirty = k.any = true; } }
-          }
-        });
-      });
-    }
-    // the colours: soaked vertices go to blood, wet red at first, drying brown
-    K.forEach((k, mi) => {
-      if (!k.dirty && !(age && k.any)) return;
-      k.dirty = false;
-      const C = d.meshes[mi].geometry.attributes.color, A = C.array, B0 = k.base;
-      for (let v = 0; v < k.s.length; v++) {
-        const sv = k.s[v]; if (!sv) continue;
-        const dry = smooth((simTime - k.t[v]) / 240), a = Math.min(0.95, sv * 1.2);
-        const r = SOAK.wet.r + (SOAK.dry.r - SOAK.wet.r) * dry, gg = SOAK.wet.g + (SOAK.dry.g - SOAK.wet.g) * dry, b = SOAK.wet.b + (SOAK.dry.b - SOAK.wet.b) * dry;
-        A[v * 3] = B0[v * 3] * (1 - a) + r * a; A[v * 3 + 1] = B0[v * 3 + 1] * (1 - a) + gg * a; A[v * 3 + 2] = B0[v * 3 + 2] * (1 - a) + b * a;
-      }
-      C.needsUpdate = true;
+    const K = bodyBlood(d), S = K.S;
+    for (const w of d.wounds) { if (!w.soak || w.bleed < 0.01) continue; for (const a of w.soak.at) { const ml = w.bleed * 8.5 * (d.alive ? 1 : 0.6) * holeShare(w, a) * st; K.out = (K.out || 0) + ml; bldAdd(K, a.c, ml / BLD_ML); } }
+    // lying in it: whatever faces the floor and is down in the blood soaks it up
+    d.parts.forEach((part, pi) => {
+      if (simTime - (part.poolT || -9) > 0.5 || simTime - (part.soakT || -9) < 0.6) return;
+      part.soakT = simTime; if (/farm/.test(part.seg.n)) part.handRed = true; bldBones(d, K);
+      for (let c = 0; c < S.M; c++) { if (S.part[c] !== pi) continue; const o = S.bone[c] * 16, dn = S.nor[c * 3] * K.B[o + 3] + S.nor[c * 3 + 1] * K.B[o + 7] + S.nor[c * 3 + 2] * K.B[o + 11]; if (dn < 0.05 + 0.3 * soakNoise(c)) continue; bldAt(K, c, _bfP); if (_bfP.y - groundY(_bfP.x, _bfP.z, _bfP.y + 0.1) > 0.035 || !inPool(_bfP.x, _bfP.z, _bfP.y, 0.3)) continue;
+        if (S.skin[c]) { if (K.f[c] < 0.1) bldAdd(K, c, 0.1 - K.f[c]); } else if (K.s[c] < BLD.cap) { K.s[c] = Math.min(BLD.cap, K.s[c] + 0.12); K.t[c] = simTime; bldWake(K, c); K.dirty = true; } }
     });
+    if (K.act.length) bldStep(d, K, st);
+    if ((K.dirty && simTime - K.paintT > 0.1) || (K.any && simTime - K.paintT > 5)) if (!paint || K.paintT < paint.paintT) paint = K;
   }
+  if (paint) bldPaint(paint);                                                // (one body's picture a step: the one that's waited longest)
+}
+// what it looks like, laid over the skin and clothes. The shell is coarse, so the edges are broken up with a finer noise that's
+// fixed to the body: soaked cloth goes dark and stays matt with a fraying edge, wet blood is a glossy raised run on top of it
+const BODY_BLOOD = `
+varying vec3 vRest; uniform highp sampler3D uBt; uniform vec3 uBmin, uBinv; uniform float uBon;
+float bbH( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
+float bbN( vec3 x ) { vec3 i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( mix( bbH( i ), bbH( i + vec3( 1, 0, 0 ) ), f.x ), mix( bbH( i + vec3( 0, 1, 0 ) ), bbH( i + vec3( 1, 1, 0 ) ), f.x ), f.y ), mix( mix( bbH( i + vec3( 0, 0, 1 ) ), bbH( i + vec3( 1, 0, 1 ) ), f.x ), mix( bbH( i + vec3( 0, 1, 1 ) ), bbH( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }
+float bbWet = 0.0, bbDry = 0.0, bbSoak = 0.0, bbH0 = 0.0;`;
+function bodyBloodInject(sh, U) {
+  Object.assign(sh.uniforms, U);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRest; varying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = aRest;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + BODY_BLOOD)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    if ( uBon > 0.5 ) {
+      float n1 = bbN( vRest * 150.0 ), n2 = bbN( vRest * 420.0 ); vec3 q = ( vRest + ( vec3( n1, bbN( vRest.zxy * 150.0 ), bbN( vRest.yzx * 150.0 ) ) - 0.5 ) * 0.009 - uBmin ) * uBinv;
+      vec4 b = texture( uBt, q );
+      if ( b.a > 0.02 ) {
+        b.rgb /= b.a; float n = n1 * 0.65 + n2 * 0.35;
+        bbSoak = smoothstep( 0.1, 0.42, b.r + ( n - 0.5 ) * 0.34 ); bbH0 = b.g * b.g * 1.2; bbDry = b.b;
+        bbWet = smoothstep( 0.16, 0.3, b.g + ( n - 0.5 ) * 0.16 );
+        vec3 cloth = mix( diffuseColor.rgb * vec3( 0.34, 0.03, 0.03 ) + vec3( 0.085, 0.003, 0.003 ), diffuseColor.rgb * vec3( 0.2, 0.08, 0.06 ) + vec3( 0.035, 0.008, 0.005 ), bbDry );
+        vec3 film = mix( mix( vec3( 0.3, 0.006, 0.005 ), vec3( 0.15, 0.003, 0.003 ), smoothstep( 0.08, 0.5, bbH0 ) ), vec3( 0.055, 0.01, 0.007 ), bbDry );
+        float halo = smoothstep( 0.02, 0.2, b.r ) * ( 1.0 - bbSoak );                                   // (thinner at the very edge, where it's still creeping out)
+        diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.8, 0.42, 0.4 ), halo * 0.8 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, cloth, bbSoak ); diffuseColor.rgb = mix( diffuseColor.rgb, film, bbWet * mix( 0.82, 0.97, smoothstep( 0.05, 0.3, bbH0 ) ) );
+      }
+    }`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    roughnessFactor = mix( roughnessFactor, mix( 0.55, 0.85, bbDry ), bbSoak ); roughnessFactor = mix( roughnessFactor, mix( 0.1, 0.55, bbDry ), bbWet );`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    if ( bbWet > 0.01 && bbDry < 0.95 ) {                                    // (a run stands proud and catches the light)
+      float bh = ( bbWet * 0.0011 + bbH0 * 0.0012 ) * ( 1.0 - 0.6 * bbDry ); vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx ); float dt = dot( sx, r1 );
+      vec3 gr = sign( dt ) * ( dFdx( bh ) * r1 + dFdy( bh ) * r2 ); normal = normalize( abs( dt ) * normal - clamp( gr, - abs( dt ), abs( dt ) ) );
+    }`);
 }
 // a contact on a car's rough box, moved onto the panel actually there (false if it's off the car's real shape)
 function onPanel(rec, p, n) {
