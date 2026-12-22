@@ -1,4 +1,4 @@
-// Ragdoll City characters: what someone looks like, shared by the game (index.html) and the model maker (maker.html).
+// alp1ne characters: what someone looks like, shared by the game (index.html) and the model maker (maker.html).
 // A look is plain data (colours, hair, body shape) applied to the stock mannequin. It never changes the skeleton, so a
 // custom character moves, falls and gets shot exactly like everyone else. Saved looks live in this browser and travel as codes.
 import * as THREE from 'three';
@@ -36,7 +36,8 @@ export function loadScan(key) {
     document.head.appendChild(sc);
   });
 }
-const KEY = 'ragdoll-city-characters';
+const KEY = 'alp1ne-characters', OLD_KEY = 'ragdoll-city-characters';   // (saved under the game's old name: moved over once)
+try { const v = localStorage.getItem(OLD_KEY); if (v !== null) { if (localStorage.getItem(KEY) === null) localStorage.setItem(KEY, v); localStorage.removeItem(OLD_KEY); } } catch (e) { /* storage blocked */ }
 
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -75,10 +76,10 @@ export function saveLooks(list) {
 export const STORAGE_KEY = KEY;
 
 // ---- codes: a character as one line of text, to copy between browsers and devices ----
-export function encodeLook(l) { const { id, ...rest } = l; return 'RC1:' + btoa(unescape(encodeURIComponent(JSON.stringify(rest)))); }
+export function encodeLook(l) { const { id, ...rest } = l; return 'ALP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(rest)))); }
 export function decodeLooks(text) {   // every code in a piece of text (one or many, any separators)
   const out = [];
-  for (const m of String(text).matchAll(/RC1:([A-Za-z0-9+/=]+)/g)) {
+  for (const m of String(text).matchAll(/(?:ALP1|RC1):([A-Za-z0-9+/=]+)/g)) {
     try { const l = cleanLook(JSON.parse(decodeURIComponent(escape(atob(m[1]))))); if (l) { l.id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); out.push(l); } } catch (e) { /* not a code */ }
   }
   return out;
