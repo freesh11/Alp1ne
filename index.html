@@ -6843,6 +6843,22 @@ function armIK(side, targetLocal, poleIn) {
 // ================= procedural legs =================
 // Two-bone leg IK in pelvis (character) space: hip → knee → ankle, knee pointing along `pole`.
 let LEG = null;
+// How a leg swings through, from gait lab averages (walking 1.4 m/s: Winter; running 3-4 m/s and sprinting: Novacheck): thigh off
+// the vertical, knee bend and foot tilt (toes down +), degrees, at nine even moments from toe-off to touchdown.
+const SWING = [
+  { th: [-5, 3, 11, 17.5, 22, 24, 24, 22.5, 21], kn: [40, 54, 62, 62, 52, 36, 20, 9, 5], ft: [56, 55, 45, 25, 6, -6, -14, -18, -19] },
+  { th: [-18, -10, 7, 24, 35, 39, 38, 33, 27], kn: [22, 48, 80, 97, 96, 78, 50, 28, 18], ft: [63, 80, 86, 76, 55, 30, 11, 0, -5] },
+  { th: [-25, -14, 8, 33, 52, 61, 58, 43, 30], kn: [20, 55, 98, 120, 118, 92, 56, 28, 18], ft: [63, 82, 92, 84, 62, 34, 12, 0, -5] }];
+function swingAt(k, s, run, sprint) {
+  const x = clamp(s, 0, 1) * 8, i = Math.min(7, Math.floor(x)), t = x - i, a = c => { const p = SWING[c][k], p1 = p[i], p2 = p[i + 1], m1 = (p2 - (p[i - 1] ?? 2 * p1 - p2)) / 2, m2 = ((p[i + 2] ?? 2 * p2 - p1) - p1) / 2;
+    return p1 + t * (m1 + t * (3 * (p2 - p1) - 2 * m1 - m2 + t * (2 * (p1 - p2) + m1 + m2))); };
+  let v = a(0); if (run > 0) v += (a(1) - v) * run; if (sprint > 0) v += (a(2) - v) * sprint; return v * Math.PI / 180;
+}
+// where that puts the ankle from the hip: forward, up
+function swingAnkle(s, run, sprint, o) { const L = legDims().L, a = swingAt('th', s, run, sprint), b = a - swingAt('kn', s, run, sprint); o.f = L.L1 * Math.sin(a) + L.L2 * Math.sin(b); o.y = -L.L1 * Math.cos(a) - L.L2 * Math.cos(b); return o; }
+// a tilted foot turns about whatever is still down, the ball (heel up) or the heel (toes up): how far that carries the ankle, forward and up
+function footTilt(p, o) { const h = legDims().ankH, c = Math.cos(p), n = Math.sin(p); if (p >= 0) { o.f = 0.14 * (1 - c) + h * n; o.y = 0.14 * n + h * c; } else { o.f = -0.05 * (1 - c) + h * n; o.y = -0.05 * n + h * c; } return o; }
+const _sg0 = {}, _sg1 = {}, _sg2 = {}, _ft0 = {};
 function legDims() {
   if (LEG) return LEG;
   const r = {};
@@ -7560,6 +7576,7 @@ class Dummy {
       death: pick([['auto', 2.2], ['spin', 0.5], ['sit', 0.55], ['reach', 0.45 + 0.4 * P.A], ['forward', 0.5]]),
       surrender: pick([['shoulder', 1], ['high', 0.8 + 0.4 * P.N], ['oneHand', 0.35 + 0.4 * (1 - P.A)], ['low', 0.3 + 0.6 * P.N]]),
     };
+    this.sty.armK = 0.8 + R() * 0.45; this.sty.elbow = R() * 0.22; this.sty.armOut = R() * 0.06;      // how they carry their arms
     // how much it takes to put them down, how big their reactions are, how fast they move
     this.tough = clamp(0.7 + 0.4 * P.C + 0.3 * (1 - P.N) + (R() - 0.5) * 0.3, 0.6, 1.4);
     this.drama = clamp(0.6 + 0.6 * P.N + 0.3 * P.E + (R() - 0.5) * 0.25, 0.5, 1.5);
@@ -8134,7 +8151,7 @@ class Dummy {
     this.gw = null; this.kneel = null; this.push.x = this.push.z = 0; this.bal = 0; this.moveSpeed = 0; this.spin = null; this.ikLocal = null; this.doubleOver = null;
     this.str = Math.min(this.str, 0.45); this.settle = 0; this.topple = null; this.fallSup = opts.mode === 'limp' ? 0 : 0.22;
     this.writheDur = 1.2 + this.pain * 2.5 + Math.random();
-    this.downNeed = 2 + this.pain * 3 + (100 - this.hp) / 25 + this.attempts * 1.5 + Math.random() * 1.5;
+    this.downNeed = 0.25 + this.pain * 2.2 + (100 - this.hp) / 28 + this.attempts * 0.8 + Math.random() * 0.6;   // (knocked over and unhurt, it's straight back up; the hurt take their time)
     this.gu = null; this.crawl = null; this.shock = null; this.startle = null; this.slack = null;
     this.fear = Math.min(1, this.fear + 0.25);
     // Only a real blow (a car, a blast) adds speed to the body. Anything else (shot, tripped, off balance, dying) goes down
@@ -8642,9 +8659,9 @@ class Dummy {
         if (!held && this.stunT <= 0 && this.stateT > this.downNeed) {
           let maxV = 0; for (const p of this.parts) maxV = Math.max(maxV, p.body.velocity.length());
           this.settle = maxV < 0.9 ? this.settle + dt : 0;
-          if (this.runOn && this.settle > 0.12 && this.canStand()) { this.beginGetUp(); this.gu.slow = 0.5; break; }   // (scrambles up: no rest between the stages)
+          if (this.runOn && this.settle > 0.12 && this.canStand()) { this.beginGetUp(); this.gu.slow = Math.min(this.gu.slow, 0.85); break; }   // (scrambles up: no rest between the stages)
           if (this.runOn && !this.canStand()) this.runOn = null;
-          if (this.settle > 0.5) {
+          if (this.settle > 0.1 + 0.4 * clamp((100 - this.hp) / 60 + this.pain, 0, 1)) {
             if (this.canStand() && this.attempts < 4) this.beginGetUp();
             else if (this.fear > 0.8 && this.attempts < 2 && !this.dis.para && !this.dis.quad && !this.dis.out && this.hp >= 20 && this.playerDist() < 16) { this.attempts++; this.desperate = true; logEvent(this.name, 'tries to get up and run', 'mood'); this.beginGetUp(); }
             else if (this.hp >= 10 && this.bloodLost < 1.3) this.beginCrawl();          // (too much blood lost: it just lies there, fading)
@@ -8655,18 +8672,18 @@ class Dummy {
       }
       case 'getup': {
         // a staged, effortful get-up: hands and knees (or sit up), one knee, then up. It can fail.
-        const g = this.gu, ph = g.path[g.i], strMax = 0.55 + 0.4 * clamp(this.hp / 100, 0, 1);
-        this.str = Math.min(strMax, this.str + dt * (this.runOn ? 2.4 : 1.1));
+        const g = this.gu, ph = g.path[g.i], strMax = 0.6 + 0.4 * clamp(this.hp / 80, 0, 1);
+        this.str = Math.min(strMax, this.str + dt * 3.2 / g.slow);
         const next = () => { g.i++; g.t = g.u = 0; if (g.path[g.i] === 'fours') this.toFours(); };
         if (g.rest > 0) { g.rest -= dt; if (g.rest <= 0) next(); break; }
         g.t += dt;
         const fail = why => { this.attempts++; logEvent(this.name, why, 'hit'); this.gu = null; this.crawl = null; this.state = 'stand'; this.knockDown(); };
-        const breathe = () => { g.rest = this.runOn ? 0 : (g.slow > 1.2 ? 0.2 + Math.random() * 0.5 : Math.random() * 0.12) * g.slow; if (g.rest <= 0) next(); };   // a hurt one stops to catch its breath; a fit one barely pauses
+        const breathe = () => { g.rest = this.runOn ? 0 : (g.slow > 1.35 ? 0.15 + Math.random() * 0.4 : 0) * g.slow; if (g.rest <= 0) next(); };   // a hurt one stops to catch its breath; a fit one barely pauses
         if (ph === 'sit') { if (g.t >= g.dur.sit * g.slow) { g.rest = Math.max(0.05, (g.hold || 0) - simTime); } break; }          // (sat down: it stays sitting a while)
         if (ph === 'fours') {
           const c = this.crawl;
           if (!c || c.mode !== 'fours') { fail('tries to get up and collapses'); break; }
-          if (c.up >= 1 && c.lm && !c.due.length && !Object.values(c.lm).some(m => m.sw) && (g.ok = (g.ok || 0) + dt) > (this.runOn ? 0.02 : 0.12)) {
+          if (c.up >= 1 && c.lm && !c.due.length && !Object.values(c.lm).some(m => m.sw) && (g.ok = (g.ok || 0) + dt) > 0.02 * g.slow) {
             const i = this.inj, pFail = clamp((40 - this.hp) / 60 + Math.max(i.L, i.R) * 0.18 + this.pain * 0.12 - this.attempts * 0.05, 0, 0.6);
             g.weak = Math.random() < pFail ? 0.35 + Math.random() * 0.5 : 9;                                           // (where the leg will give, if it's going to)
             breathe();
@@ -9046,15 +9063,15 @@ class Dummy {
     // the shins and knees were asked to be inside the step above, and the knee was wrenched sideways. Set it on the highest
     // floor under the legs: a hand may reach down to a lower step, but nothing is pushed into the concrete)
     for (const n of ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR']) { const q = this.parts[J[n]].body.position; this.root.y = Math.max(this.root.y, groundY(q.x, q.z, q.y + 0.25)); }
-    this.clutch = null; this.target = null; this.wait = 2; this.path = null; this.moveSpeed = 0;
+    this.clutch = null; this.target = null; this.wait = 0.4 + (100 - this.hp) / 40; this.path = null; this.moveSpeed = 0;
     this.localMode = false; this.ikLocal = null; this.push.x = this.push.z = 0; this.str = Math.min(this.str, 0.15);
     const i = this.inj;
     // over onto hands and knees first, however it's lying; then a foot up beside the hands, up onto the back knee, over the front
     // foot and up. (Sat down for a while, it sits up first and does the rest when it's ready)
     const sit = supine && this.sitHold;
     this.gu = { path: sit ? ['sit', 'fours', 'kneel', 'step', 'stand'] : ['fours', 'kneel', 'step', 'stand'], i: 0, t: 0, rest: 0, u: 0,
-      slow: 1 + this.pain * 0.5 + (100 - this.hp) / 140, kneelSide: i.L >= i.R ? 1 : -1,     // kneels on the hurt leg, pushes with the good one
-      dur: { sit: 0.85, step: 0.95, kneel: 1.0, stand: 0.85 } };
+      slow: 1 + this.pain * 0.5 + (100 - this.hp) / 110, kneelSide: i.L >= i.R ? 1 : -1,     // kneels on the hurt leg, pushes with the good one
+      dur: { sit: 0.85, step: 0.5, kneel: 0.42, stand: 0.6 } };
     if (!sit) this.toFours();
     this.setState('getup');
   }
@@ -9103,7 +9120,7 @@ class Dummy {
     const now = this.rollAngle(), sg = c.rs || (c.rs = Math.sign(now) || 1); let a = (now * sg + 2 * Math.PI) % (2 * Math.PI); if (a > 5) a = 0;
     c.rt = (c.rt || 0) + dt; c.rho = a < 1.05 ? 0 : sg * a;
     if (c.rt > 5) { this.crawl = null; this.gu = null; this.localMode = true; this.setState('down'); this.downNeed = 2 + Math.random() * 2; return; }   // (can't get over: lies there a while, tries again)
-    const far = sg > 0 ? 'L' : 'R', near = sg > 0 ? 'R' : 'L', k = smooth(c.rt / 0.35), lead = Math.min(a, 1.0);
+    const far = sg > 0 ? 'L' : 'R', near = sg > 0 ? 'R' : 'L', k = smooth(c.rt / 0.2), lead = Math.min(a, 1.0);
     layer(POSE_PRONE, 1);
     const set = (n, x, y, z) => this.q[J[n]].slerp(_q.setFromEuler(_e.set(x, y, z)), k), ss = sg;   // (ss: which way is out, for the far limb: the one on top)
     set('thigh' + far, -1.25, 0, -0.25 * ss); set('shin' + far, 1.3, 0, 0); set('thigh' + near, -0.05, 0, 0); set('shin' + near, 0.15, 0, 0);
@@ -9125,7 +9142,8 @@ class Dummy {
     if (c.lx === undefined) { c.lx = R.x; c.lz = R.z; c.vx = 0; c.vz = 0; }
     const kv = Math.min(1, dt * 8); c.vx += ((R.x - c.lx) / Math.max(dt, 1e-4) - c.vx) * kv; c.vz += ((R.z - c.lz) / Math.max(dt, 1e-4) - c.vz) * kv; c.lx = R.x; c.lz = R.z;
     const speed = c.still ? 0 : this.moveSpeed;
-    c.ikW = Math.min(1, (c.ikW || 0) + dt / 0.45);
+    const up = this.gu ? this.gu.slow : 0;                                                    // (getting up, not crawling: brisk, unless it's hurt)
+    c.ikW = Math.min(1, (c.ikW || 0) + dt / (up ? 0.16 * up : 0.45));
     // which limbs take part
     const armOK = side => this.parts[side > 0 ? J.uarmL : J.uarmR].base >= 0.5 && !(this.clutch && this.clutch.side === side) && !(this.ikLocal && this.ikLocal[side > 0 ? 'L' : 'R'] && this.ikLocal[side > 0 ? 'L' : 'R'].w > 0.3);
     const legOK = side => !this.dis.para && !(side > 0 ? this.dis.legL : this.dis.legR) && this.dis.hemi !== side && !this.dis.pelvis;
@@ -9196,8 +9214,8 @@ class Dummy {
         : m.kind === 'knee' ? Math.hypot(H[m.side > 0 ? 'L' : 'R'].x - m.p.x, H[m.side > 0 ? 'L' : 'R'].z - m.p.z) > 0.3 : false;
       const other = L[k[0] + (k[1] === 'L' ? 'R' : 'L')];
       const ask = (...go) => { if (mode !== 'fours' || rising) lift(m, ...go); else if (!c.due.some(q => q[0] === m)) c.due.push([m, go, simTime]); };
-      if (far && !(other && other.sw)) { ask(0.3 + Math.random() * 0.08, m.kind === 'hand' ? 0.05 : 0.02); continue; }
-      if ((e > (mode === 'fours' ? 0.32 : 0.46) && swinging < 2) || (speed <= 0.02 && swinging === 0 && e > 0.11 && simTime - m.land > 0.4)) ask(0.32 + Math.random() * 0.1, m.kind === 'hand' ? 0.05 : 0.02);
+      if (far && !(other && other.sw)) { ask(up ? 0.2 * up : 0.3 + Math.random() * 0.08, m.kind === 'hand' ? 0.05 : 0.02); continue; }
+      if ((e > (mode === 'fours' ? 0.32 : 0.46) && swinging < 2) || (speed <= 0.02 && swinging === 0 && e > 0.11 && simTime - m.land > 0.4)) ask(up ? 0.2 * up : 0.32 + Math.random() * 0.1, m.kind === 'hand' ? 0.05 : 0.02);
     }
     // Balance: before a hand or knee comes up, the weight has to be over the other three. So it leans that way first, and the limb
     // stays down until it's there (or, hurried, very nearly there).
@@ -9225,8 +9243,8 @@ class Dummy {
     if (rising && !c.set) {                                                  // hands down beside the chest, and really there, before it pushes
       let ok = true, one = false; c.setT = (c.setT || 0) + dt;
       for (const k of ['hL', 'hR']) { const m = L[k]; if (!used(m)) continue; const b = this.parts[m.pi], w = b.body.pointToWorldFrame(_va.set(0, SEGS[m.pi].p.y - SEGS[m.pi].c.y - LOWER_L, 0), _vb);
-        if (m.sw || Math.hypot(w.x - m.p.x, w.z - m.p.z) > 0.12) { ok = false; if (!m.sw && c.setT > 0.7) c.free = m.side; } else one = true; }
-      if (ok || (one && c.setT > 0.9) || c.setT > 1.8)   // (one arm still caught under it: it pushes up on the other to let it out)
+        if (m.sw || Math.hypot(w.x - m.p.x, w.z - m.p.z) > (up ? 0.17 : 0.12)) { ok = false; if (!m.sw && c.setT > (up ? 0.35 : 0.7)) c.free = m.side; } else one = true; }
+      if (ok || (one && c.setT > (up ? 0.3 : 0.9)) || c.setT > (up ? 0.6 : 1.8))   // (one arm still caught under it: it pushes up on the other to let it out)
         { c.set = true; c.setT = 0; c.free = 0; }
     }
     // swinging limbs travel to a point ahead of where the body will be when they land
@@ -9390,7 +9408,7 @@ class Dummy {
     const fwd = v3().set(fx + lx * s * 0.15, 0.35, fz + lz * s * 0.15), knee = (key, K0, T0) => { const id = 'n' + key, dn = g[id] = clamp((g[id] || 0) + (GROUNDED.has(this.parts[J['shin' + key]].body.id) ? -dt : dt) * 0.3, 0, 0.07), K = K0.clone(); K.y += 0.055 - dn; const A = T0.clone(); A.y += 0.075 - dn; leg(key, A, _cv3.copy(K).sub(F.p0).addScaledVector(_cv4.copy(A).sub(F.p0), -0.5).normalize()); }; g.sw = 0;
     if (ph === 'kneel') knee(fk, a.K2, a.T2);
     else { const A = a.F.clone(); A.y += Ld.ankH;
-      if (ph === 'step') { const w = smooth((u - 0.32) / 0.5), S0 = a.T2.clone(); S0.y += 0.075; g.sw = u > 0.3 && u < 0.84 ? s : 0; A.lerpVectors(S0, A, w); const o = s * 0.08 * Math.sin(Math.PI * w); A.x += lx * o; A.z += lz * o; g.trip = clamp((g.trip || 0) + (g.sw && u < 0.78 && GROUNDED.has(this.parts[J['foot' + fk]].body.id) ? dt * 0.9 : -dt * 0.25), 0, 0.16); A.y += Math.sin(Math.PI * Math.sqrt(w)) * (0.07 + g.trip); fwd.lerp(_cv3.set(fx, -0.3, fz), 1 - smooth(w * 2)); }
+      if (ph === 'step') { const w = smooth((u - 0.32) / 0.5), S0 = a.T2.clone(); S0.y += 0.075; g.sw = u > 0.3 && u < 0.84 ? s : 0; A.lerpVectors(S0, A, w); const o = s * 0.08 * Math.sin(Math.PI * w); A.x += lx * o; A.z += lz * o; g.trip = clamp((g.trip || 0) + (g.sw && u < 0.78 && GROUNDED.has(this.parts[J['foot' + fk]].body.id) ? dt * 1.6 : -dt * 0.25), 0, 0.16); A.y += Math.sin(Math.PI * Math.sqrt(w)) * (0.12 + g.trip); fwd.lerp(_cv3.set(fx, -0.3, fz), 1 - smooth(w * 2)); }
       g.fA = (g.fA || v3()).copy(A); leg(fk, A, fwd); if (ph === 'stand') flat(fk, 0); else if (u > 0.3) flat(fk, 0.9 * (1 - smooth((u - 0.3) / 0.25))); }
     if (ph !== 'stand') {                                                    // kneeling on the other
       knee(bk, a.K, a.T);
@@ -9409,8 +9427,8 @@ class Dummy {
     // on with it as the body follows
     const q = P0.position, cq = this.parts[J.chest].body.position, foot = key => { const b = this.parts[J['foot' + key]], w = b.body.pointToWorldFrame(b.pivB, _vb); return w; };
     let late = 0; { const w = foot(fk), A = g.fA; if (A && ph !== 'kneel') late = Math.max(late, Math.hypot(w.x - A.x, w.y - A.y, w.z - A.z) - 0.05); } if (ph === 'stand' && g.bA) { const w = foot(bk), A = g.bA; late = Math.max(late, 0.7 * (Math.hypot(w.x - A.x, w.y - A.y, w.z - A.z) - 0.08)); }
-    const lag = Math.max(0, F.p0.y - q.y, Math.hypot(F.p0.x - q.x, F.p0.z - q.z) - 0.05, F.p2.y - cq.y - 0.02, late * (ph === 'step' && u < 0.75 ? 0.6 : 0.8));   // (hips, chest and feet: it waits for whichever is behind)
-    g.u = Math.min(1, u + dt / (g.dur[ph] * g.slow) * clamp(1.35 - lag / 0.1, 0, 1)); g.lagT = lag > 0.17 ? (g.lagT || 0) + dt : 0;
+    const lag = Math.max(0, F.p0.y - q.y, Math.hypot(F.p0.x - q.x, F.p0.z - q.z) - 0.05, F.p2.y - cq.y - 0.02, late * (ph === 'step' && u < 0.75 ? 0.6 : 0.8) * clamp(1.7 - g.t / g.slow, 0, 1));   // (hips, chest and feet: it waits for whichever is behind)
+    g.u = Math.min(1, u + dt / (g.dur[ph] * g.slow) * clamp(1.4 - lag / 0.16, 0, 1)); g.lagT = lag > 0.24 ? (g.lagT || 0) + dt : 0;
   }
   gaitPlan(dt) {
     const pg = this.pg, R = this.root, L = legDims();
@@ -9423,14 +9441,15 @@ class Dummy {
     const sy = Math.sin(R.yaw), cy = Math.cos(R.yaw), fx = sy, fz = cy, lx = cy, lz = -sy;     // forward, left
     const runK = pg.runK = smooth((speed - 2.0) / 1.1);
     const wary = this.alive ? Math.min(1, this.fear * 1.2) : 0;
-    const halfW = Math.max(0.05, L.hipW * (1.05 - 0.55 * runK) + 0.025 * wary);
+    const halfW = Math.max(0.035, L.hipW * (1.05 - 0.4 * smooth(speed / 1.2) - 0.3 * runK) + 0.02 * wary * (1 - runK));   // (standing, feet under the hips; walking, the tracks come in to a hand's width; running, nearly one line)
     // steps a second, as people take them: walking ~105/min at 1 m/s, ~114 at 1.4 (longer steps, not faster ones); running
     // ~160 at 2.5 m/s rising slowly to ~185 at 6. Each foot is down 60% of a walking stride (both down ~20%); running, a foot
     // is down ~0.27 s at 2.5 m/s, 0.25 at 3.2, 0.15 at 6 (it gets shorter as it gets faster)
-    const cadW = 0.95 + 0.8 * Math.sqrt(speed), cadR = 2.35 + 0.13 * speed;
+    const cadW = 0.95 + 0.8 * Math.sqrt(speed) + 0.25 * Math.max(0, speed - 1.4), cadR = 2.35 + 0.13 * speed;
     const cad = clamp(cadW + (cadR - cadW) * runK, 1.4, 3.3) * (this.legHurt ? 1.08 : 1);
     const stW = P0 => P0 * clamp(1.32 - 0.09 * speed, 1.1, 1.26);          // (walking: a foot down ~62% of the stride slowly, ~57% at 2 m/s: the double support shrinks toward the run)
-    const P = pg.P = 1 / cad, stanceDur = Math.max(0.12, stW(P) + (clamp(0.36 - 0.035 * speed, 0.13, 0.3) - stW(P)) * runK), swingDur = 2 * P - stanceDur;
+    const P = pg.P = 1 / cad, stanceDur = Math.max(0.12, stW(P) + (clamp(0.39 - 0.042 * speed, 0.13, 0.3) - stW(P)) * runK), swingDur = 2 * P - stanceDur;
+    const lead = 0.42 - 0.06 * runK;                                         // (how much of a stance the foot spends ahead of the hip: it comes down that far in front)
     // a planted foot can only be this far from its hip (horizontally) before the hips would have to sink to reach it
     const vH = L.L.hip.y - L.ankH - GAIT_SINK - 0.05 * runK;
     const hR = pg.hR = Math.sqrt(Math.max(0.04, L.reach * L.reach * 0.98 - vH * vH));
@@ -9447,6 +9466,12 @@ class Dummy {
     }
     let swinging = 0;
     for (const f of feet) if (f.sw) swinging++;
+    // (speeding up, the foot in the air comes down before the one on the ground is left too far behind: at the step it had planned
+    // standing still, the back leg was stretched 70 cm out and its foot twisted over to stay down)
+    if (swinging === 1 && this.alive && speed > 0.3 && runK < 0.25 && this.accLean > 0.03) {
+      const a = feet.find(f => f.sw), b = feet.find(f => !f.sw), behind = (R.x - b.p.x) * fx + (R.z - b.p.z) * fz;
+      if (!a.sw.held && !a.sw.drag) a.sw.dur = Math.min(a.sw.dur, a.sw.t + Math.max(0.05, 0.24 - a.sw.t, (hR * 1.05 + 0.1 - behind) / (speed + 0.4)));
+    }
     // swing feet: aim for where the hip will be half a stance from now, arc over the ground
     for (const f of feet) {
       const sw = f.sw; if (!sw) continue;
@@ -9461,7 +9486,7 @@ class Dummy {
       sw.t += dt; const s = Math.min(1, sw.u);
       if (s < 0.8) {
         const remain = sw.dur - sw.t;
-        const t = nominal(f, remain + stanceDur * (0.42 - 0.14 * runK - 0.12 * (sw.sprint || 0)));
+        const t = nominal(f, remain + stanceDur * lead);
         // never cross the other foot; never reach further than the leg can
         const rx = t.x - R.x, rz = t.z - R.z, lat = rx * lx + rz * lz, fwd = rx * fx + rz * fz;
         const latC = f.side > 0 ? Math.max(lat, 0.05) : Math.min(lat, -0.05);
@@ -9501,13 +9526,26 @@ class Dummy {
         f.p.y = Math.max(f.p.y, surfaceUnder(f.p.x, f.p.z, f.p.y + 0.12), surfaceUnder(tx, tz, f.p.y + 0.12));
       }
       let dy = sw.toYaw - sw.fromYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.yaw = sw.fromYaw + dy * e;
+      if (sw.w > 0) {
+        // going forward: the leg swings through as a leg does, hip and knee in step, from wherever the foot left the ground to
+        // wherever it's coming down. (the lab's swing, bent to meet both ends)
+        const A = swingAnkle(s, rk, sk, _sg0), A0 = swingAnkle(0, rk, sk, _sg1), A1 = swingAnkle(1, rk, sk, _sg2), hipY = L.L.hip.y - (pg.wave || 0), end = -0.02 - 0.32 * smooth(speed / 1.3) * (1 - rk), left = Math.max(0, sw.dur - sw.t);
+        const pit = swingAt('ft', s, rk, sk) + (sw.pitch0 - swingAt('ft', 0, rk, sk)) * (1 - smooth(s / 0.5)) + (end - swingAt('ft', 1, rk, sk)) * smooth((s - 0.5) / 0.5), T1 = footTilt(end, _ft0);
+        // (coming down it slows to a stop over the ground: measured from the moving hips alone, it landed at the speed of the body
+        // and stopped in a frame)
+        const near = left * (1 - smooth((s - 0.55) / 0.45)), bx = sw.to.x - pg.vx * near - R.x, bz = sw.to.z - pg.vz * near - R.z, to = bx * fx + bz * fz + T1.f, toL = bx * lx + bz * lz;
+        const fwd = A.f + (sw.a0.f - A0.f) * (1 - sm) + (to - A1.f) * sm, y = A.y + (sw.a0.y - sw.a0.hip - A0.y) * (1 - sm) + (T1.y - L.L.hip.y + (pg.waveLand || 0) - A1.y) * sm, lat = sw.a0.l + (toL - sw.a0.l) * sm;
+        const T0 = footTilt(pit, _ft0), F = fwd - T0.f, Y = g0 + rise * sm + Math.max(0.012 * Math.sin(Math.PI * s), hipY + y - T0.y);
+        f.p.x += (R.x + fx * F + lx * lat - f.p.x) * sw.w; f.p.z += (R.z + fz * F + lz * lat - f.p.z) * sw.w; f.p.y += (Math.max(Y, surfaceUnder(f.p.x, f.p.z, Y + 0.12)) - f.p.y) * sw.w; sw.pit = pit;
+      }
       // toes push off, then lift for the heel strike
       // toe-off carries on from the heel lift the foot already had (no snap), then the toes come up for the heel strike
       const p0 = Math.max(sw.pitch0, 0.55 * sw.push);
-      f.pitch = s < 0.12 ? sw.pitch0 + (p0 - sw.pitch0) * smooth(s / 0.12) : s < 0.35 ? p0 * (1 - smooth((s - 0.12) / 0.23)) : -0.28 * smooth((s - 0.45) / 0.4) * (1 - smooth((s - 0.92) / 0.08));
+      f.pitch = s < 0.12 ? sw.pitch0 + (p0 - sw.pitch0) * smooth(s / 0.12) : s < 0.35 ? p0 * (1 - smooth((s - 0.12) / 0.23)) : -0.28 * Math.min(1, speed) * smooth((s - 0.4) / 0.3) * (1 - smooth((s - 0.7) / 0.3));
+      if (sw.w > 0) f.pitch += (sw.pit - f.pitch) * sw.w;
       if (sw.drag) f.pitch = sw.pitch0 * (1 - smooth(s / 0.3)) + 0.5 * Math.sin(Math.PI * s);   // (toes scraping along behind; from however the foot was, not snapped to it)
       if (sw.t >= sw.dur) {
-        f.p.copy(sw.to); f.p.y = g1; f.yaw = sw.toYaw; f.sw = null; f.pitch = 0; f.landT = simTime; f.stance = stanceDur; { let e = (f.side > 0 ? 0 : 0.5) - pg.clipPh; e -= Math.round(e); pg.phFix = e; } swinging--; pg.steps++; if (sw.h > 0.08 || speed > 2.5) this.footfall(f);
+        f.p.copy(sw.to); f.p.y = g1; f.yaw = sw.toYaw; f.sw = null; f.landT = simTime; f.stance = stanceDur; { let e = (f.side > 0 ? 0 : 0.5) - pg.clipPh; e -= Math.round(e); pg.phFix = e; } swinging--; pg.steps++; if (sw.h > 0.08 || speed > 2.5) this.footfall(f);
         if (this.alive && this.legHurt === f.side && speed > 1.2) {
           const cap = this.legCap(f.k), risk = clamp((1 - cap) * 0.6 * (speed / 3), 0, 0.85);
           if (Math.random() < risk) { this.buckle(f.side, 0, 2.2, 99); logEvent(this.name, 'runs on its wounded leg — it gives way', 'hit'); }
@@ -9516,11 +9554,12 @@ class Dummy {
     }
     const lift = (f, dur, idx) => {
       const fo = (f.p.x - R.x) * fx + (f.p.z - R.z) * fz;
-      const sk = this.alive ? smooth((speed - 2.8) / 1.4) : 0;
+      const sk = this.alive ? smooth((speed - 3) / 2) : 0;
       const drag = this.alive && this.legStyle === 'drag' && this.legHurt === f.side && speed > 0.15;
       f.sw = { t: 0, dur: dur * (drag ? 1.35 : 1), from: f.p.clone(), fromYaw: f.yaw, to: f.p.clone(), toYaw: f.yaw, run: runK, sprint: sk, pitch0: Math.max(0, f.pitch), drag,
         h: drag ? 0.004 : 0.05 + Math.min(0.05, speed * 0.02) + runK * (0.12 + 0.2 * clamp((speed - 2.5) / 1.8, 0, 1)) + 0.22 * sk, push: fo < -0.05 ? 1 : 0.3 };
       f.sw.from.y = groundY(f.p.x, f.p.z);
+      { const along = speed > 0.1 ? (pg.vx * fx + pg.vz * fz) / speed : 0; f.sw.w = drag ? 0 : smooth((along - 0.5) / 0.35) * smooth((speed - 0.2) / 0.5); }
       pg.since = 0; pg.next = 1 - idx; swinging++;
     };
     pg.since += dt;
@@ -9531,7 +9570,7 @@ class Dummy {
       // walking/running: alternate feet at the cadence; running lets both be off the ground
       const i = pg.next, f = feet[i];
       const back = (f.p.x - R.x) * fx + (f.p.z - R.z) * fz;
-      const trailing = Math.min(speed * P * 0.62 + 0.04, hR * 1.05 + 0.12);  // toe-off before the trailing leg over-stretches (up on its toes, the heel lifted, it trails ~12 cm further)
+      const trailing = Math.min(speed * stanceDur * (1.08 - lead) + 0.05, hR * 1.05 + 0.2);  // toe-off before the trailing leg over-stretches (up on its toes, the heel lifted, it trails ~12 cm further)
       const due = pg.since >= P || (pg.since > P * 0.45 && -back > trailing);
       const settled = simTime - (f.landT || -9) > 0.08;                  // (a foot that has just landed stays down a moment: it went straight back up, one frame on the ground)
       if (!f.sw && due && settled && (swinging === 0 || runK > 0.25)) lift(f, swingDur, i);
@@ -9550,7 +9589,7 @@ class Dummy {
       feet.forEach((f, i) => { if (!f.sw && swinging === 0 && err(f) > lim) lift(f, Math.max(0.2, Math.min(swingDur, 0.28)), i); });
     }
     feet.forEach((f, i) => {
-      if (f.sw || reachOf(f) < hR * 1.3 + 0.12) return;                     // (up on its toes it reaches further, as the trailing check allows)
+      if (f.sw || reachOf(f) < hR * 1.3 + 0.13) return;                     // (up on its toes it reaches further, as the trailing check allows)
       const o = feet[1 - i];
       // (a whole step, not a quick 0.3 s one: a short step lands short, so that foot falls behind sooner and is snatched up
       // early again, every stride; the walk limped)
@@ -9558,21 +9597,28 @@ class Dummy {
       else { o.sw.dur = Math.min(o.sw.dur, o.sw.t + 0.15); lift(f, Math.max(0.2, Math.min(swingDur, 0.3)), i); }   // land the other foot quickly, stepping already
     });
     // heel comes up as the body rolls past a planted foot
-    for (const f of feet) if (!f.sw) {
+    for (const f of feet) if (!f.sw || f.sw.t === 0) {
       const fo = (f.p.x - R.x) * fx + (f.p.z - R.z) * fz;
-      const pt = speed > 0.3 ? clamp((-fo - 0.04) * 2.8, 0, 1.0) : 0;
-      f.pitch += (pt - f.pitch) * Math.min(1, dt * 14);
+      const tr = Math.max(0.12, speed * stanceDur * (1 - lead)), t0 = 0.36 - 0.2 * runK, q = clamp((-fo / tr - t0) / (1 - t0), 0, 1.1);   // (walking, the heel is up from ~65% of the stance; running, from the middle)
+      const pt = speed > 0.25 ? (0.98 + 0.12 * runK) * q * (0.35 + 0.65 * q) * smooth((speed - 0.25) / 0.6) : 0;
+      const pv = (7 + 5 * runK) * dt; f.pitch += clamp((pt - f.pitch) * Math.min(1, dt * (f.pitch < 0 ? 13 : 20)), -pv, pv);
+      // (leaving the ground this frame, it carries on from exactly here)
+      if (f.sw) { const T0 = footTilt(f.pitch, _ft0); f.sw.pitch0 = f.pitch; f.sw.a0 = { f: fo + T0.f, l: (f.p.x - R.x) * lx + (f.p.z - R.z) * lz, y: f.p.y - f.sw.from.y + T0.y, hip: L.L.hip.y - (pg.wave || 0) }; }
     }
-    // pelvis: shifts over the standing foot, turns with the stride, drops on the swing side
-    const stand = feet.find(f => !f.sw), swing = feet.find(f => f.sw);
-    // (and before the first step from standing, the weight goes over the foot that will stay down, so the other can come up)
-    const swayT = swinging === 1 && stand ? stand.side * (0.028 * (1 - runK) + 0.01) * (this.legHurt === stand.side ? 0.5 : 1)
-      : swinging === 0 && this.alive && speed > 0.04 && speed < 0.3 ? feet[1 - pg.next].side * 0.03 : 0;
-    pg.sway += (swayT - pg.sway) * Math.min(1, dt * 7);
+    // the hips, in time with the feet (clipPh: 0 as the left lands, half as the right does). Walking, lowest as both feet are down and
+    // highest over the standing leg; running, the other way about: down into the middle of each landing, up between them. They
+    // turn with the stepping leg, drop a little on its side, and shift over the one that's down.
     const foL = (feet[0].p.x - R.x) * fx + (feet[0].p.z - R.z) * fz, foR = (feet[1].p.x - R.x) * fx + (feet[1].p.z - R.z) * fz;
-    pg.twist += (clamp(-(foL - foR) * 0.22, -0.16, 0.16) - pg.twist) * Math.min(1, dt * 10);
-    const rollT = swinging === 1 && swing ? -swing.side * 0.045 * (1 - runK * 0.6) : 0;
-    pg.roll += (rollT - pg.roll) * Math.min(1, dt * 8);
+    const stand = feet.find(f => !f.sw), gm = pg.gm = smooth(speed / 0.9), ph = pg.clipPh * 2 * Math.PI, step = speed * P;
+    const wv = u => { const a = Math.min(0.05, 0.085 * step * step); return (0.005 * gm + a * (0.5 + 0.5 * Math.cos(2 * Math.PI * (u - 0.12)))) * (1 - runK) + (0.02 + 0.07 * (0.5 + 0.5 * Math.cos(2 * Math.PI * (u - 0.5 * stanceDur / P)))) * runK; };
+    pg.wave = wv(pg.clipPh * 2 % 1); pg.waveLand = wv(0);
+    const swayT = swinging === 1 && stand ? stand.side * 0.03 * (this.legHurt === stand.side ? 0.5 : 1)
+      : swinging === 0 && this.alive && speed > 0.04 && speed < 0.3 ? feet[1 - pg.next].side * 0.03 : 0;   // (and before the first step the weight goes over the foot that will stay down)
+    const hurtSide = this.legHurt ? -this.legHurt * 0.015 : 0;
+    pg.sway += (swayT * (1 - gm) + (Math.sin(ph - 0.35) * (0.022 - 0.014 * runK) + hurtSide) * gm - pg.sway) * Math.min(1, dt * 12);
+    const tw = Math.min(0.09, 0.11 * step) * (1 - runK) + 0.12 * runK;
+    pg.twist += ((clamp(-(foL - foR) * 0.22, -0.16, 0.16) * (1 - gm) - tw * Math.cos(ph) * gm) - pg.twist) * Math.min(1, dt * 14);
+    pg.roll += (Math.sin(ph) * (0.06 - 0.02 * runK) * gm - pg.roll) * Math.min(1, dt * 14);
     pg.foL = foL; pg.foR = foR;
   }
   // is there something low just ahead of this swinging foot? (shin height blocked, chest height clear: something to trip over, not a wall)
@@ -9589,24 +9635,18 @@ class Dummy {
     const pelvisPos = (o) => o.copy(SEGS[0].c).add(this.off).applyQuaternion(yawQ).add(_gv1.set(R.x, R.y, R.z));
     const P0 = pelvisPos(_gv2);
     let drop = 0;
-    const ank = pg.feet.map(f => new THREE.Vector3(f.p.x, f.p.y + L.ankH + Math.sin(Math.max(0, f.pitch)) * 0.14 + Math.sin(Math.max(0, -f.pitch)) * 0.045, f.p.z));
+    const wave = this.state === 'stand' && this.alive ? pg.wave || 0 : 0, ank = pg.feet.map(f => { const o = footTilt(f.pitch, _ft0); return new THREE.Vector3(f.p.x + Math.sin(f.yaw) * o.f, f.p.y + o.y, f.p.z + Math.cos(f.yaw) * o.f); });
     pg.feet.forEach((f, i) => {
       if (f.sw) return;
       const hipW = L[f.k].hip.clone().sub(SEGS[0].c).applyQuaternion(pq).add(P0);
       const h = Math.hypot(hipW.x - ank[i].x, hipW.z - ank[i].z), Lm = L.reach * 0.99;
       const need = h < Lm ? hipW.y - (ank[i].y + Math.sqrt(Lm * Lm - h * h)) : 1;
-      drop = Math.max(drop, Math.min(need, GAIT_SINK));                        // beyond this the leg straightens and the heel lifts instead
+      drop = Math.max(drop, Math.min(need - wave, GAIT_SINK));                        // beyond this the leg straightens and the heel lifts instead
     });
-    // running: the stance knee soaks up the landing and springs back (no stiff pogo-stick legs)
-    let comp = 0;
-    if (pg.runK > 0.05) for (const f of pg.feet) if (!f.sw && f.landT !== undefined) {
-      const pr = clamp((simTime - f.landT) / Math.max(0.1, f.stance || 0.25), 0, 1);
-      comp = Math.max(comp, Math.sin(Math.PI * pr) * 0.045 * pg.runK);
-    }
-    drop += comp + (this.sag || 0);
+    drop += this.sag || 0;
     const dd = drop - pg.drop, lim = (dd > 0 ? Math.max(0.9, this.giveOut ? this.giveOut.rate * 1.2 : 0) : 0.6) * dt;   // m/s: no sudden dips or pops (a buckling knee drops faster)
     pg.drop += clamp(dd * Math.min(1, dt * 18), -lim, lim);
-    this.off.y -= Math.max(0, pg.drop) * w;
+    this.off.y -= (Math.max(0, pg.drop) + wave) * w;
     const P1 = pelvisPos(_gv2);
     pg.feet.forEach((f, i) => {
       const k = f.k, iT = J['thigh' + k], iS = J['shin' + k], iF = J['foot' + k];
@@ -9875,14 +9915,25 @@ class Dummy {
       const drop0 = this.duckW * 0.12 + this.windW * 0.08 + (this.alive ? this.fear * 0.012 : 0) + (1 - this.stamina) * 0.015;
       this.off.lerp(_p.set(pg.sway, -drop0, 0), w);
       // (a buckling leg drops its hip; as the knees fold the hips fold too, so the chest stays over the feet)
-      const spK = this.alive ? smooth((pg.speed - 2.8) / 1.4) : 0;                         // how close to a flat-out sprint
+      const spK = this.alive ? smooth((pg.speed - 3) / 2) : 0;                         // how close to a flat-out sprint
       // the whole body leans as one from the ankles (hips forward too, not just a bend at the waist)
-      this.q[0].slerp(_q.setFromEuler(_e.set(0.1 * gk + 0.08 * spK + 0.5 * Math.max(0, this.accLean) * gk + 0.04 * this.crouchW + 0.9 * this.sag, pg.twist, pg.roll + this.sagRoll)), w);
+      this.q[0].slerp(_q.setFromEuler(_e.set(0.02 * pg.gm + 0.07 * gk + 0.05 * spK + 0.5 * Math.max(0, this.accLean) * gk + 0.04 * this.crouchW + 0.9 * this.sag, pg.twist, pg.roll + this.sagRoll)), w);
       const preL = (n, a) => { if (a) this.q[J[n]].premultiply(new THREE.Quaternion().setFromAxisAngle(_X1, a * w)); };
-      // sprinting: the arms drive hard against the legs, elbows locked near a right angle, hands from the hip to the chin
-      if (spK > 0.02) { const stepL = Math.max(0.25, pg.speed * pg.P * 0.6), a = 0.6 * spK;
-        preL('uarmL', -a * clamp(pg.foR / stepL, -1.2, 1.2)); preL('uarmR', -a * clamp(pg.foL / stepL, -1.2, 1.2));
-        preL('farmL', -0.45 * spK); preL('farmR', -0.45 * spK); preL('head', -0.5 * Math.max(0, this.accLean) * gk); }
+      // the arms swing against the legs from a loose shoulder, the elbow bending as they come forward and, running, held near a right
+      // angle; the chest turns against the hips and the head stays level. Each person a little their own way
+      const gm = (pg.gm || 0) * w * (this.alive ? 1 : 0);
+      if (gm > 0.01) {
+        const st = this.sty, cs = Math.cos(pg.clipPh * 2 * Math.PI), lagC = Math.cos(pg.clipPh * 2 * Math.PI - 0.35), v = Math.min(1.8, pg.speed), leanA = 0.02 + 0.05 * gk + 0.03 * spK, leanC = 0.015 + 0.03 * gk, lam = 0.02 + 0.07 * gk + 0.05 * spK + leanA + leanC;
+        const cy = 0.06 + 0.09 * gk + 0.04 * spK, turn = cy * cs - pg.twist, mix = (n, x, y, z, o = 'XYZ') => { _e.set(x, y, z, o); this.q[J[n]].slerp(_q.setFromEuler(_e), gm); _e.order = 'XYZ'; };
+        mix('abdomen', leanA, turn * 0.45, -pg.roll * 0.6); mix('chest', leanC, turn * 0.55, -pg.roll * 0.5); mix('head', -lam * 0.8, -cy * cs * 0.9, pg.roll * 0.1);
+        const amp = (0.2 * v * (1 - gk) + (0.5 + 0.28 * spK) * gk) * st.armK, bias = 0.06 + 0.3 * gk - 0.06 * spK;
+        for (const [k, sd] of [['L', 1], ['R', -1]]) {
+          const c = cs * sd, fw = 0.5 - 0.5 * lagC * sd;                                   // (c: 1 right back, −1 right forward; fw: how far forward the forearm is, a little behind the shoulder)
+          mix('uarm' + k, bias - lam + amp * c, -sd * (0.12 + 0.02 * gk + 0.22 * gk * fw), sd * (0.07 + 0.11 * gk + st.armOut), 'XZY');
+          mix('farm' + k, -(0.2 + st.elbow * (1 - gk) + (0.3 * Math.min(1, v / 1.3) * (1 - gk) + 0.3 * gk) * fw + 1.15 * gk), 0, 0);
+        }
+        preL('head', -0.5 * Math.max(0, this.accLean) * gk);
+      }
       // ducking low while dodging or running under fire; bent over, hands on thighs, catching its breath
       preL('abdomen', 0.22 * this.duckW + 0.55 * this.windW + Math.sin(simTime * 6.5) * 0.04 * this.windW); preL('chest', 0.08 * this.duckW + 0.15 * this.windW);
       preL('head', -0.1 * this.duckW - 0.4 * this.windW - 0.5 * this.sag);
@@ -9915,7 +9966,7 @@ class Dummy {
       else if (c.mode === 'fours') {
         layer(POSE_PRONE, 1); layer(POSE_ALLFOURS, smooth(c.up));
         const lag = Math.max(0, this.parts[0].tp.y - this.parts[0].body.position.y, this.parts[J.chest].tp.y - this.parts[J.chest].body.position.y);
-        if (c.up < 1 && c.set) { c.up = Math.min(1, c.up + dt / 1.1 * clamp(1.25 - lag / 0.12, 0, 1)); c.upT = (c.upT || 0) + dt; }
+        if (c.up < 1 && c.set) { c.up = Math.min(1, c.up + dt / (this.gu ? 0.45 * this.gu.slow : 1.1) * clamp(1.25 - lag / (this.gu ? 0.2 : 0.12), 0, 1)); c.upT = (c.upT || 0) + dt; }
         this.lagT = lag > 0.16 ? (this.lagT || 0) + dt : 0;
         if (this.lagT > (c.up < 1 ? 1.3 : 0.45) || c.upT > 5) { if (c.up < 1) c.sank++; else logEvent(this.name, 'goes down on its chest', 'hit'); c.upT = 0; this.lagT = 0; c.up = 0; c.lm = null; c.rho = undefined; c.rest = 0.3 + Math.random() * 0.6; if (c.sank > 1) { c.mode = 'belly'; c.belly = true; c.lm = null; logEvent(this.name, 'can\'t hold itself up and drags itself instead', 'hit'); } }
       } else layer(c.mode === 'scoot' ? POSE_SCOOT : POSE_PRONE, 1);
@@ -9928,9 +9979,8 @@ class Dummy {
     const dbl = this.doubleOver ? Math.sin(Math.PI * clamp(this.doubleOver.t / this.doubleOver.dur, 0, 1)) : 0;
     const fadeW = this.fadeK();
     const crouchT = !upright ? 0 : Math.max(0.1 + 0.3 * fadeW * fadeW, this.mood === 'cower' ? 0.85 : this.mood === 'hide' ? 0.5 : this.mood === 'surrender' && this.sty.surrender === 'low' ? 0.6 : this.mood === 'alert' ? 0.12 : 0) * (fadeW > 0 || this.mood === 'cower' || this.mood === 'hide' || this.mood === 'alert' ? 1 : 0);
-    this.crouchW += (Math.max(crouchT, dbl * 0.4, upright && this.cop ? this.cop.crouch || 0 : 0) - this.crouchW) * k;
-    this.handsUpW += ((upright && this.mood === 'surrender' ? 1 : 0) - this.handsUpW) * k;
-    this.coverW += ((upright && this.mood === 'cower' ? 1 : 0) - this.coverW) * k;
+    const ease = (n, to) => { const v = n + 'v', w = 10; this[v] = (this[v] || 0) + (w * w * (to - this[n]) - 2 * w * (this[v] || 0)) * dt; this[n] = clamp(this[n] + this[v] * dt, 0, 1); };   // (gathers speed and slows, rather than starting at full tilt)
+    ease('crouchW', Math.max(crouchT, dbl * 0.4, upright && this.cop ? this.cop.crouch || 0 : 0)); ease('handsUpW', upright && this.mood === 'surrender' ? 1 : 0); ease('coverW', upright && this.mood === 'cower' ? 1 : 0);
     if (this.crouchW > 0.01) layer(POSE_CROUCH, this.crouchW * (1 - mv * (fadeW > 0 ? 0.35 : 0.85)));        // (fading, the knees stay bent as it shuffles)
     const hy = SEGS[J.head].c.y, wArms = Math.max(this.handsUpW, this.coverW);
     { const w0 = this.clutch ? null : this.alive ? this.holdWound() : null;
@@ -10071,7 +10121,7 @@ class Dummy {
     // the reticular formation fires down the cord, so the reflex runs head first and legs last (Wikipedia: startle response;
     // EMG: head 60–120 ms, neck 75–121, shoulders 100–121, arms 125–195, legs 145–395)
     const stH = sa * env(0.06, 0.13, 0.45), stT = sa * env(0.09, 0.2, 0.55), stK = sa * env(0.15, 0.32, 0.62);
-    pre('abdomen', X, 0.22 * hunch + 0.12 * runK + 0.25 * this.coverW + 0.25 * stT); pre('chest', X, 0.1 * hunch + 0.08 * runK + 0.1 * stT); pre('head', X, 0.18 * hunch + 0.45 * this.coverW + 0.35 * stH);
+    pre('abdomen', X, 0.22 * hunch + 0.25 * this.coverW + 0.25 * stT); pre('chest', X, 0.1 * hunch + 0.1 * stT); pre('head', X, 0.18 * hunch + 0.45 * this.coverW + 0.35 * stH);
     this.off.y -= 0.06 * stK;                                                              // the knees dip last
     // breathing: calm and slow, faster with fear, fast and shallow as blood runs low
     if (this.alive) { const br = 0.25 + 0.35 * this.fear + 0.6 * this.shockK; this.brPh = ((this.brPh || 0) + dt * br) % 1; pre('chest', X, -Math.sin(this.brPh * 6.283) * (0.012 + 0.012 * this.fear + 0.02 * this.shockK)); }
@@ -10785,6 +10835,13 @@ function supportStep(d, S) {
     // (and a chain with a hand or foot down still weighs what it weighs: the chest and head hang from the spine whoever holds the shoulders)
     if (c.on[i]) { const F = c.M[i] * G * Math.min(1, s * 1.6), rx = c.S[i * 3] / c.M[i] - _jp.x, rz = c.S[i * 3 + 2] / c.M[i] - _jp.z; p.mus.tx -= rz * F; p.mus.tz += rx * F; }
   }
+  // up off its knees, the hips and legs are carried along where the movement has them, as they are walking: left to the joints alone,
+  // the toes of the foot coming through caught on the floor behind it, and it knelt there for seconds pulling at it
+  if (d.gu && /kneel|step|stand/.test(d.gu.path[d.gu.i])) for (let i = 0; i < NJ; i++) {
+    const p = P[i], leg = p.seg.zone === 'leg'; if (!leg && i > 2) continue;
+    const b = p.body, w = leg ? 15 : 10, m = b.mass * Math.min(1, S * 1.2) * (p.base < 0.5 ? 0.4 : 1), f = (a, lim) => clamp(m * (w * w * (p.tp[a] - b.position[a]) - 2 * w * (b.velocity[a] - p.tv[a])), -lim * m, lim * m), sw = leg && p.seg.side === d.gu.sw, F = sw ? 90 : 45;
+    b.force.x += f('x', F); b.force.y += f('y', F) + (sw ? m * G : 0); b.force.z += f('z', F);
+  }
   if (!K.length) return;
   const wn = 8, W = _spF; const k = M * wn * wn * S, kd = M * 1.8 * wn * Math.sqrt(S);
   W[0] = clamp(k * (tx - x) - kd * (vx - ux), -0.55 * M * G, 0.55 * M * G); W[1] = clamp(M * G + k * (ty - y) - kd * (vy - uy), 0, 1.7 * M * G); W[2] = clamp(k * (tz - z) - kd * (vz - uz), -0.55 * M * G, 0.55 * M * G);
@@ -10798,7 +10855,8 @@ function supportStep(d, S) {
     // side can give; upgrade with a contact patch as wide as the back (each part's touch is a single point here)
     const C = d.crawl, fx = Math.sin(d.root.yaw), fz = Math.cos(d.root.yaw), a = Math.abs(C.rho);
     let w = 0; for (const n of [0, 1, 2]) { const v = P[n].body.angularVelocity; w -= C.rs * (v.x * fx + v.z * fz) / 3; }
-    const t = -C.rs * clamp((58 * Math.min(1, a * 1.3) - 16 * w) * 2.6, -60, 145) * Math.min(1, S * 1.3);
+    const push = d.gu ? (1.5 + Math.min(2, C.rt * 2.2)) / d.gu.slow : 1;                     // (getting up it throws itself over, harder the longer it takes: it lay there rocking on its own arm for seconds)
+    const t = -C.rs * clamp((58 * Math.min(1, a * 1.3) * (d.gu ? 1.35 : 1) - 16 * w) * 2.6, -60, 145 * push) * Math.min(1, S * 1.3);
     for (const [n, k] of [[0, 0.35], [1, 0.2], [2, 0.45]]) { const q = P[n].body.torque; q.x += fx * t * k; q.z += fz * t * k; }
     return;
   }
